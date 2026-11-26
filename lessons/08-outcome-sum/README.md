@@ -48,17 +48,54 @@ Facts are in [docs/protocol-facts.md](../../docs/protocol-facts.md).
 
 ## Observed on 2026-11-26
 
-LONG_RUN_TABLE
+15 events with 363 tradable outcomes, 300 states two seconds apart, 12:45:12
+to 12:55:13 UTC. Of the 4,500 event states, 664 were held to the next read.
+
+**Selling side**
+
+| | |
+|---|---|
+| Bids summed to more than 1 pUSD | 675 of 4,500 states (95 of them held) |
+| Still a gain after taker fees | 0 |
+| Bid sum minus 1 | median -0.010, 90% 0.017, max 0.018 pUSD |
+
+For 100 sets, in the 675 states above 1:
+
+| | median | best |
+|---|---|---|
+| Gain before fees | 1.70 | 1.80 |
+| Taker fees | 4.57 | |
+| Gain after fees | -2.87 | -0.78 |
+| Sets the bids could take | 11 | 91 |
+
+- Two events, with 30 and 32 outcomes at a fee rate of 0.05, had bids summing
+  to about 1.017 in all 300 states: the whole ten minutes.
+- Two more were above 1 for at most 46 and 86 seconds. The second, 27
+  outcomes at a rate of 0.01 and a bid sum of 1.001, came closest to a gain:
+  0.78 pUSD short on 100 sets.
+- The one event with no fee (22 outcomes) never had bids above 0.931.
+
+**Buying side**
+
+| | |
+|---|---|
+| Events whose tradable outcomes are a complete set | 4 of 15 |
+| Their states with an ask on every outcome | 1,200 of 1,200 |
+| Asks summed to less than 1 pUSD | 0 |
+| Ask sum minus 1 | median 0.007, 90% 0.081, max 0.091 pUSD |
+
+The other 11 events can gain outcomes, so their asks were not summed.
 
 ## Reading the result
 
 - **This gap is real, unlike the one in lesson 7.** Separate books can
-  disagree, and they do: the bids of some events sum to more than 1 for
-  minutes at a time.
+  disagree, and they do: the bids of two events summed to more than 1 for
+  the whole ten minutes.
 - **The fee is the band.** Every leg sold pays `rate * p * (1 - p)`. Over an
   event with dozens of outcomes those fees add up to several times the gap.
   This is the 60 bps band of lesson 1 again: prices are free to sit apart by
   less than it costs to trade them together, and nothing pulls them closer.
+  The one event without a fee showed no gap, which fits, but it is one event.
 - **More outcomes, wider band.** A gap between two pools costs two fees. A
   gap across 30 books costs 30.
 - **Depth is set by the thinnest leg.** The number of sets that can be sold
