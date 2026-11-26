@@ -161,6 +161,63 @@ same as ETH paid in transaction fees. Other builders' rules were not read.
   [Coinbase payments](https://docs.flashbots.net/flashbots-auction/advanced/coinbase-payment)
 - **Checked:** 2026-11-26
 
+### PF-20
+
+The third value `getReserves()` returns from a V2 pair, `blockTimestampLast`,
+is the timestamp of the last block in which the pair stored new reserves,
+modulo 2^32. It is set by the same `_update` that emits `Sync` (PF-5), so a
+pair whose `blockTimestampLast` is `t` has had the same reserves since `t`.
+
+- **Source:** [UniswapV2Pair.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol)
+  (`_update`, `getReserves`); for both pairs in PF-3 at block 26499575, the
+  value compared with the timestamp of the block of the pair's last `Sync`
+  (blocks 26499518 and 26499465), equal. Not checked on any other pair.
+- **Checked:** 2026-11-26
+
+### PF-21
+
+A V2 factory keeps every pair it has created in `allPairs`, readable by
+index, and `allPairsLength()` returns their number. A pair is added once, when
+it is created, and is never removed. At block 26499575 the SushiSwap factory
+in PF-2 had 4,843 pairs and the Uniswap V2 factory 528,717.
+
+- **Source:** [UniswapV2Factory.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Factory.sol)
+  (`createPair`); `allPairsLength()` read from both factories. That the
+  SushiSwap factory is the same code was not checked, only that it answers
+  the same calls.
+- **Checked:** 2026-11-26
+
+### PF-22
+
+Multicall3 is the contract at `0xcA11bde05977b3631167028862bE2a173976CA11`.
+Its `aggregate3((address target, bool allowFailure, bytes callData)[])` makes
+the given calls in order and returns `(bool success, bytes returnData)` for
+each. Used through `eth_call` at a block, it reads many contracts at that one
+block in a single request.
+
+- **Source:** [mds1/multicall3 README](https://github.com/mds1/multicall3/blob/main/README.md)
+  for the address and the interface; at block 26499575, `getReserves()` of
+  both pairs in PF-3 read directly and through `aggregate3`, equal.
+- **Checked:** 2026-11-26
+
+### PF-23
+
+A V2 pair sends tokens with a low-level call to the token's
+`transfer(to, amount)` and reverts with `UniswapV2: TRANSFER_FAILED` if that
+call reverts or returns `false`; the token's own revert message is not passed
+on. In `swap`, a zero output reverts with
+`UniswapV2: INSUFFICIENT_OUTPUT_AMOUNT`, an input of zero (PF-7) with
+`UniswapV2: INSUFFICIENT_INPUT_AMOUNT`, and a failed balance check with
+`UniswapV2: K`. Storing a balance above 2^112 - 1 reverts with
+`UniswapV2: OVERFLOW`. The pair never asks the token how much actually moved:
+it reads its own balances afterwards (PF-7).
+
+- **Source:** [UniswapV2Pair.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol)
+  (`_safeTransfer`, `_update`, `swap`). `TRANSFER_FAILED`, `OVERFLOW` and
+  `INSUFFICIENT_OUTPUT_AMOUNT` were each seen on a local fork of block
+  26499575 in lesson 10; the other two were not.
+- **Checked:** 2026-11-26
+
 ## Polymarket
 
 These entries are about Polymarket, whose order book is kept off-chain by an

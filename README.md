@@ -17,6 +17,8 @@ to a live network. See [AGENTS.md](AGENTS.md) for the rules.
 | 6 | [The pool against the exchange (LVR)](lessons/06-pool-vs-exchange/) | Python 3 | ready |
 | 7 | [Does YES + NO ever cost less than 1 on Polymarket?](lessons/07-yes-no-sum/) | Python 3 | ready |
 | 8 | [Do the prices of exclusive outcomes sum to 1?](lessons/08-outcome-sum/) | Python 3 | ready |
+| 9 | [A census of the long tail](lessons/09-long-tail-census/) | Python 3 | ready |
+| 10 | [Executing the long-tail round trips](lessons/10-fork-check/) | Python 3, Foundry | ready |
 
 Protocol facts the lessons rely on are in
 [docs/protocol-facts.md](docs/protocol-facts.md).
@@ -47,6 +49,18 @@ python3 lessons/05-paying-for-position/payments.py
 
 ```bash
 python3 lessons/06-pool-vs-exchange/markout.py
+```
+
+```bash
+python3 lessons/09-long-tail-census/census.py
+```
+
+```bash
+python3 lessons/09-long-tail-census/census.py --save lessons/10-fork-check/data/candidates.json
+```
+
+```bash
+~/.foundry/bin/forge test --root lessons/10-fork-check -vv
 ```
 
 All use a free public Ethereum RPC endpoint. Set `RPC_URL` to use another.
