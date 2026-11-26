@@ -1,0 +1,63 @@
+# onchain-arb
+
+A learning project about arbitrage on public blockchains, worked through one
+small lesson at a time. Everything here reads live chain state, reads a
+public order book, or simulates on a local fork. Nothing sends a transaction
+to a live network. See [AGENTS.md](AGENTS.md) for the rules.
+
+## Lessons
+
+| # | Lesson | Needs | Status |
+|---|--------|-------|--------|
+| 1 | [Price gap between two pools](lessons/01-two-pool-gap/) | Python 3 | ready |
+| 2 | [The gap over time, and who closes it](lessons/02-gap-over-time/) | Python 3 | ready |
+| 3 | [An atomic round trip on a local fork](lessons/03-atomic-arb/) | Foundry | ready |
+| 4 | [The same trade with nothing in hand (flash swap)](lessons/04-flash-swap/) | Foundry | ready |
+| 5 | [Paying for a place in the block](lessons/05-paying-for-position/) | Python 3 | ready |
+| 6 | [The pool against the exchange (LVR)](lessons/06-pool-vs-exchange/) | Python 3 | ready |
+| 7 | [Does YES + NO ever cost less than 1 on Polymarket?](lessons/07-yes-no-sum/) | Python 3 | ready |
+| 8 | [Do the prices of exclusive outcomes sum to 1?](lessons/08-outcome-sum/) | Python 3 | ready |
+
+Protocol facts the lessons rely on are in
+[docs/protocol-facts.md](docs/protocol-facts.md).
+
+## Running a lesson
+
+Run from this directory:
+
+```bash
+python3 lessons/01-two-pool-gap/gap.py
+```
+
+```bash
+python3 lessons/02-gap-over-time/replay.py
+```
+
+```bash
+~/.foundry/bin/forge test --root lessons/03-atomic-arb -vv
+```
+
+```bash
+~/.foundry/bin/forge test --root lessons/04-flash-swap -vv
+```
+
+```bash
+python3 lessons/05-paying-for-position/payments.py
+```
+
+```bash
+python3 lessons/06-pool-vs-exchange/markout.py
+```
+
+All use a free public Ethereum RPC endpoint. Set `RPC_URL` to use another.
+
+```bash
+python3 lessons/07-yes-no-sum/yes_no.py
+```
+
+```bash
+python3 lessons/08-outcome-sum/outcome_sum.py
+```
+
+Lessons 7 and 8 read Polymarket's public market lists and order books, which
+need no account. They place no order.

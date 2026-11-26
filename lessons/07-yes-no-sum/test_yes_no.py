@@ -1,0 +1,102 @@
+"""Offline checks for yes_no.py. Run: python3 -m unittest discover -s lessons/07-yes-no-sum"""
+
+import unittest
+
+from yes_no import MICRO, measure, mirror_differences, quantile, taker_fee, to_micro
+
+
+def book(bids, asks):
+    """A book as the API returns it: decimal strings, bids ascending, asks descending."""
+    return {
+        "bids": [{"price": p, "size": s} for p, s in sorted(bids)],
+        "asks": [{"price": p, "size": s} for p, s in sorted(asks, reverse=True)],
+    }
+
+
+# YES trades 0.38 / 0.40. Each NO level is a YES level seen from the other side.
+YES = book(bids=[("0.37", "500"), ("0.38", "120.5")], asks=[("0.40", "80"), ("0.41", "900")])
+NO = book(bids=[("0.59", "900"), ("0.60", "80")], asks=[("0.62", "120.5"), ("0.63", "500")])
+
+
+class ToMicroTest(unittest.TestCase):
+    def test_decimal_strings_convert_exactly(self):
+        self.assertEqual(to_micro("0.039"), 39_000)
+        self.assertEqual(to_micro("981.96"), 981_960_000)
+        self.assertEqual(to_micro("1"), MICRO)
+        # 0.1 + 0.2 is not 0.3 in floats; it is in integers.
+        self.assertEqual(to_micro("0.1") + to_micro("0.2"), to_micro("0.3"))
+
+    def test_a_value_finer_than_one_millionth_is_refused(self):
+        with self.assertRaises(ValueError):
+            to_micro("0.0000001")
+
+
+class MirrorTest(unittest.TestCase):
+    def test_no_book_is_the_yes_book_seen_from_the_other_side(self):
+        self.assertEqual(mirror_differences(YES, NO), [])
+
+    def test_a_level_with_another_size_is_reported(self):
+        other = book(
+            bids=[("0.59", "900"), ("0.60", "80")], asks=[("0.62", "120"), ("0.63", "500")]
+        )
+        self.assertEqual(
+            mirror_differences(YES, other), [("asks", 620_000, 120_500_000, 120_000_000)]
+        )
+
+    def test_a_level_missing_from_one_book_is_reported(self):
+        other = book(bids=[("0.60", "80")], asks=[("0.62", "120.5"), ("0.63", "500")])
+        self.assertEqual(mirror_differences(YES, other), [("bids", 590_000, 900_000_000, 0)])
+
+
+class MeasureTest(unittest.TestCase):
+    def test_on_a_mirrored_book_both_sums_miss_one_by_the_spread(self):
+        result = measure(YES, NO)
+        self.assertEqual(result["yes_spread"], 20_000)
+        self.assertEqual(result["ask_sum"], MICRO + 20_000)  # 0.40 + 0.62
+        self.assertEqual(result["bid_sum"], MICRO - 20_000)  # 0.38 + 0.60
+        self.assertEqual(result["pair_size"], 80_000_000)  # 80 at 0.40, 120.5 at 0.62
+
+    def test_asks_that_sum_below_one_would_be_seen(self):
+        # Not a mirrored pair. If two books like this ever rested, a complete
+        # set would cost 0.97 and merge into 1.
+        cheap_no = book(bids=[("0.55", "10")], asks=[("0.57", "10")])
+        result = measure(YES, cheap_no)
+        self.assertEqual(result["ask_sum"], MICRO - 30_000)
+
+    def test_a_book_with_an_empty_side_is_not_measured(self):
+        yes = book(bids=[("0.99", "5")], asks=[])
+        no = book(bids=[], asks=[("0.01", "5")])
+        self.assertIsNone(measure(yes, no))
+
+
+class TakerFeeTest(unittest.TestCase):
+    """Rows of the published fee table (PF-16): 100 shares."""
+
+    def test_rate_0_05_at_half(self):
+        self.assertEqual(taker_fee(to_micro("100"), to_micro("0.50"), to_micro("0.05")), 1_250_000)
+
+    def test_rate_0_05_near_the_edge(self):
+        # The table prints 0.24; the unrounded value is 0.2375.
+        self.assertEqual(taker_fee(to_micro("100"), to_micro("0.05"), to_micro("0.05")), 237_500)
+
+    def test_fee_is_the_same_at_p_and_at_one_minus_p(self):
+        low = taker_fee(to_micro("100"), to_micro("0.30"), to_micro("0.01"))
+        high = taker_fee(to_micro("100"), to_micro("0.70"), to_micro("0.01"))
+        self.assertEqual((low, high), (210_000, 210_000))
+
+    def test_a_fee_below_the_fifth_decimal_is_zero(self):
+        self.assertEqual(taker_fee(to_micro("0.001"), to_micro("0.001"), to_micro("0.01")), 0)
+
+    def test_the_fee_keeps_five_decimals_and_drops_the_rest(self):
+        # 3 * 0.05 * 0.123 * 0.877 = 0.01618065
+        self.assertEqual(taker_fee(to_micro("3"), to_micro("0.123"), to_micro("0.05")), 16_180)
+
+
+class QuantileTest(unittest.TestCase):
+    def test_quantile_returns_an_observed_value(self):
+        values = [5, 1, 3, 2, 4]
+        self.assertEqual([quantile(values, q) for q in (0.5, 0.9, 1.0)], [3, 5, 5])
+
+
+if __name__ == "__main__":
+    unittest.main()
