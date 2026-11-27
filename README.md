@@ -19,6 +19,7 @@ to a live network. See [AGENTS.md](AGENTS.md) for the rules.
 | 8 | [Do the prices of exclusive outcomes sum to 1?](lessons/08-outcome-sum/) | Python 3 | ready |
 | 9 | [A census of the long tail](lessons/09-long-tail-census/) | Python 3 | ready |
 | 10 | [Executing the long-tail round trips](lessons/10-fork-check/) | Python 3, Foundry | ready |
+| 11 | [Cycles of three pools, sized and ranked](lessons/11-three-hop-cycles/) | Python 3, Foundry | ready |
 
 Protocol facts the lessons rely on are in
 [docs/protocol-facts.md](docs/protocol-facts.md).
@@ -61,6 +62,14 @@ python3 lessons/09-long-tail-census/census.py --save lessons/10-fork-check/data/
 
 ```bash
 ~/.foundry/bin/forge test --root lessons/10-fork-check -vv
+```
+
+```bash
+python3 lessons/11-three-hop-cycles/cycles.py --save lessons/11-three-hop-cycles/data/candidates.json
+```
+
+```bash
+~/.foundry/bin/forge test --root lessons/11-three-hop-cycles -vv
 ```
 
 All use a free public Ethereum RPC endpoint. Set `RPC_URL` to use another.

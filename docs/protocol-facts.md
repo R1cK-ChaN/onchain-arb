@@ -218,6 +218,31 @@ it reads its own balances afterwards (PF-7).
   26499575 in lesson 10; the other two were not.
 - **Checked:** 2026-11-26
 
+### PF-24
+
+A V2 factory sorts the two token addresses when it creates a pair: `token0`
+is the lower address and `token1` the higher. The pair of two tokens
+therefore has the same `token0` on Uniswap V2 and on SushiSwap.
+
+- **Source:** [UniswapV2Factory.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Factory.sol)
+  (`createPair`). Lesson 11 orients 6,778 pools by this rule at block
+  26503367, and for all 41 cycles it saved, the swap formula evaluated on a
+  local fork with `token0()` read from each pair gave the same number. That
+  the SushiSwap factory is the same code was not checked.
+- **Checked:** 2026-11-27
+
+### PF-25
+
+DAI is the ERC-20 at `0x6B175474E89094C44Da98b954EedeAC495271d0F` with 18
+decimals. Uniswap V2 has a USDC/DAI pair at
+`0xAE461cA67B15dc8dc81CE7615e0320dA1A9aB8D5`.
+
+- **Source:** `decimals()` and `symbol()` ("DAI") read from the contract, and
+  `getPair(DAI, USDC)` read from the Uniswap V2 factory in PF-2, all at block
+  26503367. The address was not compared with the
+  issuer's published list.
+- **Checked:** 2026-11-27
+
 ## Polymarket
 
 These entries are about Polymarket, whose order book is kept off-chain by an
