@@ -671,6 +671,95 @@ It reports the symbol `USDT` and uses 6 decimal places.
   (`0xdaf88386ab49598c79a7f4e263658493f2223abf4d1bba7fdb5672888de859e5`),
   `symbol()` returned `USDT` and `decimals()` returned 6 in one
   Multicall3 read (PF-22).
+### PF-55
+
+The Uniswap V3 factory on Ethereum is
+`0x1F98431c8aD98523631AE4a59f267346ea31F984`. Its `getPool` takes two token
+addresses in either order and a fee in millionths. At block 19000000 the
+lookup for USDC, WETH and fee 500 returned `0x88e6A0c2dDD26FEEb64F039a2c41296FcB3f5640`.
+The pool reported USDC as token0, WETH as token1 and a tick spacing of 10.
+The mainnet QuoterV2 is `0x61fFE014bA17989E743c5F6cB21bF9697530B21e`.
+
+- **Source:** Mainnet addresses in [Uniswap's Ethereum deployments](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments).
+  See [UniswapV3Factory.createPool](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Factory.sol)
+  for the two lookup orders. Lesson 16 read the factory and pool at block 19000000.
+- **Checked:** 2026-11-30
+
+### PF-56
+
+In V3, `slot0.sqrtPriceX96` is the square root of the token1/token0 price
+in raw units, scaled by 2^96. Squaring it and dividing by 2^192 gives
+the price. The unrounded price at tick `t` is `1.0001^t`.
+`TickMath.getSqrtRatioAtTick` uses fixed integer factors and rounds up
+when converting the square root to Q64.96.
+`slot0.tick` records which side of a boundary is active. At a boundary,
+deriving the tick from the price alone can pick the wrong side.
+
+- **Source:** [IUniswapV3PoolState.slot0](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolState.sol)
+  and [TickMath](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/TickMath.sol).
+- **Checked:** 2026-11-30
+
+### PF-57
+
+For an exact-input step, V3 first rounds the spendable input after the fee
+down. With active liquidity `L` and scaled square root prices `a <= b`,
+the token0 delta is `L * 2^96 * (b-a) / (a*b)` and the token1 delta is
+`L * (b-a) / 2^96`. Input deltas round up and output deltas round down.
+If the net input reaches the target, the fee is
+`ceil(inputUsed * fee / (1000000 - fee))`. For a step that ends inside
+the range, let `s` be the starting scaled price, `n` the net input and
+`k = L * 2^96`. Token0 in gives `ceil(k*s / (k+n*s))`. If the denominator
+would overflow 256 bits, core uses `ceil(k / (floor(k/s)+n))`. Token1 in
+gives `s + floor(n*2^96/L)`. After the input delta for the actual price
+move is accounted for, the rest of that step's gross input is its fee.
+
+- **Source:** [SwapMath.computeSwapStep](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/SwapMath.sol)
+  and [SqrtPriceMath](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/SqrtPriceMath.sol).
+  Lesson 16 compared six exact-input outputs and ending prices with QuoterV2 at block 19000000.
+- **Checked:** 2026-11-30
+
+### PF-58
+
+V3 searches one 256-bit bitmap word at a time. A bit indexes a tick divided
+by the pool's spacing. The lookup rounds negative ticks down. The pool's
+`liquidity()` is the liquidity active at the current tick. A step can end
+at an initialized tick or at the edge of a word with no eligible bit. Reaching
+an initialized tick adds its signed `liquidityNet` when moving up in price
+and subtracts it when moving down. The next search starts at the reached
+tick going up and one tick below it going down.
+
+- **Source:** [TickBitmap.nextInitializedTickWithinOneWord](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/TickBitmap.sol)
+  and [UniswapV3Pool.swap](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol).
+- **Checked:** 2026-11-30
+
+### PF-59
+
+QuoterV2's `quoteExactInputSingle` calls the pool's swap and uses a callback
+revert to carry the amount received and ending price back to the quoter.
+A zero price limit selects the protocol extreme one unit inside the boundary.
+The quoter also reports a tick count derived from the bitmap between the
+starting and ending tick indices. Its endpoint rounding can include a bit
+outside the prices traversed. At block 19000000, the count for 1,000,000 USDC
+in on the PF-55 pool included tick 197780 even though the swap ended at
+tick 197789.
+
+- **Source:** [QuoterV2](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/lens/QuoterV2.sol)
+  and [PoolTicksCounter](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/libraries/PoolTicksCounter.sol).
+  Lesson 16 compared the returned count with the initialized boundaries reached at block 19000000.
+- **Checked:** 2026-11-30
+
+### PF-60
+
+During a V3 swap the pool transfers the output to the chosen recipient and
+calls `uniswapV3SwapCallback` on the caller. A positive token delta is what
+the caller owes. The pool checks that its input-token balance grew by at
+least that amount. QuoterV2 instead ends the callback by reverting with the
+quote data. Its gas estimate times that attempted pool call. Paying the
+input and completing a two-hop route require a separate measurement.
+
+- **Source:** [UniswapV3Pool.swap](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol)
+  and [QuoterV2.quoteExactInputSingle](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/lens/QuoterV2.sol).
+  Lesson 16 paid the callback in each token on a local fork of block 19000000.
 - **Checked:** 2026-11-30
 
 ## Polymarket
