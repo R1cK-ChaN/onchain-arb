@@ -3,7 +3,8 @@ pragma solidity 0.8.30;
 
 import {IERC20, IPair, TwoPoolArb, V2Math} from "./TwoPoolArb.sol";
 
-// PF-1 and PF-3. The funded runners keep the proceeds at their own address.
+// PF-1 identifies WETH, PF-103 identifies the pairs, and PF-3 gives their token order.
+// The funded runners keep the proceeds at their own address.
 address constant WETH = 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2;
 address constant UNI = 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc;
 address constant SUSHI = 0x397FF1542f962076d0BFE58eA045FfA2d347ACa0;

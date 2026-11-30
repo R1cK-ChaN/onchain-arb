@@ -14,6 +14,7 @@ from breakdown import analyze, calldata_tokens
 from fork_cache import BLOCK, BLOCK_HASH, fork_cache
 
 ROOT = Path(__file__).resolve().parent
+# Token address (PF-1), pair addresses (PF-103) and reserve order (PF-3).
 WETH = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"
 UNI = "0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc"
 SUSHI = "0x397FF1542f962076d0BFE58eA045FfA2d347ACa0"
@@ -95,6 +96,14 @@ def reserves(rpc, block):
 def weth_balance(rpc, holder, block):
     data = calldata("balanceOf(address)", holder)
     return int(rpc("eth_call", [{"to": WETH, "data": data}, block]), 16)
+
+
+def gas_savings(previous, gas, baseline, base_fee):
+    step = previous - gas
+    return {
+        "saved_step": step, "saved_total": baseline - gas,
+        "step_value_wei": step * base_fee, "step_value_10x_wei": step * base_fee * 10,
+    }
 
 
 def measure(rpc):
@@ -179,11 +188,9 @@ def measure(rpc):
         if name == NAMES[0]:
             baseline = previous = gas
             report["breakdown"] = analyze(rpc, receipt["transactionHash"])
-        step = previous - gas
         report["variants"].append({
             "name": name, "gas": gas, "bytes": len(wire), "calldata_gas": 4 * calldata_tokens(wire),
-            "saved_step": step, "saved_total": baseline - gas, "profit_wei": profit,
-            "step_value_wei": step * base_fee, "step_value_10x_wei": step * base_fee * 10,
+            "profit_wei": profit, **gas_savings(previous, gas, baseline, base_fee),
         })
         previous = gas
         if not rpc("evm_revert", [snapshot]):

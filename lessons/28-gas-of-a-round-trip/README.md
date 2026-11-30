@@ -32,7 +32,8 @@ lesson 3. The benchmark reads both pools' reserves in one Multicall3 call
 at the resulting local block. It quotes 1 WETH into USDC on Uniswap V2,
 then USDC back into WETH on SushiSwap, rounding down at each swap.
 See PF-1, PF-3, PF-4, PF-7, PF-8 and PF-22 in the
-[protocol facts](../../docs/protocol-facts.md).
+[protocol facts](../../docs/protocol-facts.md). Both pool addresses are listed
+in [PF-103](../../docs/protocol-facts.md#pf-103).
 
 Each runner starts from the same post-sale snapshot. Its WETH holder starts
 with 2 WETH. Deployment, wrapping, funding, approval and the large sale

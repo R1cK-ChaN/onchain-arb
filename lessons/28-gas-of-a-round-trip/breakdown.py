@@ -4,7 +4,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 
-# PF-1 and PF-3. The labels below describe this particular two-pair route.
+# PF-103 identifies the pairs, PF-1 identifies the tokens, and PF-3 gives their order.
 UNI = 0xB4E16D0168E52D35CACD2C6185B44281EC28C9DC
 SUSHI = 0x397FF1542F962076D0BFE58EA045FFA2D347ACA0
 USDC = 0xA0B86991C6218B36C1D19D4A2E9EB0CE3606EB48

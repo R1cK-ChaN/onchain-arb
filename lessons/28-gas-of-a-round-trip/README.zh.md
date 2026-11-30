@@ -18,7 +18,7 @@ python3 fork_cache.py -vv
 
 ## 实验方法
 
-起点是 Ethereum 区块 26,499,325，哈希为 `0xbdc29cf366b22cd48c0105e3629156505b684a2af4f0bb6dad6a009fee34a0f0`。和第 3 课一样，模拟卖家先把 ETH 封装成 WETH，再向 SushiSwap 池子卖出 5 WETH。基准测试在卖出后的本地区块上，通过一次 Multicall3 调用读取两个池子的储备。接着计算报价，先在 Uniswap V2 用 1 WETH 换 USDC，再在 SushiSwap 用 USDC 换回 WETH，每次兑换都向下取整。见[协议事实](../../docs/protocol-facts.md)中的 PF-1、PF-3、PF-4、PF-7、PF-8 和 PF-22。
+起点是 Ethereum 区块 26,499,325，哈希为 `0xbdc29cf366b22cd48c0105e3629156505b684a2af4f0bb6dad6a009fee34a0f0`。和第 3 课一样，模拟卖家先把 ETH 封装成 WETH，再向 SushiSwap 池子卖出 5 WETH。基准测试在卖出后的本地区块上，通过一次 Multicall3 调用读取两个池子的储备。接着计算报价，先在 Uniswap V2 用 1 WETH 换 USDC，再在 SushiSwap 用 USDC 换回 WETH，每次兑换都向下取整。见[协议事实](../../docs/protocol-facts.md)中的 PF-1、PF-3、PF-4、PF-7、PF-8 和 PF-22。两个池子的地址见 [PF-103](../../docs/protocol-facts.md#pf-103)。
 
 每个执行合约都从卖出后的同一份快照开始。每次试验中，持有 WETH 的地址起初都有 2 WETH。部署、封装、注资、授权和那笔大额卖出均在测量前完成。每次试验都在本地区块高度 26,499,340 打包一笔交易，父区块、时间戳和基础费相同，访问列表均为空。测试脚本核对交易回执、两个池子的最终储备以及持有地址实际赚到的 WETH，再恢复快照。这次测量使用 Foundry 1.10.0 和 solc 0.8.30，编译目标为 Prague，优化器的 runs 设置为 200，执行规则采用 Osaka。[第 3 课的基线合约](src/TwoPoolArb.sol) · [四种变体](src/Variants.sol)
 
