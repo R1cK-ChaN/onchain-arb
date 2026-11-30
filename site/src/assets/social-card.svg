@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#183e32"/>
+  <g fill="#e2edb7" font-family="monospace">
+    <text x="72" y="131" font-size="76" font-weight="bold">onchain-arb</text>
+    <text x="72" y="262" font-size="30">Public chain</text>
+    <text x="610" y="530" font-size="30">Local fork</text>
+  </g>
+  <defs>
+    <g id="block" stroke-width="3" stroke-linejoin="round">
+      <path d="M0 -42 63 -11 0 21 -63 -11Z"/>
+      <path d="M-63 -11 0 21 0 71 -63 39Z" fill="#315b48"/>
+      <path d="M0 21 63 -11 63 39 0 71Z" fill="#183e32"/>
+    </g>
+  </defs>
+  <path d="M72 328H1128" stroke="#92b69c" stroke-width="3"/>
+  <path d="M532 375V503H875" fill="none" stroke="#e2edb7" stroke-width="3" stroke-dasharray="10 9"/>
+  <g stroke="#92b69c" fill="#315b48">
+    <use xlink:href="#block" x="216" y="320"/>
+    <use xlink:href="#block" x="875" y="320"/>
+  </g>
+  <g stroke="#e2edb7" fill="#e2edb7">
+    <use xlink:href="#block" x="532" y="320"/>
+    <use xlink:href="#block" x="875" y="495"/>
+  </g>
+</svg>

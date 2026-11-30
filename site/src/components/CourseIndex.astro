@@ -1,21 +1,27 @@
 ---
 import data from '../generated/course.json';
+import { referenceLabel } from '../../settings.mjs';
 
 interface Props { locale: 'en' | 'zh-cn' }
-interface Entry { title: string; summary: string }
+interface Entry { title: string; summary: string; hasFigures: boolean }
 const course: {
-  lessons: { slug: string; number: string; needs: string[]; en: Entry; zh?: Entry }[];
+  lessons: { slug: string; number: string; group: string; needs: string[]; en: Entry; zh?: Entry }[];
   references: { slug: string; en?: { title: string }; zh?: { title: string } }[];
 } = data;
 const { locale } = Astro.props;
 const zh = locale === 'zh-cn';
 const { siteTitleHref } = Astro.locals.starlightRoute;
 const home = siteTitleHref.replace(/\/$/, '');
-const referenceLabels: Record<string, string> = {
-  'protocol-facts': '协议事实',
-  glossary: '术语表',
-  literature: '参考文献',
+const groupLabels: Record<string, string> = {
+  'Ethereum mainnet': '以太坊主网',
+  'Cross-venue comparisons': '跨市场比较',
+  'Other studies': '其他研究',
 };
+const groups = Array.from(Map.groupBy(course.lessons, (lesson) => lesson.group), ([name, lessons]) => ({
+  id: 'venue-' + name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-'),
+  title: zh ? groupLabels[name] || name : name,
+  lessons,
+}));
 const rules = zh
   ? ['只读取公开的链上数据和订单簿。', '所有交易都在本地分叉中模拟，不向公共网络发送交易。', '课程用于学习，不构成投资建议。']
   : ['Public networks and order books are read-only.', 'Transactions run on a local fork. Nothing is sent to a live network.', 'This course is for education. It is not financial advice.'];
@@ -33,27 +39,36 @@ function rowTitle(title: string) {
       <h2 id="lessons">{zh ? '课程目录' : 'Lesson path'}</h2>
       <span>{zh ? `共 ${course.lessons.length} 课` : `${course.lessons.length} lessons`}</span>
     </header>
-    <ol class="path-list" role="list">
-      {course.lessons.map((lesson) => {
+    {groups.length > 1 && <nav class="group-jumps" aria-label={zh ? '按研究市场浏览' : 'Browse by venue'}>
+      {groups.map((group) => <a href={`#${group.id}`}>{group.title}</a>)}
+    </nav>}
+    {groups.map((group) => <section class="path-group" aria-labelledby={group.id}>
+      <h3 id={group.id}>{group.title}</h3>
+      <ol class="path-list" role="list">
+      {group.lessons.map((lesson) => {
         const entry = (zh && lesson.zh) || lesson.en;
         const lang = zh && lesson.zh ? 'zh-CN' : 'en';
         return (
-          <li class="path-row">
+          <li class="path-row" value={Number(lesson.number)}>
             <span class="path-number" aria-hidden="true">{lesson.number}</span>
             <div class="path-entry">
-              <h3>
-                <a lang={lang} href={`${home}/lessons/${lesson.slug}/`}>{rowTitle(entry.title)}</a>
-              </h3>
+              <h4>
+                <a lang={lang} href={`${home}/lessons/${lesson.slug}/`}>
+                  <span class="sr-only">{lang === 'en' ? `Lesson ${lesson.number}: ` : `第 ${lesson.number} 课：`}</span>{rowTitle(entry.title)}
+                </a>
+              </h4>
               <p lang={lang}>{entry.summary}</p>
               <div class="path-tools">
-                <span>{zh ? '所需工具' : 'Needs'}</span>
-                {lesson.needs.length ? lesson.needs.join(' + ') : (zh ? '无' : 'None')}
+                <span>{zh ? '所需工具' : 'Needs'} {lesson.needs.join(' + ') || (zh ? '无' : 'None')}</span>
+                {entry.hasFigures && <span>{zh ? '有图' : 'Illustrated'}</span>}
+                <span>{lesson.zh ? (zh ? '中英双语' : 'English & 中文') : (zh ? '仅英文' : 'English only')}</span>
               </div>
             </div>
           </li>
         );
       })}
-    </ol>
+      </ol>
+    </section>)}
   </section>
 
   <aside class="course-notes" aria-label={zh ? '课程说明与参考资料' : 'Course notes and references'}>
@@ -65,7 +80,7 @@ function rowTitle(title: string) {
       <h2 id="references">{zh ? '参考资料' : 'Reference'}</h2>
       <ul role="list">
         {course.references.filter((ref) => ref.en || zh).map((ref) => (
-          <li><a href={`${home}/reference/${ref.slug}/`}>{zh ? (ref.zh?.title || referenceLabels[ref.slug] || ref.en?.title) : ref.en?.title}</a></li>
+          <li><a href={`${home}/reference/${ref.slug}/`}>{referenceLabel(ref, zh)}</a></li>
         ))}
       </ul>
     </nav>

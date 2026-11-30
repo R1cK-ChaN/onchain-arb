@@ -1,4 +1,4 @@
-import { cpSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { toString } from 'mdast-util-to-string';
@@ -7,12 +7,13 @@ import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import remarkStringify from 'remark-stringify';
 import { unified } from 'unified';
-import { repoUrl, siteUrl } from '../settings.mjs';
+import { referencePages, repoUrl, siteUrl } from '../settings.mjs';
 
 const markdown = unified().use(remarkParse).use(remarkGfm).use(remarkStringify);
-const referenceNames = ['protocol-facts', 'glossary', 'literature'];
+const referenceNames = Object.keys(referencePages);
 const factsRoute = 'reference/protocol-facts';
 const figureExtension = /\.(?:apng|avif|bmp|gif|ico|jpe?g|pdf|png|svg|tiff?|webp)$/i;
+const figureTheme = readFileSync(new URL('../src/styles/paper.css', import.meta.url), 'utf8');
 const stat = (path) => lstatSync(path, { throwIfNoEntry: false });
 
 function pageLink(from, to) {
@@ -127,38 +128,121 @@ function write(path, text) {
   writeFileSync(path, text);
 }
 
-function publishPage(root, source, route, order) {
+function factSections(root) {
+  const file = join(root, 'docs/protocol-facts.md');
+  const sections = new Map();
+  if (!stat(file)?.isFile()) return sections;
+  let section = 'Ethereum mainnet';
+  for (const node of markdown.parse(readFileSync(file, 'utf8')).children) {
+    if (node.type !== 'heading') continue;
+    const title = toString(node);
+    if (node.depth === 2) section = title;
+    const id = node.depth === 3 && /^PF-\d+\b/.exec(title);
+    if (id) sections.set(id[0], section);
+  }
+  return sections;
+}
+
+function lessonDetails(tree, sections) {
+  const venues = new Set();
+  let hasFigures = false;
+  function inspect(node) {
+    if (node.type === 'image' || node.type === 'imageReference' ||
+      (node.type === 'html' && /<img\b/i.test(node.value))) hasFigures = true;
+    if (sections && (node.type === 'text' || node.type === 'inlineCode')) {
+      for (const [id] of node.value.matchAll(/\bPF-\d+\b/g)) venues.add(sections.get(id));
+    }
+    node.children?.forEach(inspect);
+  }
+  inspect(tree);
+  if (!sections) return { hasFigures };
+  const group = venues.has(undefined) || !venues.size ? 'Other studies'
+    : venues.size > 1 ? 'Cross-venue comparisons' : [...venues][0];
+  return { group, hasFigures };
+}
+
+function runNeeds(tree, files) {
+  const start = tree.children.findIndex((node) => node.type === 'heading' && node.depth === 2 && /^run it$/i.test(toString(node)));
+  const instructions = [];
+  if (start >= 0) {
+    for (const node of tree.children.slice(start + 1)) {
+      if (node.type === 'heading' && node.depth <= 2) break;
+      instructions.push(toString(node));
+    }
+  }
+  const run = instructions.join('\n');
+  const needs = [];
+  if (/\bpython(?:3(?:\.\d+)*)?\b/i.test(run)) needs.push('Python');
+  if (/\b(?:foundry|forge|anvil)\b/i.test(run)) needs.push('Foundry');
+  if (needs.length) return needs;
+  if (files.some((name) => name.endsWith('.py'))) needs.push('Python');
+  if (files.includes('foundry.toml')) needs.push('Foundry');
+  return needs;
+}
+
+function publishPage(root, source, route, order, sections, files) {
   const tree = markdown.parse(readFileSync(join(root, source), 'utf8'));
+  const details = route.startsWith('lessons/') && lessonDetails(tree, sections);
+  const needs = files && runNeeds(tree, files);
   const index = tree.children.findIndex((node) => node.type === 'heading' && node.depth === 1);
   if (index < 0) throw new Error(source + ' needs an H1 for its page title.');
   const [heading] = tree.children.splice(index, 1);
   const title = toString(heading);
   const intro = tree.children.slice(index).find((node) => node.type === 'paragraph');
   const summary = intro ? toString(intro).replace(/\s+/g, ' ').trim() : '';
+  const locale = source.endsWith('.zh.md') ? 'zh-cn' : '';
+  const reference = route.startsWith('reference/') && referencePages[route.slice('reference/'.length)];
+  const description = reference ? reference[locale ? 'zh' : 'en'][1] : shortDescription(summary || title, locale || 'en');
   rewriteMarkdown(tree, source, route);
   const frontmatter = [
     '---',
     'title: ' + JSON.stringify(title),
+    'description: ' + JSON.stringify(description),
     'editUrl: ' + JSON.stringify(repoUrl + '/edit/main/' + source),
+    ...(route === 'reference/literature' ? ['tableOfContents:', '  maxHeadingLevel: 2'] : []),
     'sidebar:',
     '  order: ' + order,
     '---',
     '',
   ].join('\n');
-  const locale = source.endsWith('.zh.md') ? 'zh-cn' : '';
   write(join(root, 'site/src/content/docs', locale, route + '.md'), frontmatter + markdown.stringify(tree));
-  return { title, summary };
+  return { title, summary, ...details, ...(needs && { needs }) };
+}
+
+function shortDescription(text, locale) {
+  if (text.length <= 180) return text;
+  let excerpt = '';
+  for (const { segment } of new Intl.Segmenter(locale, { granularity: 'sentence' }).segment(text)) {
+    if ((excerpt + segment).trimEnd().length > 180) break;
+    excerpt += segment;
+  }
+  if (excerpt.trim()) return excerpt.trim();
+  for (const { segment } of new Intl.Segmenter(locale, { granularity: 'word' }).segment(text)) {
+    if ((excerpt + segment).length > 179) break;
+    excerpt += segment;
+  }
+  return excerpt.trimEnd() + '…';
 }
 
 function copyFigures(source, destination) {
   if (!stat(source)?.isDirectory()) return;
-  cpSync(source, destination, {
-    recursive: true,
-    filter(file) {
-      const info = stat(file);
-      return !posix.basename(file).startsWith('.') && (info.isDirectory() || (info.isFile() && figureExtension.test(file)));
-    },
-  });
+  mkdirSync(destination, { recursive: true });
+  for (const entry of readdirSync(source, { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) continue;
+    const from = join(source, entry.name);
+    const to = join(destination, entry.name);
+    if (entry.isDirectory()) copyFigures(from, to);
+    if (!entry.isFile() || !figureExtension.test(entry.name)) continue;
+    if (/\.svg$/i.test(entry.name)) {
+      const svg = readFileSync(from, 'utf8');
+      const root = parseFragment(svg, { sourceCodeLocationInfo: true }).childNodes.find((node) => node.tagName === 'svg');
+      if (!root) throw new Error('Missing SVG root in ' + from);
+      const end = root.sourceCodeLocation.endTag?.startOffset;
+      write(to, end === undefined ? svg : svg.slice(0, end) + '<style>' + figureTheme + '</style>' + svg.slice(end));
+    } else {
+      copyFileSync(from, to);
+    }
+  }
 }
 
 export function sync(root = resolve(import.meta.dirname, '../..')) {
@@ -173,6 +257,7 @@ export function sync(root = resolve(import.meta.dirname, '../..')) {
   rmSync(figures, { recursive: true, force: true });
 
   const course = { lessons: [], references: [] };
+  const sections = factSections(root);
   const directories = readdirSync(join(root, 'lessons'), { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && /^\d{2,}-.+/.test(entry.name))
     .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
@@ -182,10 +267,8 @@ export function sync(root = resolve(import.meta.dirname, '../..')) {
     const files = readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name);
     if (!files.includes('README.md')) continue;
     const number = slug.split('-')[0];
-    const needs = [];
-    if (files.some((file) => file.endsWith('.py'))) needs.push('Python');
-    if (files.includes('foundry.toml')) needs.push('Foundry');
-    const lesson = { slug, number, needs, en: publishPage(root, route + '/README.md', route, Number(number)) };
+    const { needs, group, ...en } = publishPage(root, route + '/README.md', route, Number(number), sections, files);
+    const lesson = { slug, number, group, needs, en };
     if (files.includes('README.zh.md')) lesson.zh = publishPage(root, route + '/README.zh.md', route, Number(number));
     course.lessons.push(lesson);
     copyFigures(join(dir, 'figures'), join(figures, slug));

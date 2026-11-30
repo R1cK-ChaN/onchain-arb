@@ -1,0 +1,22 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { siteUrl } from '../../settings.mjs';
+const home = siteUrl.pathname;
+---
+
+<StarlightPage frontmatter={{
+  title: '404 — Page not found',
+  description: 'Find the lesson index in English or Simplified Chinese. 从中文或英文课程目录继续阅读。',
+  template: 'splash',
+  pagefind: false,
+  tableOfContents: false,
+  prev: false,
+  next: false,
+  head: [{ tag: 'meta', attrs: { name: 'robots', content: 'noindex' } }],
+}}>
+  <p>There is no course page at this address. <a href={`${home}#lessons`}>Browse the lesson index</a>.</p>
+  <section lang="zh-CN">
+    <h2>找不到这个页面</h2>
+    <p>这个地址没有对应的课程页面。<a href={`${home}zh-cn/#lessons`}>浏览中文课程目录</a>。</p>
+  </section>
+</StarlightPage>

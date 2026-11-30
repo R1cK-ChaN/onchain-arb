@@ -2,6 +2,7 @@ import { unified } from '@astrojs/markdown-remark';
 import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
 import { factHeadingIds } from './scripts/fact-heading-ids.mjs';
+import { proseTokens } from './scripts/prose-tokens.mjs';
 import { scrollableTables } from './scripts/scrollable-tables.mjs';
 import { repoUrl, siteUrl } from './settings.mjs';
 
@@ -10,11 +11,17 @@ export default defineConfig({
   base: siteUrl.pathname,
   trailingSlash: 'always',
   markdown: {
-    processor: unified({ rehypePlugins: [factHeadingIds, scrollableTables] }),
+    processor: unified({ rehypePlugins: [factHeadingIds, scrollableTables, proseTokens] }),
   },
   integrations: [
     starlight({
       title: 'onchain-arb',
+      disable404Route: true,
+      head: [
+        { tag: 'meta', attrs: { property: 'og:image', content: new URL('social-card.png', siteUrl).href } },
+        { tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
+        { tag: 'meta', attrs: { property: 'og:image:height', content: '630' } },
+      ],
       locales: {
         root: { label: 'English', lang: 'en' },
         'zh-cn': { label: '简体中文', lang: 'zh-CN' },
@@ -40,6 +47,8 @@ export default defineConfig({
         LanguageSelect: './src/components/CourseLanguageSelect.astro',
         SiteTitle: './src/components/SiteTitle.astro',
         Hero: './src/components/Hero.astro',
+        PageTitle: './src/components/LessonPageTitle.astro',
+        MarkdownContent: './src/components/CourseContent.astro',
       },
     }),
   ],

@@ -7,6 +7,8 @@ import { pathToFileURL } from 'node:url';
 import { createMarkdownProcessor } from '@astrojs/markdown-remark';
 import { repoUrl, siteUrl } from '../settings.mjs';
 import { factHeadingIds } from './fact-heading-ids.mjs';
+import { proseTokens } from './prose-tokens.mjs';
+import { scrollableTables } from './scrollable-tables.mjs';
 import { sync } from './sync.mjs';
 
 test('discover content, localize routes and prune removed source files', (t) => {
@@ -45,7 +47,7 @@ test('discover content, localize routes and prune removed source files', (t) => 
   store(source + 'README.zh.md', '# 示例课\n\n见 PF-7、[下一课](../16-next)和[英文原文](README.md)。');
   store(source + 'sample.py', '');
   store(source + 'foundry.toml', '');
-  store(source + figure, '<svg/>');
+  store(source + figure, '<svg><text fill="currentColor">Sample</text></svg>');
   store('lessons/16-next/README.md', '# Next\n\nSecond.\n\n## Run it');
   store('docs/protocol-facts.md', '# Facts\n\n[Jump](#pf-7-adjustment)\n\n### PF-7 — Adjustment');
   store('docs/literature.zh.md', '# 文献');
@@ -55,7 +57,9 @@ test('discover content, localize routes and prune removed source files', (t) => 
   const course = sync(root);
   assert.deepEqual(course.lessons.map(({ number }) => number), ['15', '16']);
   assert.deepEqual(course.lessons[0].needs, ['Python', 'Foundry']);
-  assert.deepEqual(course.lessons[0].en, { title: 'Lesson sample', summary: 'An example paragraph on two lines.' });
+  assert.deepEqual(course.lessons[0].en, {
+    title: 'Lesson sample', summary: 'An example paragraph on two lines.', hasFigures: true,
+  });
   assert.equal(course.lessons[0].zh.title, '示例课');
   assert.equal(course.lessons[1].zh, undefined);
   assert.deepEqual(course.references, [
@@ -75,7 +79,10 @@ test('discover content, localize routes and prune removed source files', (t) => 
   const imageHref = siteUrl.pathname + 'figures/15-sample/plot%201.svg';
   assert.ok(en.includes('![Plot](' + imageHref + ')'));
   assert.ok(en.includes('<img src="' + imageHref + '" alt="Plot">'));
-  assert.equal(read('site/public/figures/15-sample/plot 1.svg'), '<svg/>');
+  const publishedFigure = read('site/public/figures/15-sample/plot 1.svg');
+  assert.match(publishedFigure, /<text fill="currentColor">Sample<\/text>/);
+  assert.match(publishedFigure, /svg:root\s*\{[^}]*color: var\(--ink\)/);
+  assert.doesNotMatch(read(source + figure), /<style>/);
   assert.ok(en.includes('echo PF-7\n'));
   const zh = read(content + 'zh-cn/lessons/15-sample.md');
   assert.ok(zh.includes('/edit/main/' + source + 'README.zh.md'));
@@ -100,5 +107,51 @@ test('Astro uses the permanent fact ID for the heading and its table of contents
     fileURL: pathToFileURL('/site/src/content/docs/reference/protocol-facts.md'),
   });
   assert.match(code, /<h3 id="pf-7">PF-7/);
-  assert.equal(metadata.headings[0].slug, 'pf-7');
+  assert.deepEqual(metadata.headings.map(({ slug }) => slug), ['ethereum-mainnet', 'pf-7']);
+});
+
+test('group new lessons by cited fact sections, independent of numbering and translation', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'course-venues-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'docs'));
+  writeFileSync(join(root, 'docs/protocol-facts.md'), '# Facts\n\n### PF-70\n\n## New venue\n\n### PF-2 — Fact');
+  const examples = [
+    ['28-new', 'Read `PF-2`.\n\n```\nPF-70\n```', 'New venue'],
+    ['40-mixed', '[PF-2](#fact) and PF-70', 'Cross-venue comparisons'],
+    ['41-main', 'PF-70', 'Ethereum mainnet'],
+    ['42-missing', 'PF-2 and PF-777', 'Other studies'],
+    ['43-none', 'No citations', 'Other studies'],
+  ];
+  for (const [slug, body] of examples) {
+    const dir = join(root, 'lessons', slug);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'README.md'), '# Lesson\n\n' + body);
+  }
+  const { lessons } = sync(root);
+  assert.deepEqual(lessons.map((lesson) => lesson.group), examples.map((example) => example[2]));
+});
+
+test('preserve evidence wording, bare identifiers and the text of links and code', async () => {
+  const renderer = await createMarkdownProcessor({ syntaxHighlight: false, rehypePlugins: [proseTokens] });
+  const address = '0x' + 'ab'.repeat(20);
+  const body = `数字（已核对），地址 ${address}。 [Paper (checked)](https://example.org) and \`(derived)\`.`;
+  const render = async (page) => (await renderer.render(body, {
+    fileURL: pathToFileURL(`/site/src/content/docs/zh-cn/reference/${page}.md`),
+  })).code;
+  const literature = await render('literature');
+  assert.match(literature, /<span class="evidence-note">（已核对）<\/span>/);
+  assert.ok(literature.includes(`<code>${address}</code>`));
+  assert.match(literature, /Paper \(checked\)<\/a> and <code>\(derived\)<\/code>/);
+  assert.doesNotMatch(await render('glossary'), /evidence-note/);
+});
+
+test('use meaningful row and column headers for observation tables', async () => {
+  const renderer = await createMarkdownProcessor({ syntaxHighlight: false, rehypePlugins: [scrollableTables] });
+  const { code } = await renderer.render('## Results\n\n| Depth | |\n|---|---|\n| Median | 4 |\n\n| | Pool |\n|---|---|\n| First | 2 |');
+  assert.match(code, /<caption>Depth<\/caption>/);
+  assert.match(code, /<th scope="row">Median<\/th>/);
+  assert.match(code, /<th scope="col">Pool<\/th>/);
+  assert.match(code, /<th scope="row">First<\/th>/);
+  assert.match(code, /aria-label="Table 2 — Results"/);
+  assert.doesNotMatch(code, /<th><\/th>/);
 });

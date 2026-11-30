@@ -1,0 +1,29 @@
+---
+import PageTitle from '@astrojs/starlight/components/PageTitle.astro';
+import { repoUrl, siteUrl } from '../../settings.mjs';
+import course from '../generated/course.json';
+
+const { id, lang, locale, siteTitleHref } = Astro.locals.starlightRoute;
+const slug = id.match(/(?:^|\/)lessons\/([^/]+)$/)?.[1];
+const index = course.lessons.findIndex((entry) => entry.slug === slug);
+const lesson = course.lessons[index];
+const zh = locale === 'zh-cn';
+const lessonHref = (slug: string) => `${siteTitleHref}lessons/${slug}/`;
+const previous = course.lessons[index - 1];
+const next = course.lessons[index + 1];
+---
+
+<PageTitle />
+{lesson && <div class="lesson-details" lang={lang} data-pagefind-ignore>
+  <div class="lesson-facts">
+    <span>{zh ? '所需工具' : 'Needs'} <strong>{lesson.needs.join(' + ') || (zh ? '无' : 'None')}</strong></span>
+    <a href={`${repoUrl}/tree/main/lessons/${lesson.slug}`}>{zh ? 'GitHub 源码目录' : 'Source on GitHub'}</a>
+    {zh ? <a href={`${siteUrl.pathname}lessons/${lesson.slug}/`} lang="en" hreflang="en">English</a>
+      : lesson.zh ? <a href={`${siteUrl.pathname}zh-cn/lessons/${lesson.slug}/`} lang="zh-CN" hreflang="zh-CN">简体中文</a>
+      : <span>English only</span>}
+  </div>
+  <nav class="lesson-sequence" aria-label={zh ? '按课号阅读' : 'Lesson sequence'}>
+    {previous && <a rel="prev" href={lessonHref(previous.slug)}>{zh ? '上一课' : 'Previous lesson'} {previous.number}</a>}
+    {next && <a rel="next" href={lessonHref(next.slug)}>{zh ? '下一课' : 'Next lesson'} {next.number}</a>}
+  </nav>
+</div>}

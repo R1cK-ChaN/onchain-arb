@@ -23,6 +23,11 @@ function readPage(html, pageUrl) {
 
   function visit(node, languageMenu = false) {
     languageMenu ||= node.tagName === 'starlight-lang-select';
+    if (node.tagName === 'meta' && node.attrs.some(({ name, value }) =>
+      (name === 'property' || name === 'name') && ['og:image', 'twitter:image'].includes(value))) {
+      const image = node.attrs.find(({ name }) => name === 'content');
+      if (image) links.add(image.value);
+    }
     for (const { name, value } of node.attrs ?? []) {
       if (name === 'id' || (name === 'name' && node.tagName === 'a')) {
         anchors.add(value);
