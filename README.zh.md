@@ -26,6 +26,7 @@
 | 16 | [Uniswap V3 池子对比 V2](lessons/16-v3-against-v2/) | Python 3, Foundry | 可运行 |
 | 17 | [Base 上的静默调用与套利成交](lessons/17-probes-on-base/) | Python 3 | 可运行 |
 | 18 | [各结果的价格之和贴着手续费带吗？](lessons/18-fee-band-by-category/) | Python 3 | 可运行 |
+| 19 | [持续记录直接付款](lessons/19-direct-payments-over-time/) | Python 3 | 可运行 |
 | 20 | [YES 和 NO 的订单簿什么时候对不上](lessons/20-mirror-exceptions/) | Python 3 | 可运行 |
 | 21 | [已成交的原子套利普查](lessons/21-atomic-arbitrage-census/) | Python 3 | 可运行 |
 | 22 | [交易所对池子套利留下的痕迹](lessons/22-cex-dex-footprints/) | Python 3 | 可运行 |

@@ -27,6 +27,7 @@ to a live network. See [AGENTS.md](AGENTS.md) for the rules.
 | 16 | [A Uniswap V3 pool against V2](lessons/16-v3-against-v2/) | Python 3, Foundry | ready |
 | 17 | [Silent calls and arbitrage fills on Base](lessons/17-probes-on-base/) | Python 3 | ready |
 | 18 | [Do outcome prices sit at the edge of their fee band?](lessons/18-fee-band-by-category/) | Python 3 | ready |
+| 19 | [Direct payments over time](lessons/19-direct-payments-over-time/) | Python 3 | ready |
 | 20 | [When the YES and NO books disagree](lessons/20-mirror-exceptions/) | Python 3 | ready |
 | 21 | [A census of executed atomic arbitrage](lessons/21-atomic-arbitrage-census/) | Python 3 | ready |
 | 22 | [CEX-DEX arbitrage footprints](lessons/22-cex-dex-footprints/) | Python 3 | ready |
