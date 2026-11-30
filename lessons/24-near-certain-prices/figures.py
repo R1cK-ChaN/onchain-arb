@@ -4,9 +4,9 @@ from pathlib import Path
 # README.md, "Observed", first table: entry threshold, positions, zero payouts,
 # and the mean and median net returns (percent).
 THRESHOLDS = (
-    ("0.95", 292, 6, 0.366, 2.486),
-    ("0.97", 218, 3, 0.237, 1.594),
-    ("0.99", 112, 0, 0.548, 0.497),
+    ("0.95", 304, 4, 1.113, 2.511),
+    ("0.97", 226, 1, 1.132, 1.508),
+    ("0.99", 125, 0, 0.542, 0.497),
 )
 
 
@@ -20,10 +20,10 @@ def returns_by_threshold():
     :root {{ color-scheme: light dark; color: CanvasText; background-color: Canvas; }}
   </style>
   <text x="12" y="25" font-size="20" font-weight="bold">{title}</text>
-  <text x="12" y="48">Scheduled ends: Nov 24, 2026, 18:00–24:00 UTC</text>"""]
+  <text x="12" y="48">Scheduled ends: Nov 24, 2026, 17:00–23:00 UTC</text>"""]
 
     left = 74
-    pixels_per_percent = 88
+    pixels_per_percent = 76
     for index, (threshold, positions, losses, mean, median) in enumerate(THRESHOLDS):
         top = 79 + 75 * index
         parts.append(f'  <text x="12" y="{top}" font-weight="bold">{threshold} pUSD threshold</text>')
@@ -38,8 +38,8 @@ def returns_by_threshold():
             parts.append(f'  <rect x="{left}" y="{y}" width="{width:.2f}" height="9" fill="{color}"/>')
             parts.append(f'  <text x="{left + width + 6:.2f}" y="{y + 10}">{value:.3f}%</text>')
 
-    parts.append(f'  <path d="M{left} 284h{pixels_per_percent * 2.5:g}" stroke="currentColor"/>')
-    for tick in (0, 1, 2, 2.5):
+    parts.append(f'  <path d="M{left} 284h{pixels_per_percent * 3:g}" stroke="currentColor"/>')
+    for tick in (0, 1, 2, 3):
         x = left + pixels_per_percent * tick
         parts.append(f'  <path d="M{x:g} 284v5" stroke="currentColor"/>')
         parts.append(f'  <text x="{x:g}" y="305" text-anchor="middle">{tick}</text>')

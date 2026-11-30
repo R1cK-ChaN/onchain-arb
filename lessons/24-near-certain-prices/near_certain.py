@@ -21,6 +21,7 @@ SHARES = 100
 THRESHOLDS = (950_000, 970_000, 990_000)
 GROUPS = ("no dispute flag", "disputed", "unknown")
 YEAR = 365 * 86400
+DEFAULT_RECORDING = "nov24-17-23"
 
 
 class Excluded(ValueError):
@@ -83,9 +84,10 @@ def prepare(market, resolution):
     if not market.get("closedTime"):
         raise Excluded("missing Gamma close time")
     end = epoch(market["endDate"])
-    start = end - LOOKBACK
+    # Histories use whole seconds. Include only observations at or after each lower bound.
+    start = epoch(market["endDate"], round_up=True) - LOOKBACK
     if market.get("acceptingOrdersTimestamp"):
-        start = max(start, epoch(market["acceptingOrdersTimestamp"]))
+        start = max(start, epoch(market["acceptingOrdersTimestamp"], round_up=True))
     stop = min(end, epoch(market["closedTime"]), settled)
     if start >= stop:
         raise Excluded("trading closed before the entry window")
@@ -263,10 +265,10 @@ def report(study, read_times):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--record", nargs="?", const="nov24", metavar="NAME",
-                      help="save or resume public reads under data/NAME (default nov24)")
-    mode.add_argument("--replay", nargs="?", const="nov24", metavar="NAME",
-                      help="use only the responses already stored under data/NAME")
+    mode.add_argument("--record", nargs="?", const=DEFAULT_RECORDING, metavar="NAME",
+                      help=f"save or resume public reads under data/NAME (default {DEFAULT_RECORDING})")
+    mode.add_argument("--replay", nargs="?", const=DEFAULT_RECORDING, metavar="NAME",
+                      help=f"use only the responses stored under data/NAME (default {DEFAULT_RECORDING})")
     args = parser.parse_args()
     name = args.record if args.replay is None else args.replay
     if not re.fullmatch(r"[A-Za-z0-9_-]+", name):

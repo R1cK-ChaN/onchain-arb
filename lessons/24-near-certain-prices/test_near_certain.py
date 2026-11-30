@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tempfile
 import unittest
@@ -72,6 +73,29 @@ class PositionsTest(unittest.TestCase):
             with self.subTest(early=early):
                 self.assertEqual(study.positions(study.prepare(closed, settled), history)[0], {})
 
+    def test_fractional_open_skips_the_pre_open_price(self):
+        histories = [[point(-120, "0.99")], [point(-119, "0.01")]]
+        openings = ("2026-11-24T19:58:00.750Z", "2026-11-24T19:58:00.000000001Z",
+                    "2026-11-24T14:58:00.000000001-05:00")
+        for opening in openings:
+            with self.subTest(opening=opening), self.assertRaisesRegex(study.Excluded, "only one side"):
+                self.measure(histories, acceptingOrdersTimestamp=opening)
+        histories[0].append(point(-119, "0.97"))
+        rows = self.measure(histories, acceptingOrdersTimestamp=openings[0])
+        self.assertEqual(rows[970000].entry, END - 119)
+        self.assertNotIn(990000, rows)
+        rows = self.measure(histories, acceptingOrdersTimestamp="2026-11-24T20:58:00.000000000+01:00")
+        self.assertEqual(rows[990000].entry, END - 120)
+
+    def test_fractional_end_respects_the_six_hours_and_omits_the_cutoff_second(self):
+        rows = self.measure([
+            [point(-recording.LOOKBACK, "0.99"), point(-recording.LOOKBACK + 1, "0.95"),
+             point(0, "1")],
+            [point(-30, "0.05")],
+        ], endDate="2026-11-24T20:00:00.750Z")
+        self.assertEqual(list(rows), [950000])
+        self.assertEqual(rows[950000].entry, END - recording.LOOKBACK + 1)
+
     def test_tie_does_not_depend_on_the_payout(self):
         rows = self.measure([[point(-10, "0.99")], [point(-10, "0.99")]])
         self.assertEqual(rows[990000].side, "Home")
@@ -130,6 +154,37 @@ class PositionsTest(unittest.TestCase):
 
 
 class PublicReadsTest(unittest.TestCase):
+    def test_equivalent_numeric_fee_exponents_in_record_and_replay(self):
+        for spelling in ("1", "1.0", "10e-1"):
+            with self.subTest(exponent=spelling), tempfile.TemporaryDirectory() as directory:
+                raw = ('{"feesEnabled":true,"feeSchedule":{"rate":0.01,"takerOnly":true,'
+                       '"exponent":' + spelling + '}}').encode()
+                with patch("recording.download", return_value=raw):
+                    for offline in (False, True):
+                        details = recording.Recording(Path(directory), offline).read(recording.GAMMA)
+                        self.assertEqual(study.fee_rate(details), 10000)
+
+    def test_cohort_requires_two_distinct_nonblank_labels(self):
+        for labels in (["", "Away"], ["Home", "Home"], ["  ", "Away"], ["Home", " Home "],
+                       [None, "Away"]):
+            page = {"markets": [market() | {"outcomes": json.dumps(labels)}]}
+            with self.subTest(labels=labels), patch.object(recording.Recording, "read", return_value=page):
+                self.assertEqual(recording.cohort(recording.Recording(None, True)), (0, []))
+
+    def test_cohort_selects_800_by_hash_across_pages(self):
+        ids = [f"condition-{i}" for i in range(805)]
+        expected = sorted(ids, key=lambda key: hashlib.sha256(key.encode()).hexdigest())[:800]
+        for order in (ids, list(reversed(ids))):
+            pages = [
+                {"markets": [market() | {"conditionId": key} for key in order[start:start + 100]],
+                 "next_cursor": str(start + 100) if start + 100 < len(order) else None}
+                for start in range(0, len(order), 100)
+            ]
+            with patch.object(recording.Recording, "read", side_effect=pages):
+                count, sample = recording.cohort(recording.Recording(None, True))
+            self.assertEqual(count, 805)
+            self.assertEqual([row["conditionId"] for row in sample], expected)
+
     def test_record_replay_handmade_pages_and_fail_closed_when_incomplete(self):
         details = market()
         next_day = market() | {"conditionId": "outside", "endDate": recording.END_UNTIL}

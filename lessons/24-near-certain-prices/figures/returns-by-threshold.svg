@@ -6,42 +6,42 @@
     :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
   </style>
   <text x="12" y="25" font-size="20" font-weight="bold">Returns on near-certain outcomes</text>
-  <text x="12" y="48">Scheduled ends: Nov 24, 2026, 18:00–24:00 UTC</text>
+  <text x="12" y="48">Scheduled ends: Nov 24, 2026, 17:00–23:00 UTC</text>
   <text x="12" y="79" font-weight="bold">0.95 pUSD threshold</text>
-  <text x="348" y="79" text-anchor="end">6 of 292 paid zero</text>
+  <text x="348" y="79" text-anchor="end">4 of 304 paid zero</text>
   <path d="M74 87v37" stroke="currentColor"/>
   <text x="12" y="102">Mean</text>
-  <rect x="74" y="92" width="32.21" height="9" fill="#168579"/>
-  <text x="112.21" y="102">0.366%</text>
+  <rect x="74" y="92" width="84.59" height="9" fill="#168579"/>
+  <text x="164.59" y="102">1.113%</text>
   <text x="12" y="122">Median</text>
-  <rect x="74" y="112" width="218.77" height="9" fill="#6e7f91"/>
-  <text x="298.77" y="122">2.486%</text>
+  <rect x="74" y="112" width="190.84" height="9" fill="#6e7f91"/>
+  <text x="270.84" y="122">2.511%</text>
   <text x="12" y="154" font-weight="bold">0.97 pUSD threshold</text>
-  <text x="348" y="154" text-anchor="end">3 of 218 paid zero</text>
+  <text x="348" y="154" text-anchor="end">1 of 226 paid zero</text>
   <path d="M74 162v37" stroke="currentColor"/>
   <text x="12" y="177">Mean</text>
-  <rect x="74" y="167" width="20.86" height="9" fill="#168579"/>
-  <text x="100.86" y="177">0.237%</text>
+  <rect x="74" y="167" width="86.03" height="9" fill="#168579"/>
+  <text x="166.03" y="177">1.132%</text>
   <text x="12" y="197">Median</text>
-  <rect x="74" y="187" width="140.27" height="9" fill="#6e7f91"/>
-  <text x="220.27" y="197">1.594%</text>
+  <rect x="74" y="187" width="114.61" height="9" fill="#6e7f91"/>
+  <text x="194.61" y="197">1.508%</text>
   <text x="12" y="229" font-weight="bold">0.99 pUSD threshold</text>
-  <text x="348" y="229" text-anchor="end">0 of 112 paid zero</text>
+  <text x="348" y="229" text-anchor="end">0 of 125 paid zero</text>
   <path d="M74 237v37" stroke="currentColor"/>
   <text x="12" y="252">Mean</text>
-  <rect x="74" y="242" width="48.22" height="9" fill="#168579"/>
-  <text x="128.22" y="252">0.548%</text>
+  <rect x="74" y="242" width="41.19" height="9" fill="#168579"/>
+  <text x="121.19" y="252">0.542%</text>
   <text x="12" y="272">Median</text>
-  <rect x="74" y="262" width="43.74" height="9" fill="#6e7f91"/>
-  <text x="123.74" y="272">0.497%</text>
-  <path d="M74 284h220" stroke="currentColor"/>
+  <rect x="74" y="262" width="37.77" height="9" fill="#6e7f91"/>
+  <text x="117.77" y="272">0.497%</text>
+  <path d="M74 284h228" stroke="currentColor"/>
   <path d="M74 284v5" stroke="currentColor"/>
   <text x="74" y="305" text-anchor="middle">0</text>
-  <path d="M162 284v5" stroke="currentColor"/>
-  <text x="162" y="305" text-anchor="middle">1</text>
-  <path d="M250 284v5" stroke="currentColor"/>
-  <text x="250" y="305" text-anchor="middle">2</text>
-  <path d="M294 284v5" stroke="currentColor"/>
-  <text x="294" y="305" text-anchor="middle">2.5</text>
+  <path d="M150 284v5" stroke="currentColor"/>
+  <text x="150" y="305" text-anchor="middle">1</text>
+  <path d="M226 284v5" stroke="currentColor"/>
+  <text x="226" y="305" text-anchor="middle">2</text>
+  <path d="M302 284v5" stroke="currentColor"/>
+  <text x="302" y="305" text-anchor="middle">3</text>
   <text x="184" y="328" text-anchor="middle">Net return per position (%)</text>
 </svg>

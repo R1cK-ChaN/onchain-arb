@@ -3,10 +3,12 @@
 import gzip
 import hashlib
 import json
+import re
 import sys
 import tempfile
 import time
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -22,8 +24,8 @@ CTF = "0x4d97dcd97ec945f40cf65f87097ace5ea0476045"
 RESOLUTION_TOPIC = "0xb44d84d3289691f71497564b85d4233648d9dbae8cbdbb4329f301c3a0185894"
 FIRST_BLOCK = 97_847_000
 LAST_BLOCK = 98_197_000
-END_FROM = "2026-11-24T18:00:00Z"
-END_UNTIL = "2026-11-25T00:00:00Z"
+END_FROM = "2026-11-24T17:00:00Z"
+END_UNTIL = "2026-11-24T23:00:00Z"
 RESOLVED_FROM = "2026-11-24T00:00:00Z"
 RESOLVED_UNTIL = "2026-11-30T00:00:00Z"
 LOOKBACK = 6 * 3600
@@ -33,11 +35,17 @@ DATA = Path(__file__).resolve().parent / "data"
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
-def epoch(text):
+def epoch(text, *, round_up=False):
     moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
     if moment.utcoffset() is None:
         raise ValueError(f"timestamp has no timezone: {text}")
-    return (moment - EPOCH) // timedelta(seconds=1)
+    seconds, remainder = divmod(moment - EPOCH, timedelta(seconds=1))
+    if round_up:
+        # fromisoformat discards digits after microseconds.
+        fraction = re.search(r"[.,](\d+)(?=Z|[+-])", text)
+        if remainder or (fraction and fraction[1][6:].strip("0")):
+            return seconds + 1
+    return seconds
 
 
 def iso(seconds):
@@ -105,7 +113,7 @@ class Recording:
             })
             raw = download(request)
             record = b'{"read_at":' + str(int(time.time())).encode() + b',"body":' + raw + b"}"
-            result = json.loads(record, parse_float=str)
+            result = json.loads(record, parse_float=Decimal)
             if isinstance(result["body"], dict) and "error" in result["body"]:
                 raise ValueError(f"public read failed at {endpoint}: {result['body']['error']}")
             self.directory.mkdir(parents=True, exist_ok=True)
@@ -114,7 +122,7 @@ class Recording:
             Path(temp.name).replace(path)
         else:
             with gzip.open(path, "rt") as saved:
-                result = json.load(saved, parse_float=str)
+                result = json.load(saved, parse_float=Decimal)
         self.read_times.append(result["read_at"])
         return result["body"]
 
@@ -133,8 +141,11 @@ def cohort(source):
                 continue
             condition = market.get("conditionId")
             sides = tokens(market)
-            if (condition and len(array(market.get("outcomes"))) == 2
-                    and len(sides) == 2 and all(sides) and sides[0] != sides[1]):
+            labels = array(market.get("outcomes"))
+            if len(labels) != 2 or not all(isinstance(label, str) and label.strip() for label in labels):
+                continue
+            if (condition and labels[0].strip() != labels[1].strip() and len(sides) == 2
+                    and all(sides) and sides[0] != sides[1]):
                 candidates.setdefault(condition, market)
         cursor = page.get("next_cursor")
         if not cursor:
