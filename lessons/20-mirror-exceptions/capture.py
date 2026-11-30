@@ -11,7 +11,7 @@ from email.utils import parsedate_to_datetime
 from http.client import HTTPException
 from urllib.parse import urlencode
 
-from evidence import compare
+from evidence import compare, has_paired_quote
 
 GAMMA = "https://gamma-api.polymarket.com"
 CLOB = "https://clob.polymarket.com"
@@ -92,11 +92,14 @@ def pick_markets(count):
     for market in listed:
         if not (market.get("enableOrderBook") and market.get("acceptingOrders")):
             continue
-        if market.get("version") == "v2":
+        version = market.get("version")
+        if version == "v2":
             ids = market.get("positionIds") or []
-        else:
+        elif version == "v1":
             ids = json.loads(market.get("clobTokenIds") or "[]")
-        if len(ids) == 2:
+        else:
+            continue
+        if isinstance(ids, list) and len(ids) == 2 and None not in ids:
             markets.append({
                 "question": market["question"], "condition": market["conditionId"],
                 "yes": str(ids[0]), "no": str(ids[1]),
@@ -149,7 +152,10 @@ def poll_summary(sample):
         states[side] = None if book is None else [book["timestamp"], book["hash"]]
         if book is not None and (not book["bids"] or not book["asks"]):
             empty = True
-    return {**states, "empty": empty, "differences": sample["differences"]}
+    yes, no = sample["yes"], sample["no"]
+    paired_quote = yes is not None and no is not None and has_paired_quote(yes, no)
+    return {**states, "empty": empty, "paired_quote": paired_quote,
+            "differences": sample["differences"]}
 
 
 def follow(markets, now_ns):
@@ -197,13 +203,13 @@ def capture(duration, interval, emit, markets=50):
         "follow_rounds": FOLLOW_ROUNDS, "follow_interval_s": FOLLOW_INTERVAL,
     })
     poll = 0
-    first_end = None
+    first_start = None
     while True:
         poll += 1
         start = time.monotonic()
         books, meta = read_books(tokens, True, now_ns)
-        if first_end is None:
-            first_end = meta["end_ns"]
+        if first_start is None:
+            first_start = meta["start_ns"]
         samples = {
             market["condition"]: pair_sample(market, books, meta) for market in cohort
         }
@@ -218,7 +224,7 @@ def capture(duration, interval, emit, markets=50):
                     "type": "exception", "poll": poll, "condition": condition,
                     "trigger": samples[condition], "rounds": rounds[condition],
                 })
-        if meta["start_ns"] - first_end >= duration * 1_000_000_000:
+        if meta["start_ns"] - first_start >= duration * 1_000_000_000:
             break
         time.sleep(max(0, start + interval - time.monotonic()))
     emit({"type": "end", "ended_utc": utc_now(), "elapsed_ns": now_ns()})

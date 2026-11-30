@@ -117,6 +117,60 @@ class MirrorTest(unittest.TestCase):
         ])
 
 
+class Lesson7SubsetTest(unittest.TestCase):
+    def screen(self, pair):
+        market = {"condition": "m", "yes": "m-yes", "no": "m-no"}
+        window = clock_window(0, 10)
+        books_by_id = {book["asset_id"]: book for book in pair.values()}
+        trigger = capture.pair_sample(market, books_by_id, window)
+        rows = [
+            {"type": "header", "markets": [market], "started_utc": "2000-01-01T00:00:00Z"},
+            {"type": "poll", "poll": 1, "pairs": {"m": capture.poll_summary(trigger)}, **window},
+        ]
+        return rows, trigger
+
+    def test_three_sided_book_with_paired_bids_or_asks_counts(self):
+        for side in ("asks", "bids"):
+            with self.subTest(removed_yes_side=side):
+                pair = books("m", 100, 100, "10")
+                pair["yes"][side] = []
+                rows, _ = self.screen(pair)
+                stats = mirror.summarize(rows)
+                self.assertEqual(stats["counts"]["lesson7_pairs"], 1)
+                self.assertEqual(stats["counts"]["lesson7_triggers"], 1)
+                self.assertTrue(stats["events"][0]["lesson7"])
+
+    def test_opposite_sides_or_unequal_timestamps_do_not_qualify(self):
+        for same_time in (True, False):
+            with self.subTest(same_time=same_time):
+                pair = books("m", 100, 100 if same_time else 101, "10")
+                pair["yes"]["asks"] = []
+                if same_time:
+                    pair["no"]["bids"] = []
+                rows, _ = self.screen(pair)
+                stats = mirror.summarize(rows)
+                self.assertEqual(stats["counts"]["lesson7_pairs"], 0)
+
+    def test_old_empty_side_summary_needs_raw_books_for_subset(self):
+        pair = books("m", 100, 100, "10")
+        pair["yes"]["asks"] = []
+        rows, trigger = self.screen(pair)
+        rows[1]["pairs"]["m"].pop("paired_quote", None)
+        partial = mirror.summarize(rows)
+        with redirect_stdout(io.StringIO()) as output:
+            mirror.report(partial)
+        self.assertIn("0..1 mismatches in 0..1", output.getvalue())
+        rows.append({"type": "exception", "condition": "m", "poll": 1,
+                     "trigger": trigger, "rounds": []})
+        replayed = mirror.summarize(rows)
+        self.assertEqual(replayed["counts"]["lesson7_pairs"], 1)
+        self.assertEqual(replayed["counts"]["lesson7_triggers"], 1)
+        self.assertTrue(replayed["events"][0]["lesson7"])
+        with redirect_stdout(io.StringIO()) as output:
+            mirror.report(replayed)
+        self.assertIn("1 mismatches in 1 ", output.getvalue())
+
+
 class EvidenceTest(unittest.TestCase):
     def test_elapsed_bounds_round_outward_after_subtracting(self):
         pair = books("m", 100, 100)
@@ -288,11 +342,25 @@ class EvidenceTest(unittest.TestCase):
         trigger = sample(0, books("m", 100, 100))
         clear = books("m", 105, 105, "10")
         again = books("m", 110, 110)
-        rounds = [follow(100, clear)] + [follow(at, again) for at in (500, 1500, 3000)]
-        self.assertEqual(classify(trigger, rounds)["kind"], "unresolved")
+        recurrence = [follow(at, again) for at in (500, 1500, 3000)]
+        self.assertEqual(classify(trigger, recurrence)["stable_span_ms"], 2488)
+        missing = follow(100, again)
+        missing["single"]["no"] = None
+        for label, stop in (("clear", follow(100, clear)), ("missing book", missing)):
+            with self.subTest(label):
+                result = classify(trigger, [stop, *recurrence])
+                self.assertEqual((result["kind"], result["stable_span_ms"]), ("unresolved", 0))
 
 
 class ReplayTest(unittest.TestCase):
+    def test_trigger_asset_ids_must_match_the_market_roster(self):
+        for side in ("yes", "no"):
+            with self.subTest(side=side):
+                rows = list(handmade_recording())
+                rows[0]["markets"][0][side] = f"other-{side}"
+                with self.assertRaisesRegex(ValueError, "asset_id"):
+                    mirror.summarize(rows)
+
     def test_record_and_replay_the_same_handmade_window_without_network(self):
         def fake_capture(duration, interval, emit):
             for row in handmade_recording():
@@ -332,6 +400,52 @@ class ReplayTest(unittest.TestCase):
 
 
 class CaptureTest(unittest.TestCase):
+    def test_market_selection_uses_only_the_supported_versions_and_ids(self):
+        common = {
+            "enableOrderBook": True, "acceptingOrders": True, "question": "Market?",
+            "conditionId": "invalid", "clobTokenIds": '["11","12"]', "positionIds": ["22", "23"],
+        }
+        valid = [dict(common, version=v, conditionId=v) for v in ("v1", "v2")]
+        for invalid in (
+            dict(common, version="v3"),
+            common,
+            dict(common, version="v2", positionIds=[None, "23"]),
+            dict(common, version="v1", clobTokenIds='["11",null]'),
+        ):
+            with self.subTest(invalid=invalid), patch.object(
+                capture, "fetch", return_value=([invalid, *valid], {})
+            ):
+                markets = capture.pick_markets(2)
+                self.assertEqual([(m["condition"], m["yes"], m["no"]) for m in markets],
+                                 [("v1", "11", "12"), ("v2", "22", "23")])
+
+    def test_duration_runs_from_the_first_scan_start(self):
+        clock_ns = 0
+        rows = []
+
+        def advance(seconds):
+            nonlocal clock_ns
+            clock_ns += round(seconds * 1_000_000_000)
+
+        def read(tokens, batch, now_ns):
+            start = now_ns()
+            advance(0.010)
+            return {}, {"start_ns": start, "end_ns": now_ns()}
+
+        with (
+            patch.object(capture, "pick_markets", return_value=[{
+                "condition": "m", "yes": "m-yes", "no": "m-no",
+            }]),
+            patch.object(capture, "read_books", side_effect=read),
+            patch("capture.time.monotonic_ns", side_effect=lambda: clock_ns),
+            patch("capture.time.monotonic", side_effect=lambda: clock_ns / 1_000_000_000),
+            patch("capture.time.sleep", side_effect=advance),
+        ):
+            capture.capture(300, 4, rows.append)
+        starts = [row["start_ns"] for row in rows if row["type"] == "poll"]
+        self.assertEqual((len(starts), starts[0], starts[-1]), (76, 0, 300_000_000_000))
+        self.assertEqual(rows[-1]["elapsed_ns"], 300_010_000_000)
+
     def test_429_honors_retry_after_and_times_only_the_successful_read(self):
         response = io.BytesIO(b"[]")
         response.headers = {}

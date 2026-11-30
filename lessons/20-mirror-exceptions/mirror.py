@@ -9,7 +9,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from evidence import NS_PER_MS, classify, compare, request_window_ns
+from evidence import NS_PER_MS, classify, compare, has_paired_quote, request_window_ns
 
 
 DATA = Path(__file__).resolve().parent / "data"
@@ -57,10 +57,10 @@ def summarize(records):
                 same_time = str(pair["yes"][0]) == str(pair["no"][0])
                 counts["different_time"] += not same_time
                 counts["empty"] += pair["empty"]
-                comparable = same_time and not pair["empty"]
-                counts["lesson7_pairs"] += comparable
+                # Older polls only recorded whether any of the four sides was empty.
+                paired_quote = pair.get("paired_quote", None if pair["empty"] else True)
+                comparable = same_time and paired_quote
                 if pair["differences"]:
-                    counts["lesson7_triggers"] += comparable
                     at_best = [d for d in pair["differences"] if d["best"]]
                     counts["best_at_trigger"] += bool(at_best)
                     counts["price_at_trigger"] += any(0 in (d["implied"], d["shown"]) for d in at_best)
@@ -68,6 +68,9 @@ def summarize(records):
                     key = condition, tuple(pair["yes"]), tuple(pair["no"])
                     first_end = states.setdefault(key, end)
                     counts["max_repeat_ms"] = max(counts["max_repeat_ms"], (start - first_end) // NS_PER_MS)
+                else:
+                    counts["lesson7_pairs"] += comparable is True
+                    counts["unknown_pairs"] += comparable is None
         elif row["type"] == "exception":
             key = (row["poll"], row["condition"])
             if key not in pending:
@@ -78,8 +81,15 @@ def summarize(records):
                 raise ValueError(f"trigger levels disagree with poll {key}")
             for side in ("yes", "no"):
                 book = trigger[side]
+                if book["asset_id"] != markets[row["condition"]][side]:
+                    raise ValueError(f"trigger {side} asset_id disagrees with market roster {key}")
                 if (str(book["timestamp"]), book["hash"]) != (str(pair[side][0]), pair[side][1]):
                     raise ValueError(f"trigger state disagrees with poll {key}")
+            eligible = (str(trigger["yes"]["timestamp"]) == str(trigger["no"]["timestamp"])
+                        and has_paired_quote(trigger["yes"], trigger["no"]))
+            if comparable is not None and eligible != comparable:
+                raise ValueError(f"trigger quote availability disagrees with poll {key}")
+            comparable = eligible
             event = classify(trigger, row["rounds"])
             counts["rounds"] += len(row["rounds"])
             counts["cross_depth_rounds"] += event["cross_depth_rounds"]
@@ -106,12 +116,20 @@ def summarize(records):
         })
     for event in stats["events"]:
         stats["kinds"][event["kind"]] += 1
+        counts["lesson7_pairs"] += event["lesson7"] is True
+        counts["lesson7_triggers"] += event["lesson7"] is True
+        counts["unknown_pairs"] += event["lesson7"] is None
+        counts["unknown_triggers"] += event["lesson7"] is None
     counts["distinct_triggers"] = len(states)
     return stats
 
 
 def limits(values):
     return f"{min(values)}..{max(values)}" if values else "-"
+
+
+def count_range(known, unknown):
+    return f"{known}..{known + unknown}" if unknown else str(known)
 
 
 def report(stats):
@@ -125,9 +143,13 @@ def report(stats):
           f"{counts['poll_errors']} poll errors")
     print(f"Among returned pairs: {counts['different_time']} with different timestamps, "
           f"{counts['empty']} with an empty side (can overlap)")
-    print(f"Lesson 7 subset: {counts['lesson7_triggers']} mismatches in "
-          f"{counts['lesson7_pairs']} same-timestamp, nonempty pairs | "
+    triggers = count_range(counts["lesson7_triggers"], counts["unknown_triggers"])
+    pairs = count_range(counts["lesson7_pairs"], counts["unknown_pairs"])
+    print(f"Lesson 7 subset: {triggers} mismatches in {pairs} same-timestamp pairs "
+          f"with bids on both books or asks on both books | "
           f"both endpoints repeated the original mismatched states in {counts['reproduced_lesson7']}")
+    if counts["unknown_pairs"]:
+        print("Subset ranges include older summaries with an empty side and no saved books.")
     print(f"{len(stats['events'])} triggers | {counts['distinct_triggers']} distinct pinned "
           f"pairs | {counts['rounds']} follow-up rounds | incomplete pairs: "
           f"batch {counts['incomplete_batch']}, single {counts['incomplete_single']}")
@@ -145,7 +167,8 @@ def report(stats):
         events = [e for e in stats["events"] if e["kind"] == kind]
         clears = [e["first_clear_ms"] for e in events if e["first_clear_ms"] is not None]
         seen = [e["last_seen_ms"] for e in events]
-        print(f"{kind:12} {count:6} {sum(e['lesson7'] for e in events):10} "
+        members = [e["lesson7"] for e in events]
+        print(f"{kind:12} {count:6} {count_range(members.count(True), members.count(None)):>10} "
               f"{sum(e['best'] for e in events):9} {sum(e['best_price_differs'] for e in events):15} "
               f"{limits(seen):>15} {limits(clears):>18} {count - len(clears):15}")
     if stats["events"]:
@@ -180,7 +203,8 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--record", type=Path, metavar="FILE", help="write a new JSONL recording")
     mode.add_argument("--replay", type=Path, metavar="FILE", help="analyze a recording offline")
-    parser.add_argument("--duration", type=float, default=1800, help="sampling seconds (default 1800)")
+    parser.add_argument("--duration", type=float, default=1800,
+                        help="minimum seconds from first to last scan start (default 1800)")
     parser.add_argument("--interval", type=float, default=2, help="seconds between polls (default 2)")
     args = parser.parse_args()
     if args.replay:

@@ -58,6 +58,11 @@ def compare(yes, no):
     return _differences(_depth(yes, "yes"), _depth(no, "no"))
 
 
+def has_paired_quote(yes, no):
+    """Lesson 7 can sum bids or asks when that side exists on both books."""
+    return any(yes[side] and no[side] for side in ("bids", "asks"))
+
+
 @dataclass
 class View:
     asset: str

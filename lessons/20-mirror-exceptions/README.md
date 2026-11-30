@@ -1,10 +1,11 @@
 # Lesson 20: when the YES and NO books disagree
 
-In ten minutes on November 26, 2026, lesson 7 found nine book pairs with a
-different size at one price among 12,227 comparable pairs. In one case the
-same discrepancy appeared twice, two seconds apart. This lesson asks what a
-second observer could have read while the discrepancy was visible.
-[Lesson 7](../07-yes-no-sum/)
+From 12:28:44 to 12:38:43 UTC on November 26, 2026, lesson 7 found a size
+difference at one price in nine of 12,227 pairs with matching timestamps
+and all four sides present (PF-15). The original report describes one
+difference that appeared in two reads two seconds apart. This lesson asks
+whether a second public book route sees the same difference.
+[Original lesson 7 report](https://github.com/R1cK-ChaN/onchain-arb/blob/2b92c82cbe95d6335e3952a4bf10f634dd65a3e1/lessons/07-yes-no-sum/README.md#observed-on-2026-11-26)
 
 ## Run it
 
@@ -18,22 +19,29 @@ python3 lessons/20-mirror-exceptions/mirror.py --replay session.jsonl
 
 A bare filename goes under this lesson's ignored `data/` directory. The
 recorder creates a new file on each run. Omit `--record` for a UTC filename.
-`--duration` and `--interval` take seconds. Each replay prints a row for
-every exception, keyed by poll number and market condition ID.
+`--duration` is the minimum time from the first to the last scan start.
+`--interval` sets the target seconds between starts. The recorder finishes
+the last scan and its follow-ups. Each replay prints a row for every
+exception, keyed by poll number and market condition ID. On older recordings,
+an empty-side summary may omit which sides had quotes. Replay uses the full
+trigger books when available and reports a range for any unknown subset count.
 
 ## What it does
 
 The script picks the first 50 eligible binary markets in Gamma's descending
-24-hour volume ranking, as in lesson 7. It keeps those markets for the whole
-run. YES and NO mean the first and second outcomes, including markets where
-the outcomes have team names.
+24-hour volume ranking. Each must accept orders and have two outcome IDs
+in the field for its listed version (PF-14). The cohort stays fixed for the
+whole run. YES and NO mean the first and second outcomes, including markets
+where the outcomes have team names.
 
 One batch request reads all 100 outcome books. For each returned pair, the
 script compares the mirrored sizes at every price (PF-15). It keeps prices and
 sizes as integers in millionths. A missing price has zero size. It records
-each outcome's timestamp and hash (PF-14). It checks pairs with unequal
-timestamps and books with an empty side too, and reports the lesson 7 subset
-separately. [Protocol facts](../../docs/protocol-facts.md)
+each outcome's timestamp and hash (PF-14). Every complete pair is screened.
+The lesson 7 subset requires equal timestamps. Both books must have bids,
+or both must have asks. A pair with three sides can qualify. A YES bid and
+its mirrored NO ask alone cannot supply either sum.
+[Lesson 7](../07-yes-no-sum/) · [Protocol facts](../../docs/protocol-facts.md)
 
 Any size difference starts seven follow-up rounds before the next full scan.
 Each round requests both books in a batch and each book individually. The
@@ -50,7 +58,7 @@ states. The first applicable description below assigns the class.
 | Class | Evidence in the follow-up |
 |---|---|
 | Endpoints disagree | At an originally affected level, the two routes show different sizes for the same token and server timestamp. This can occur across rounds, including a batch trigger and a later single-book read. While following the original discrepancy, a conflicting read can also fall strictly between two reads of an unchanged token state on the other route. |
-| Stable mismatch | Both routes return the same mismatched pair in successive follow-up rounds. Each token has the same hash, timestamp and depth in those replies. At least two seconds separate the last reply in the first matching round and the first request in a later matching round. |
+| Stable mismatch | Both routes return the same mismatched pair in successive follow-up rounds. Each token keeps its hash, timestamp and depth. At least two seconds separate the last reply in the first matching round and the first request in a later matching round. Tracking for this rule stops as soon as either route lacks a book or neither route still sees a difference at any originally affected level. A later recurrence starts no new stability interval for this trigger. |
 | One view catches up | The initially older view advances to the leading view's timestamp and mirrors its depth on both routes. The leading view keeps its original state through that round. A later mismatch can occur after this catch-up. |
 | Gone on the next read | Both routes show a mirror on the first follow-up round and no later read finds a mismatch in that follow-up. |
 | Unresolved | No earlier rule applies. For example, both views can advance together after the routes repeat a discrepancy less than two seconds apart. |
@@ -58,8 +66,9 @@ states. The first applicable description below assigns the class.
 A clear round requires equal outcome timestamps and mirrored levels on each
 route. The table times the whole investigation. Its lower bound runs from the
 end of the trigger request to the start of the last request showing any
-mismatch. Its upper bound runs from the start of the trigger request through
-all replies in the first clear round after the final mismatch. An earlier
+mismatch, or is zero if only the trigger showed a difference. Its upper
+bound runs from the start of the trigger request through all replies in
+the first clear round after the final mismatch. An earlier
 clear can be followed by a discrepancy at a different price. The best-level
 count also covers the whole investigation.
 
@@ -70,77 +79,80 @@ in which the reading could have occurred.
 
 ## Observed on November 30, 2026
 
-The 50-market recording ran from 10:04:43.715 to 10:09:50.921 UTC. The
-first and last scan starts were 304.006 seconds apart. All 77 scans returned
-both books for every market, giving 3,850 complete pairs. Of those, 22 had
-unequal timestamps and 403 had an empty side. Three met both conditions.
-That leaves 3,428 same-timestamp pairs with nonempty sides, the lesson 7
-subset. Two of those pairs triggered a follow-up. Neither original state
-pair was reproduced on both routes in the same follow-up round.
+The recording ran from 11:54:07.187 to 11:59:10.220 UTC, a wall-clock
+span of 303.033 seconds. The first and last scan starts were 300.005 seconds
+apart. The 76 scans of 50 markets requested 3,800 pairs. In 29 cases at
+least one book was missing. Of the 3,771 complete pairs, 16 had different
+timestamps. The other 3,755 had matching timestamps. Of these, 503 lacked
+both a bid sum and an ask sum. All 3,252 remaining pairs had all four sides.
+Allowing a pair with just one sum added no observations in this window.
 
-Across all pairs, 21 triggers represented 20 distinct pairs of states. Both
-routes returned both books in all 147 follow-up rounds. The recording is
-cached as `data/audit-window.jsonl` (SHA-256
-`76c4011bce8c249b1ab3e6fbd867341805913e3e1389fa0c153fba2bb1e50590`).
+Four of the 3,252 pairs in the lesson 7 subset triggered (0.12%). In none
+of those four did both routes repeat the original state pair in the same
+follow-up round. Across all complete pairs, 19 triggers represented 17
+distinct pairs of states. Both routes returned both books in all 133
+follow-up rounds. Replay the local cache with `--replay review-window.jsonl`.
+Its SHA-256 is `9d614b7ad1bec432b1a8aaa0359e80b22747a285d6066bce5bcd124fcca6cab5`.
 
-![Of 21 triggers in the November 30 window, 3 were gone on the next read, 3 met the two-second stability rule, and 15 remained unresolved.](figures/follow-up-outcomes.svg)
+![Of 19 triggers in the 11:54 UTC window, 1 was gone on the next read, 4 met the stability rule and 14 remained unresolved.](figures/follow-up-outcomes.svg)
 
 | Class in this window | Triggers | In lesson 7 subset | Touched best | Last mismatch, lower bound (s) | First clear after last mismatch, upper bound (s) | No clear after last mismatch |
 |---|---:|---:|---:|---:|---:|---:|
-| Gone on next read | 3 | 0 | 0 | 0 | 0.560–0.814 | 0 |
+| Gone on next read | 1 | 0 | 0 | 0 | 0.785 | 0 |
 | One view caught up | 0 | 0 | 0 | — | — | 0 |
-| Stable mismatch | 3 | 0 | 0 | 2.407–2.411 | — | 3 |
+| Stable mismatch | 4 | 0 | 2 | 2.407–2.409 | — | 4 |
 | Endpoints disagreed at the affected level under the timing tests | 0 | 0 | 0 | — | — | 0 |
-| Unresolved | 15 | 2 | 6 | 0.009–2.440 | 1.037–3.287 | 5 |
+| Unresolved | 14 | 4 | 5 | 0.008–2.408 | 1.154–3.170 | 6 |
 
-The time columns give the range of bounds measured from the trigger. In
-the three stable cases, the separate interval supported by both routes
-ranged from 2.120 to 2.185 seconds. In 13 investigations, a mismatch
-appeared after a clear round. Eight investigations ended without a clear
-round after the final mismatch.
+For the four stable triggers, the lower bounds measured between matching
+follow-up rounds ranged from 2.171 to 2.196 seconds. In 11 investigations
+a mismatch appeared after a clear round. Ten ended without a clear round
+after their last mismatch.
 
-One trigger touched the best level and differed in best price at detection.
-Counting follow-ups, six investigations touched the best level and three
-showed a best-price difference. In 52 of the 147 rounds the routes returned
-different depth for at least one token. None of the 21 investigations met
-the endpoint-conflict rule at an originally affected price.
+At detection, three triggers touched the best level and one differed in
+best price. Including follow-ups, seven investigations touched the best
+level and three showed a best-price difference. In 43 of the 133 rounds
+the routes returned different depth for at least one token. None of the
+19 investigations met the endpoint-conflict rule at an originally affected level.
 
 ## Reading the result
 
-Polls 3 and 4 show why triggers and distinct states are counted separately.
-In the Riemann Hypothesis market, YES implied 91,564.69 shares at the 0.99 NO
-ask. NO showed 91,559.69, a difference of 5 shares. The YES and NO timestamps
-were 1796033090730 and 1796033090738. Both routes returned those same states
-in all seven follow-ups to poll 3. From the end of the first matching round
-to the start of the seventh, at least 2.120 seconds elapsed.
+Polls 49 and 50 each triggered on the same two states in the Javokhir
+Sindarov chess market. At the best NO ask of 0.13, YES implied 27,466.59
+shares and NO showed 27,566.59, a difference of 100 shares. Both routes
+returned those states in all seven follow-ups to each scan. The YES and
+NO timestamps were `1796039836658` and `1796039836659`. The one-millisecond
+difference puts both triggers outside the lesson 7 subset.
 
-Poll 4 detected the same pair of hashes again. By its first follow-up, both
-tokens had advanced to timestamp 1796033095957 and both routes showed a
-mirror. All replies in that round arrived within 0.560 seconds of the
-trigger request. Both tokens had changed, so this reading cannot identify
-which side accounted for the earlier five-share difference.
+At poll 21 in the new window, both books for Soma Bay 2: Kacper
+Szymkowiak vs Christopher Papa carried timestamp `1796039727271`. At the
+0.31 NO ask, YES implied 502 shares and NO showed 517, a difference of
+15 shares. By the first follow-up both routes showed 517 there, although
+the single-book reads differed at other prices. In round 3 both routes
+returned matched books at timestamp `1796039728609`. The single-book
+reads differed again in round 4, at other prices. Those later differences
+count toward the last sighting in the table. They cannot show how long
+the original 15-share difference lasted.
 
-The earlier November 30 window (09:12:20.910–09:42:23.672 UTC) illustrates
-why the starting observation matters. At poll 515 both routes
-repeated the original mismatch in five follow-up rounds. The published
-2.026 seconds included the initial batch-only read. The audit measured
-1.750 seconds from the end of the first matching round to the start of the
-fifth, using the old recording's millisecond readings. The repeated quotes
-fall short of the two-second threshold. The full earlier recording was
-unavailable for reclassification. On the new five-minute window, the old
-and corrected rules assigned all 21 triggers to the same classes.
+Two earlier November 30 reports counted only pairs with equal timestamps
+and all four sides in their lesson 7 subsets. The 09:12–09:42 UTC window
+reported 11 mismatches in 31,849 such pairs (PF-15). The 10:04:43.715–10:09:50.921
+UTC window reported two in 3,428. Across its full scan population the latter
+report classified three triggers as stable. The new window also shows that
+a second route can repeat a discrepancy, with all four stable triggers
+outside the timestamp-matched subset. Neither earlier recording was
+available to recompute its subset under the current rule.
+[09:12 window](https://github.com/R1cK-ChaN/onchain-arb/blob/052e46455cc5c8d7a871cb2dce274b1eb1295a17/lessons/20-mirror-exceptions/README.md#observed-on-november-30-2026) · [10:04 window](https://github.com/R1cK-ChaN/onchain-arb/blob/976120cbb13665f4cfbe75ff24ad35dd6abc7808/lessons/20-mirror-exceptions/README.md#observed-on-november-30-2026)
 
 ## What this lesson cannot tell
 
 Polling can miss a change between requests. The first sighting can come after
-the discrepancy began, and a follow-up can end before it clears. A hash
-identifies one outcome's returned state. The two outcomes have separate
-hashes. A shared millisecond timestamp does not identify the operator's
-internal event or its processing order. The public quotes contain no history
-of how the operator updated each view. They also give no fill or trade price
-for these observations. The November 26 books cannot be queried at their old
-states. The November 30 follow-ups show which discrepancies a second public route
-repeated. They do not identify the cause of the nine earlier exceptions.
+the discrepancy began, and follow-ups can end before it clears. Each hash
+identifies one outcome's returned state. A shared millisecond timestamp
+does not reveal the operator's internal event or processing order. The
+public quotes provide neither fills nor trade prices. The November 26
+books were also unavailable for replay. A fresh window cannot recover
+those book states or establish what caused the nine earlier exceptions.
 
 ## Offline checks
 
@@ -151,6 +163,9 @@ python3 -m unittest discover -s lessons/20-mirror-exceptions
 ```
 
 The tests replay a four-market synthetic recording with network access
-blocked. Other hand-made cases exercise a single matching round, a
-same-timestamp conflict across rounds, a catch-up followed by a mismatch
-at another price, and the millisecond boundary of the two-second rule.
+blocked. They include three-sided books, unsupported or missing market
+versions, null token IDs, and a trigger assigned to the wrong market.
+Hand-made rounds check the two-second boundary and a mismatch that
+recurs after a clear or a missing book. A simulated clock checks the scan
+window. The figure test regenerates the SVG twice and compares its bytes
+with the saved file.

@@ -3,12 +3,12 @@ from pathlib import Path
 
 # README.md, "Observed on November 30, 2026", recording window and
 # "Class in this window" table. A market can trigger in more than one scan.
-WINDOW = "30 Nov 2026 · 10:04:43.715–10:09:50.921 UTC"
-DISTINCT_STATE_PAIRS = 20
+WINDOW = "30 Nov 2026 · 11:54:07.187–11:59:10.220 UTC"
+DISTINCT_STATE_PAIRS = 17
 CLASSES = (
-    ("Unresolved", 15),
-    ("Gone on the next read", 3),
-    ("Stable mismatch", 3),
+    ("Unresolved", 14),
+    ("Stable mismatch", 4),
+    ("Gone on the next read", 1),
     ("One view caught up", 0),
     ("Endpoint conflict at affected level (timing tests)", 0),
 )
@@ -16,7 +16,7 @@ CLASSES = (
 
 def follow_up_outcomes():
     total = sum(count for _, count in CLASSES)
-    title = "YES/NO mirror mismatches"
+    title = "Triggers by follow-up outcome"
     parts = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="360" height="330" viewBox="0 0 360 330"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
   <title id="title">{title}</title>
