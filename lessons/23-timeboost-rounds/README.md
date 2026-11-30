@@ -1,0 +1,149 @@
+# Lesson 23: who won Arbitrum's express lane?
+
+On November 30, 2026, Arbitrum One's old auction contract still showed a
+September round as its last winner. The sequencer had switched to Priority
+Gas Auctions (PF-86). This lesson reads the November logs, then goes back to
+three windows when bidders could still buy the express lane.
+
+## Run it
+
+Run from the repository root with Python 3.9 or newer and its standard library.
+
+```bash
+python3 lessons/23-timeboost-rounds/rounds.py
+```
+
+The default prints all four pinned windows, every winning address, and hourly
+prices. This prints the exact payment for each round in the March window.
+
+```bash
+python3 lessons/23-timeboost-rounds/rounds.py --window 2026-03-01 --rounds
+```
+
+The official Arbitrum One RPC serves the logs. Tenderly's public Arbitrum
+gateway serves the historical contract state. Both accepted reads without
+an account or key. `--check-logs` also compares the logs from both endpoints.
+Each successful batch is cached in this lesson's ignored `data/` directory.
+The reader pauses between batches and backs off on HTTP 429.
+
+## What it does
+
+1. Reads the auction clock, reserve, minimum reserve, bidding token, token
+   decimals and last resolved rounds in one Multicall3 at each ending block
+   hash (PF-22, PF-87, PF-88).
+2. Counts clock slots whose **start** falls inside the UTC window. The first
+   and last blocks leave room for settlement before the first slot and for a
+   transfer during the last one. Neighboring rounds in those blocks are
+   discarded. A timing change inside the scan stops the count.
+3. Reads the proxy's settlement and controller events in block ranges.
+   It matches each settlement to the initial controller assignment in the
+   same transaction and follows later transfers in log order (PF-89, PF-90).
+4. Sums the clearing payment in integer WETH wei for each winning bidder.
+   It groups prices by the UTC hour when control began. Means use settled
+   rounds only and round down to the nearest wei. A slot without a winner has
+   no price.
+
+The contract address, event signatures, indexed fields and sources are in the
+[Arbitrum protocol facts](../../docs/protocol-facts.md#arbitrum).
+
+## Observed
+
+These 2026 windows use UTC round starts, with the end excluded. Block ranges
+are inclusive. The two full days show how prices moved within a day. The
+March hour falls inside a published study of resale. The November window
+checks the retired contract.
+
+| UTC window | Arbitrum One blocks scanned | Clock slots | With a winner | Total paid (WETH) | Mean WETH per win |
+|---|---|---:|---:|---:|---:|
+| Nov 30, 00:00–09:00 | 528690975–528801271 | 540 | 0 | 0 | — |
+| Sep 22, full day | 507605739–507945587 | 1,440 | 268 | 0.268 | 0.001000 |
+| Mar 1, 00:00–01:00 | 437024755–437039731 | 60 | 60 | 0.123807532168364687 | 0.002063 |
+| Jan 18, full day | 422470807–422816395 | 1,440 | 1,265 | 2.19930891977209027 | 0.001739 |
+
+Both RPCs returned identical raw logs for each block range before filtering
+by round start. The November scan returned 0 logs, September 536, March 124
+and January 2,534.
+
+At the November ending block, `resolvedRounds()` still named round **808211**
+as the latest. Its scheduled start was **September 23 at 16:08:51 UTC**.
+The 540 November slots are ticks of that stored clock after retirement.
+
+Shares below use all **settled rounds in that row's window**. WETH amounts
+in this table are rounded to six decimals. The script prints full precision.
+Address labels come from Table 7 of the resale study. The fourth address
+was unattributed there. [Öz et al., Table 7](https://arxiv.org/html/2603.20175v3#A1.T7)
+
+| UTC window | Winning bidder | Wins | Share | Total WETH | Mean WETH per win |
+|---|---|---:|---:|---:|---:|
+| Sep 22 | Kairos `0x2b38a73dd32a2eafe849825a4b515ae5187eda42` | 268 | 100.00% | 0.268000 | 0.001000 |
+| Mar 1, 00–01 | Kairos | 51 | 85.00% | 0.108844 | 0.002134 |
+| Mar 1, 00–01 | Wintermute `0x8c6ffc5501aca218f5f60e140d2c2461092ec3e2` | 6 | 10.00% | 0.011367 | 0.001895 |
+| Mar 1, 00–01 | Selini `0x95c0d21482fd6bc204e588c06632fdb1cf51b018` | 3 | 5.00% | 0.003596 | 0.001199 |
+| Jan 18 | Selini | 636 | 50.28% | 0.952613 | 0.001498 |
+| Jan 18 | Wintermute | 592 | 46.80% | 1.167072 | 0.001971 |
+| Jan 18 | Kairos | 32 | 2.53% | 0.071692 | 0.002240 |
+| Jan 18 | Unattributed `0x582b91644a8dd808e84cac7c6118a12fcd7cf198` | 5 | 0.40% | 0.007931 | 0.001586 |
+
+The table groups sales in the two full days by the hour each winning round
+started. Prices are in WETH per settled round.
+
+| UTC hours | Jan 18 wins | Jan 18 mean | Jan 18 high | Sep 22 wins | Sep 22 mean and high |
+|---|---:|---:|---:|---:|---:|
+| 00–06 | 316 | 0.001250 | 0.003388 | 65 | 0.001000 |
+| 06–12 | 254 | 0.001179 | 0.004835 | 59 | 0.001000 |
+| 12–18 | 341 | 0.001606 | 0.011147 | 78 | 0.001000 |
+| 18–24 | 354 | 0.002704 | 0.026424 | 66 | 0.001000 |
+
+On January 18 the last UTC hour had the highest hourly mean, 0.006653 WETH
+over 60 wins. On September 22 every settlement was a single-bid award at the
+reserve. The number sold varied through the day while the price stayed flat.
+
+## Reading the result
+
+**A winner's share depends on the denominator.** Selini and Wintermute
+together won 1,228 of 1,265 settled rounds on January 18 (97.08%). That was
+85.28% of the day's 1,440 clock slots. On September 22 Kairos won every
+settled round, yet bought only 18.61% of the day's slots.
+
+Messias and Torres reported that Selini and Wintermute controlled **91%** of
+winning rounds from April 17 to July 31, 2025. In their revised study, extending
+through April 13, 2026, the same two held **77.41%**. Adding Kairos brought
+the share to **99.74%**. Our January bidder and controller counts agree.
+The March hour shows how concentration can persist with a different leader.
+[Original study, section 4](https://arxiv.org/pdf/2509.22143v1) and
+[revised study, section 4.1](https://arxiv.org/html/2509.22143v3#S4.SS1)
+
+**Selling access can leave the controller unchanged.** The winning bidder
+named itself as controller in all 1,265 January awards, all 60 March awards
+and all 268 September awards. None of those rounds later changed controller.
+In the March hour alone Kairos held 51 rounds this way. Öz et al. traced
+customer payments to Kairos from February 1 to March 12, 2026, when it won
+54.45% of the primary auctions in their sample. A controller can accept a
+customer's transaction and keep control of the lane. Their payment evidence
+and our controller count measure different things.
+[Öz et al., sections 3.1 and 4.2](https://arxiv.org/html/2603.20175v3)
+
+## What this lesson cannot tell
+
+The auction logs identify who paid and who held control. They do not list
+which transactions used the lane, who paid for resale, or how much any
+winner earned. Even a transfer to another address would establish a change
+of control only. A paid resale requires separate evidence of payment.
+Estimating a winner's profit also requires trades, execution costs and any
+off-chain hedges. This lesson reads none of those. The short samples do not
+establish a typical daily price or a market-wide resale rate.
+
+## Offline checks
+
+The unit tests build their own event logs and work with an empty `data/`.
+
+```bash
+python3 -m unittest discover -s lessons/23-timeboost-rounds
+```
+
+After the first `--check-logs` run, replay the observations and the
+cross-check from the cache.
+
+```bash
+python3 lessons/23-timeboost-rounds/rounds.py --offline --check-logs
+```

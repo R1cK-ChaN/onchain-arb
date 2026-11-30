@@ -949,4 +949,84 @@ An amended result restarts the timer. Settlement pays positions and sets
 
 - **Source:** [Get Markets](https://docs.kalshi.com/api-reference/market/get-markets.md),
   [Market Lifecycle](https://docs.kalshi.com/getting_started/market_lifecycle.md).
+## Arbitrum
+
+### PF-86
+
+Arbitrum One (chain ID 42161) launched Timeboost on April 17, 2025. Its
+ExpressLaneAuction proxy is `0x5fcb496a31b7AE91e7c9078Ec662bd7A55cd3079`.
+Under Timeboost the sequencer ordered transactions by arrival time, with a
+nominal 200 ms delay for ordinary transactions. The express lane bypassed
+that delay. On September 23, 2026,
+Arbitrum One switched to Priority Gas Auctions (PGA). The old auction
+contract and its logs remain readable.
+
+- **Source:** Offchain Labs' archived [deployment table](https://github.com/OffchainLabs/arbitrum-docs/blob/7e3b438a0b3c36c66af407ec5255986ff3cb696d/arbitrum-docs/how-arbitrum-works/timeboost/how-to-use-timeboost.mdx)
+  and [Timeboost introduction](https://github.com/OffchainLabs/arbitrum-docs/blob/7e3b438a0b3c36c66af407ec5255986ff3cb696d/arbitrum-docs/how-arbitrum-works/timeboost/gentle-introduction.mdx),
+  the [sequencer ordering policies](https://developer.arbitrum.io/how-arbitrum-works/deep-dives/sequencer-transaction-flow)
+  and the [ArbOS 61 notice](https://developer.arbitrum.io/notices/arbos61-upgrade-notice) for the PGA activation date.
+- **Checked:** 2026-11-30
+
+### PF-87
+
+The auction sells control for the **next** round. For round `r` the start is
+`offsetTimestamp + r * roundDurationSeconds` in Unix seconds. The end in the
+events is inclusive, `start + roundDurationSeconds - 1`. On Arbitrum One,
+`roundTimingInfo()` returned offset `1741687071` and duration `60` at blocks
+422816395, 437039731, 507945587 and 528801271. Rounds on that clock start
+at second 51 of each UTC minute. A change of clock emits
+`SetRoundTimingInfo(uint64,int64,uint64,uint64,uint64)`. The first pair
+returned by `resolvedRounds()` holds the controller and round number of the
+most recent settlement.
+
+- **Source:** [Round time calculation](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/RoundTimingInfo.sol),
+  [settlement for the next round](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol)
+  [timing event and getter](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol)
+  and [resolved rounds in newest-first order](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L562-L566).
+  Lesson 23 read the getter by block hash and checked each sampled award's timestamps.
+- **Checked:** 2026-11-30
+
+### PF-88
+
+`reservePrice()` is the active auction's minimum acceptable bid.
+`minReservePrice()` is the lower bound for setting that reserve. At Arbitrum
+One blocks 422816395, 437039731, 507945587 and 528801271 both getters returned
+`1000000000000000` wei of WETH (0.001 WETH). At the same blocks `biddingToken()`
+returned `0x82af49447d8a07e3bd95bd0d56f35241523fbab1`, whose `decimals()` was
+18. The November block still holds these settings after retirement.
+Reserve updates emit `SetReservePrice(uint256,uint256)` (old and new values).
+
+- **Source:** [Auction interface and getters](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol)
+  and [reserve setter](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol).
+  Lesson 23 read the four getters together at each block using PF-22.
+- **Checked:** 2026-11-30
+
+### PF-89
+
+`AuctionResolved(bool,uint64,address,address,uint256,uint256,uint64,uint64)`
+records one winning round. After the signature, the three topics are
+`isMultiBidAuction`, `firstPriceBidder` and `firstPriceExpressLaneController`.
+The data words are `round`, `firstPriceAmount`, `price`, `roundStartTimestamp`
+and `roundEndTimestamp`. The contract debits the winning bidder by `price`.
+A single valid bid pays the reserve. With two valid bids the winner pays
+the second bid. `firstPriceAmount` is the winner's offered amount.
+
+- **Source:** [Event declaration](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol#L83-L104)
+  and [charge to the winning bidder and settlement paths](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L349-L503).
+- **Checked:** 2026-11-30
+
+### PF-90
+
+`SetExpressLaneController(uint64,address,address,address,uint64,uint64)` has
+three indexed addresses in order: previous controller, new controller and
+transferor. The data holds the round, start and inclusive end. Settlement
+emits this event first, with zero as both previous controller and transferor,
+then emits PF-89 in the same transaction. The bidder can nominate a different
+controller. A later transfer emits another controller event with the previous
+controller and the caller that transferred control. The event has no sale
+price or customer transaction list.
+
+- **Source:** [Controller event](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol#L106-L121),
+  [initial assignment](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L354-L371)
+  and [transfer logic](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L522-L559).
 - **Checked:** 2026-11-30
