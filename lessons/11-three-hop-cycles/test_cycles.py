@@ -8,6 +8,7 @@ from contextlib import redirect_stdout
 from fractions import Fraction
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import cycles
 from cycles import (
@@ -182,7 +183,73 @@ class MeasureTest(unittest.TestCase):
         self.assertEqual(deep_row["quiet"], 5)
 
 
+class QuantileTest(unittest.TestCase):
+    def test_nearest_rank_at_decimal_boundary(self):
+        values = range(1, 51)
+        self.assertEqual(cycles.quantile(values, 0.14), 7)
+        self.assertEqual(cycles.quantile(values, 0.141), 8)
+
+
+class RpcTest(unittest.TestCase):
+    url = "https://example.invalid"
+
+    @staticmethod
+    def reply(**fields):
+        return io.BytesIO(json.dumps({"jsonrpc": "2.0", "id": 1, **fields}).encode())
+
+    def test_rejects_wrong_id(self):
+        with patch("cycles.urllib.request.urlopen", return_value=self.reply(id=999, result="0x1")) as open_url:
+            with self.assertRaisesRegex(RuntimeError, "ID"):
+                cycles.Rpc(self.url).call("eth_chainId", [])
+            self.assertEqual(json.loads(open_url.call_args.args[0].data)["id"], 1)
+
+    def test_retries_json_rpc_rate_limit(self):
+        for error in ({"code": 429, "message": "busy"}, {"code": -32000, "message": "Too many requests"}):
+            replies = [self.reply(error=error), self.reply(result="0x1")]
+            with (
+                self.subTest(error=error),
+                patch("cycles.urllib.request.urlopen", side_effect=replies),
+                patch("cycles.time.sleep") as sleep,
+            ):
+                self.assertEqual(cycles.Rpc(self.url).call("eth_chainId", []), "0x1")
+                sleep.assert_called_once_with(5)
+
+    def test_other_rpc_error_stops_immediately(self):
+        error = {"code": -32602, "message": "Invalid params", "data": 429}
+        with (
+            patch("cycles.urllib.request.urlopen", return_value=self.reply(error=error)),
+            patch("cycles.time.sleep") as sleep,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Invalid params"):
+                cycles.Rpc(self.url).call("eth_chainId", [])
+            sleep.assert_not_called()
+
+    def test_http_429_retry_after(self):
+        cases = (("120", 120), ("Thu, 01 Jan 1970 00:02:00 GMT", 120), ("2", 5), ("invalid", 5))
+        for header, delay in cases:
+            limited = HTTPError(self.url, 429, "busy", {"Retry-After": header}, None)
+            with (
+                self.subTest(header=header),
+                patch("cycles.urllib.request.urlopen", side_effect=[limited, self.reply(result="0x1")]),
+                patch("cycles.time.time", return_value=0),
+                patch("cycles.time.sleep") as sleep,
+            ):
+                self.assertEqual(cycles.Rpc(self.url).call("eth_chainId", []), "0x1")
+                sleep.assert_called_once_with(delay)
+
+
 class MulticallCacheTest(unittest.TestCase):
+    def test_truncated_payload_is_rejected_before_caching(self):
+        block_hash = "0x" + "a" * 64
+        calls = [(cycles.SUSHISWAP_FACTORY, cycles.ALL_PAIRS_LENGTH)]
+        short = "0x" + "".join(cycles.word(n) for n in (32, 1, 32, 1, 64, 64, 4843))
+        with tempfile.TemporaryDirectory() as directory:
+            rpc = cycles.Rpc("unused", directory)
+            with patch.object(rpc, "call", return_value=short), patch("cycles.time.sleep"):
+                with self.assertRaisesRegex(ValueError, "Truncated Multicall3 reply"):
+                    rpc.eth_calls(calls, block_hash)
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
     def test_replays_only_matching_block_hash_and_calldata(self):
         block_a, block_b = ("0x" + digit * 64 for digit in ("a", "b"))
         calls = [(WETH, cycles.SYMBOL)]

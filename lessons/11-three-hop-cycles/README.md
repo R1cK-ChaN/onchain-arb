@@ -182,6 +182,18 @@ reported here, the fork ran `hop` at the saved input and block. The walks
 did not test `run`, vary that input or follow those routes across blocks.
 Gas, tips and ordering payments were not measured for the candidates.
 
+At block 26527920 the report used only the 50th percentile. Both the old
+and corrected calculations select the 15th of 30 gross quotes and the 10th
+of 20 rate ranks after sorting. The candidate file available for this check
+holds 41 routes from the earlier block 26503367.
+
+The available files for block 26527920 contain no raw Multicall replies,
+JSON-RPC response IDs or HTTP headers. The fork confirmed the quotes for the 20
+selected routes. The saved results cannot show whether a reply had the wrong
+ID or a payload shorter than its declared length. A JSON-RPC rate-limit
+error would have stopped the original run. An HTTP 429 could have delayed a
+successful read at the pinned block. Its retry timing cannot be recovered.
+
 ## Offline checks
 
 From the repository root:

@@ -28,6 +28,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from email.utils import parsedate_to_datetime
 from fractions import Fraction
 from pathlib import Path
 
@@ -76,32 +77,63 @@ def cache_filename(block_hash, calldata):
     return f"{key}.hex"
 
 
+def retry_delay(header, attempt):
+    delay = 5 * (attempt + 1)
+    if not header:
+        return delay
+    try:
+        seconds = int(header)
+    except ValueError:
+        try:
+            seconds = parsedate_to_datetime(header).timestamp() - time.time()
+        except (ValueError, TypeError, OverflowError):
+            return delay
+    return max(delay, seconds)
+
+
+def is_rate_limit(error):
+    if not isinstance(error, dict):
+        return False
+    message = str(error.get("message", "")).lower()
+    return error.get("code") == 429 or any(
+        hint in message for hint in ("rate limit", "too many requests", "http 429")
+    )
+
+
 class Rpc:
     def __init__(self, url, cache_dir=MULTICALL_CACHE):
         self.url = url
         self.cache_dir = Path(cache_dir)
 
     def call(self, method, params):
-        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+        request_id = 1
+        body = json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
         request = urllib.request.Request(
             self.url,
             data=body.encode(),
             headers={"Content-Type": "application/json", "User-Agent": "lesson-script"},
         )
-        # The public endpoint refuses requests when they come too fast (HTTP
-        # 429) and some at random; waiting and asking again works.
         for attempt in range(6):
+            retry_after = None
             try:
                 with urllib.request.urlopen(request, timeout=60) as response:
                     reply = json.load(response)
-                break
             except (urllib.error.URLError, TimeoutError) as error:
-                if attempt == 5:
-                    raise RuntimeError(f"{method} failed: {error}") from None
-                time.sleep(5 * (attempt + 1))
-        if "error" in reply:
-            raise RuntimeError(f"{method} failed: {reply['error']}")
-        return reply["result"]
+                reason = str(error)
+                if isinstance(error, urllib.error.HTTPError) and error.headers:
+                    retry_after = error.headers.get("Retry-After")
+            else:
+                reply_id = reply.get("id") if isinstance(reply, dict) else None
+                if type(reply_id) is not int or reply_id != request_id:
+                    raise RuntimeError(f"{method}: JSON-RPC response ID differs from request")
+                if "error" not in reply:
+                    return reply["result"]
+                reason = reply["error"]
+                if not is_rate_limit(reason):
+                    raise RuntimeError(f"{method} failed: {reason}")
+            if attempt == 5:
+                raise RuntimeError(f"{method} failed: {reason}")
+            time.sleep(retry_delay(retry_after, attempt))
 
     def eth_calls(self, calls, block_hash):
         """Cache each Multicall3 reply by block hash and calldata (PF-22).
@@ -151,8 +183,13 @@ def decode_aggregate3(result):
     for a call that failed or returned nothing."""
     data = bytes.fromhex(result[2:])
 
+    def read(position, size):
+        if position + size > len(data):
+            raise ValueError("Truncated Multicall3 reply")
+        return data[position : position + size]
+
     def number(position):
-        return int.from_bytes(data[position : position + 32], "big")
+        return int.from_bytes(read(position, 32), "big")
 
     array = number(0)
     items = array + 32
@@ -161,8 +198,9 @@ def decode_aggregate3(result):
         item = items + number(items + 32 * index)
         payload = item + number(item + 32)
         size = number(payload)
+        returned = read(payload + 32, size)
         if number(item) and size:
-            decoded.append("0x" + data[payload + 32 : payload + 32 + size].hex())
+            decoded.append("0x" + returned.hex())
         else:
             decoded.append(None)
     return decoded
@@ -424,8 +462,8 @@ def read_pools(rpc, block_hash):
 def quantile(values, q):
     """Nearest-rank quantile: always one of the observed values."""
     ordered = sorted(values)
-    rank = -(-q * len(ordered) // 1)  # ceiling
-    return ordered[max(int(rank), 1) - 1]
+    rank = math.ceil(Fraction(str(q)) * len(ordered))
+    return ordered[max(rank, 1) - 1]
 
 
 def eth(amount, places=4):
