@@ -91,6 +91,8 @@ Twenty-five of the 27 WETH gains exceeded their execution fee. The USDT
 gain is kept in USDT. Each match has its own fee and block position in the
 [transaction table](transactions.md).
 
+![In blocks 26,527,148–26,527,347, 25 of 27 WETH gains exceeded the transaction's execution fee and 2 fell below it. The remaining gain was in USDT and its fee was in ETH.](figures/gain-vs-fee.svg)
+
 The matches appeared in 24 blocks. None was among the first three
 transactions. Three were in the first tenth of their block, counting the
 first `ceil(block size / 10)` places. There were 24 distinct senders and
@@ -142,6 +144,8 @@ a change over time from a difference in what the two methods count.
   have received at a different position.
 
 ## Offline checks
+
+Regenerate the figure with `python3 lessons/21-atomic-arbitrage-census/figures.py`.
 
 ```sh
 python3 -m unittest discover -s lessons/21-atomic-arbitrage-census

@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="268" viewBox="0 0 360 268"
+    role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="16">
+  <title id="title">28 atomic arbitrage transactions</title>
+  <desc id="desc">Each mark is one transaction, grouped by starting token and gross gain relative to its own execution fee.</desc>
+  <style>
+    :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
+  </style>
+  <text x="12" y="26" font-size="21" font-weight="bold">28 atomic arbitrage transactions</text>
+  <text x="12" y="50">Ethereum blocks 26,527,148–26,527,347</text>
+  <text x="14" y="83">WETH gain above execution fee</text>
+  <rect x="14" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="26" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="38" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="50" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="62" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="74" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="86" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="98" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="110" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="122" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="134" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="146" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="158" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="170" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="182" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="194" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="206" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="218" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="230" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="242" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="254" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="266" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="278" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="290" y="90" width="10" height="14" fill="#168579"/>
+  <rect x="302" y="90" width="10" height="14" fill="#168579"/>
+  <text x="318" y="103">25</text>
+  <text x="14" y="135">WETH gain below execution fee</text>
+  <rect x="14" y="142" width="10" height="14" fill="#b47629"/>
+  <rect x="26" y="142" width="10" height="14" fill="#b47629"/>
+  <text x="42" y="155">2</text>
+  <text x="14" y="187">USDT gain, no comparison with ETH fee</text>
+  <rect x="14" y="194" width="10" height="14" fill="#6e7f91"/>
+  <text x="30" y="207">1</text>
+  <path d="M14 218h300" stroke="currentColor"/>
+  <path d="M14 218v5" stroke="currentColor"/>
+  <text x="14" y="239" text-anchor="middle">0</text>
+  <path d="M74 218v5" stroke="currentColor"/>
+  <text x="74" y="239" text-anchor="middle">5</text>
+  <path d="M134 218v5" stroke="currentColor"/>
+  <text x="134" y="239" text-anchor="middle">10</text>
+  <path d="M194 218v5" stroke="currentColor"/>
+  <text x="194" y="239" text-anchor="middle">15</text>
+  <path d="M254 218v5" stroke="currentColor"/>
+  <text x="254" y="239" text-anchor="middle">20</text>
+  <path d="M314 218v5" stroke="currentColor"/>
+  <text x="314" y="239" text-anchor="middle">25</text>
+  <text x="180" y="261" text-anchor="middle">Transactions (one mark per transaction)</text>
+</svg>
