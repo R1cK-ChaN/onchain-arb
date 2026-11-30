@@ -30,10 +30,10 @@ from pathlib import Path
 GAMMA_URL = "https://gamma-api.polymarket.com"
 CLOB_URL = "https://clob.polymarket.com"
 
-# Prices, sizes, fee rates and pUSD amounts are integers in millionths.
+# Prices, sizes, fee rates, pUSD amounts and USDC fees use integer millionths.
 MICRO = 10**6
 
-# PF-16: fees are kept to 5 decimal places of pUSD.
+# PF-16 gives a fee step of 10 micro-USDC.
 FEE_STEP = 10
 
 REFERENCE_SETS = 100 * MICRO
@@ -44,14 +44,15 @@ EVENTS_LISTED = 50  # PF-18: the largest page served without compression
 
 def to_micro(text):
     """A decimal string from the API as an exact integer count of millionths."""
-    scaled = Decimal(text) * MICRO
-    if scaled != scaled.to_integral_value():
+    numerator, denominator = Decimal(text).as_integer_ratio()
+    units, remainder = divmod(numerator * MICRO, denominator)
+    if remainder:
         raise ValueError(f"{text} is finer than one millionth")
-    return int(scaled)
+    return units
 
 
 def taker_fee(shares, price, rate):
-    """PF-16: shares * rate * p * (1 - p), cut off after the fifth decimal."""
+    """Modeled fee in micro-USDC, flooring this leg to the PF-16 fee step."""
     steps = shares * rate * price * (MICRO - price) // (MICRO**3 * FEE_STEP)
     return steps * FEE_STEP
 
@@ -59,21 +60,22 @@ def taker_fee(shares, price, rate):
 def top_of_book(book):
     """Best bid and best ask as (price, size), or None for an empty side. PF-14."""
 
-    def best(side):
+    def best(side, select):
         if not book or not book[side]:
             return None
-        level = book[side][-1]  # bids ascend and asks descend: the best is last
+        level = select(book[side], key=lambda row: to_micro(row["price"]))
         return to_micro(level["price"]), to_micro(level["size"])
 
-    return {"bid": best("bids"), "ask": best("asks")}
+    return {"bid": best("bids", max), "ask": best("asks", min)}
 
 
 def measure_event(legs, complete):
     """Both sums for one state of an event.
 
     `legs` holds one entry per tradable outcome: its fee rate and its best YES
-    bid and ask. Cash and fees are in millionths of a pUSD at the smaller of
-    best-level depth and REFERENCE_SETS. Selling assumes fee-free conversion.
+    bid and ask. At the smaller of best-level depth and REFERENCE_SETS,
+    cash is in micro-pUSD and fees in micro-USDC. Net values count 1 USDC
+    of fees as 1 pUSD. Selling assumes fee-free conversion.
 
     Selling does not need every outcome: an outcome with no bid stays unsold.
     Buying does: `ask_sum` is None unless the outcomes are a complete set
@@ -117,17 +119,38 @@ def is_tradable(market):
     )
 
 
+def binary_pair(value):
+    """Gamma fields can hold an array or its JSON encoding."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return []
+    return value if isinstance(value, list) and len(value) == 2 else []
+
+
+def yes_index(market):
+    labels = binary_pair(market.get("outcomes"))
+    if labels == ["Yes", "No"]:
+        return 0
+    if labels == ["No", "Yes"]:
+        return 1
+    return None
+
+
 def is_complete(event):
     """Whether the tradable outcomes are all the outcomes that can still win.
 
     PF-17: an augmented event can gain outcomes, so it never qualifies.
     Otherwise every outcome must pass the trading flags or already be resolved NO.
     """
-    if event.get("negRiskAugmented"):
+    if event.get("negRiskAugmented") is not False:
         return False
     for market in event["markets"]:
         if market.get("closed"):
-            if json.loads(market.get("outcomePrices") or "[]") != ["0", "1"]:
+            index = yes_index(market)
+            prices = binary_pair(market.get("outcomePrices"))
+            if index is None or not prices or prices[index] != "0" or prices[1 - index] != "1":
                 return False
         elif not is_tradable(market):
             return False
@@ -188,22 +211,36 @@ def fee_rate(market):
     """The market's taker fee rate in millionths, or None if it cannot be applied."""
     if market.get("feesEnabled") is False:
         return 0
-    schedule = market.get("feeSchedule") or {}
-    if market.get("feesEnabled") is not True or schedule.get("exponent") != 1:
+    schedule = market.get("feeSchedule")
+    if market.get("feesEnabled") is not True or not isinstance(schedule, dict):
+        return None
+    exponent = schedule.get("exponent")
+    if isinstance(exponent, bool) or exponent != 1:
         return None
     try:
-        return to_micro(str(schedule.get("rate")))
-    except (InvalidOperation, ValueError):
+        rate = to_micro(str(schedule.get("rate")))
+    except (InvalidOperation, ValueError, OverflowError):
         return None
+    return rate if rate >= 0 else None
 
 
 def yes_token(market):
-    """PF-14: the YES identifier is index 0."""
-    if market.get("version") == "v2":
-        ids = market.get("positionIds") or []
+    """PF-14: locate YES by label in the identifier field for this version."""
+    version = market.get("version")
+    if version == "v1":
+        field = "clobTokenIds"
+    elif version == "v2":
+        field = "positionIds"
     else:
-        ids = json.loads(market.get("clobTokenIds") or "[]")
-    return str(ids[0]) if len(ids) == 2 else None
+        return None
+    index = yes_index(market)
+    if index is None:
+        return None
+    ids = [str(token) for token in binary_pair(market.get(field))]
+    if not ids or not all(token.isascii() and token.isdecimal() for token in ids):
+        return None
+    ids = [token.lstrip("0") or "0" for token in ids]
+    return ids[index] if ids[0] != ids[1] else None
 
 
 def pick_events(count, cache_dir=None):
@@ -215,7 +252,11 @@ def pick_events(count, cache_dir=None):
     )
     events = []
     for event in listed:
-        if not event.get("negRisk"):
+        group = event.get("negRiskMarketID")
+        if event.get("negRisk") is not True or not group or any(
+            market.get("negRisk") is not True or market.get("negRiskMarketID") != group
+            for market in event["markets"]
+        ):
             continue
         outcomes = [
             {"token": yes_token(market), "rate": fee_rate(market)}
@@ -224,11 +265,13 @@ def pick_events(count, cache_dir=None):
         ]
         if len(outcomes) < 2 or any(o["token"] is None or o["rate"] is None for o in outcomes):
             continue
+        if len({outcome["token"] for outcome in outcomes}) != len(outcomes):
+            continue
         events.append(
             {
                 "title": event["title"],
                 "listed": len(event["markets"]),
-                "augmented": bool(event.get("negRiskAugmented")),
+                "augmented": event.get("negRiskAugmented"),
                 "complete": is_complete(event),
                 "outcomes": outcomes,
             }
@@ -253,8 +296,8 @@ def read_books(tokens, cache_dir=None, poll=0):
 def observe(events, polls, interval, cache_dir=None):
     """Read every book `polls + 1` times; measure each event in the first `polls`.
 
-    A missing book makes that event's sums unknown. `held` compares nonempty
-    per-book hashes at two reads (PF-14). The intervening quotes are unknown.
+    Every selected book needs a state hash for the event's sums to be known.
+    `held` compares the hashes at two reads (PF-14). The intervening quotes are unknown.
     """
     tokens = [outcome["token"] for event in events for outcome in event["outcomes"]]
     for event in events:
@@ -270,12 +313,13 @@ def observe(events, polls, interval, cache_dir=None):
             fingerprint = tuple(
                 book.get("hash") if book is not None else None for book in event_books
             )
+            pinned = all(isinstance(h, str) and h.strip() for h in fingerprint)
             if poll:
                 earlier = event["states"][-1]
-                earlier["held"] = all(fingerprint) and earlier["fingerprint"] == fingerprint
+                earlier["held"] = pinned and earlier["fingerprint"] == fingerprint
             if poll == polls:
                 continue
-            if None in event_books:
+            if not pinned:
                 state = {"bid_sum": None, "ask_sum": None}
             else:
                 legs = [
@@ -312,10 +356,11 @@ def report(events, interval):
     states = [state for state in attempts if state["bid_sum"] is not None]
     sets = REFERENCE_SETS // MICRO
     held = sum(1 for state in states if state["held"])
-    print(f"  event polls with every selected book   {len(states)} of {len(attempts)}")
+    print(f"  event polls with a hash for every selected book   {len(states)} of {len(attempts)}")
     print(f"  all hashes matched at the next read    {held} of {len(states)}")
     print()
 
+    print("Fee model floors each leg to 0.00001 USDC and values 1 USDC at 1 pUSD.")
     print(f"selling at best bids, up to {sets} sets, assuming fee-free conversion")
     above = [s for s in states if s["bid_sum"] > MICRO]
     count_line("bids sum to more than 1 pUSD", above, states)
@@ -328,7 +373,7 @@ def report(events, interval):
         print("  when above 1, at the size quoted for each poll:")
         gross = [s["sell_net"] + s["sell_fees"] for s in above]
         print(f"    cash less split cost  {spread_line(gross, 6)} pUSD")
-        print(f"    taker fees            {spread_line([s['sell_fees'] for s in above], 6)} pUSD")
+        print(f"    modeled taker fees    {spread_line([s['sell_fees'] for s in above], 6)} USDC")
         print(f"    cash less cost and fees  {spread_line([s['sell_net'] for s in above], 6)} pUSD")
         print(f"    smallest size at a quoted bid  {spread_line([s['sell_size'] for s in above], 6)} sets")
     print()

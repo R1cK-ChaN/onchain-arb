@@ -4,19 +4,18 @@ from pathlib import Path
 
 MICRO = 1_000_000
 
-WINDOW = "2026-11-30, 09:41:52–09:42:54 UTC"
+WINDOW = "2026-11-30, 12:05:44–12:06:45 UTC"
 TOTAL_STATES = 450
-ABOVE_ONE = 60
-SIZES = "35 or 100 sets"
+ABOVE_ONE = 30
 GAINS = (
-    ("Median before taker fees", 560_000),
-    ("Median after taker fees", -3_145_400),
-    ("Best after taker fees", -924_970),
+    ("Median before fees", 1_700_000),
+    ("Median after modeled fees", -2_860_070),
+    ("Best after modeled fees", -2_860_070),
 )
 
 
 def position(gain):
-    return 196 + 43 * gain / MICRO
+    return 150 + 40 * gain / MICRO
 
 
 def quoted_gains():
@@ -29,22 +28,23 @@ def quoted_gains():
         amount = f"{gain / MICRO:+.5f}".replace("-", "−")
         rows.append(f"""  <text x="12" y="{row - 13}">{label}</text>
   <rect x="{min(zero, end):g}" y="{row - 4}" width="{abs(end - zero):g}" height="8" fill="{color}"/>
+  <path d="M{zero:g} {row - 7}v14" stroke="currentColor"/>
   <text x="308" y="{row + 4}" text-anchor="end">{amount}</text>""")
 
     ticks = []
-    for whole in range(-4, 2):
+    for whole in range(-3, 3):
         tick = position(whole * MICRO)
         label = f"{whole:+d}".replace("-", "−") if whole else "0"
         ticks.append(f"""  <path d="M{tick:g} 223v4" stroke="currentColor"/>
   <text x="{tick:g}" y="242" text-anchor="middle">{label}</text>""")
 
     plot = "\n".join(rows + ticks)
-    title = "Cash at the quoted bids"
+    title = "Bid proceeds less split cost"
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="400" height="345" viewBox="0 0 320 276"
      role="img" aria-labelledby="title" aria-describedby="desc"
      font-family="'Source Sans 3', system-ui, sans-serif" font-size="13" fill="currentColor">
   <title id="title">{title}</title>
-  <desc id="desc">Of {TOTAL_STATES} event polls, {ABOVE_ONE} had bids above 1 pUSD in total. At {SIZES}, even the best cash result after split cost and taker fees was negative.</desc>
+  <desc id="desc">Of {TOTAL_STATES} event polls, {ABOVE_ONE} had bids above 1 pUSD in total. Each covered 100 sets at the displayed bids. Fees are valued at 1 pUSD per USDC.</desc>
   <style>
     svg:root {{ color: #24292f; background-color: white; }}
     @media (prefers-color-scheme: dark) {{
@@ -54,8 +54,8 @@ def quoted_gains():
   <text x="12" y="25" font-size="18" font-weight="bold">{title}</text>
   <text x="12" y="46">{WINDOW}</text>
   <text x="12" y="65">Bid sums above 1 pUSD in {ABOVE_ONE} of {TOTAL_STATES} polls</text>
-  <text x="12" y="83">{SIZES} priced at the displayed bids</text>
-  <path d="M{zero:g} 108V223 M{position(-4 * MICRO):g} 223H{position(MICRO):g}" fill="none" stroke="currentColor"/>
+  <text x="12" y="83">Displayed depth covered 100 sets in all {ABOVE_ONE}</text>
+  <path d="M{position(-3 * MICRO):g} 223H{position(2 * MICRO):g}" fill="none" stroke="currentColor"/>
 {plot}
   <text x="160" y="265" text-anchor="middle">Quoted cash less split cost (pUSD)</text>
 </svg>

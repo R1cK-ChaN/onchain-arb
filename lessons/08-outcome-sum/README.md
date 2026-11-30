@@ -3,7 +3,7 @@
 In lesson 7, YES and NO were two views of one order book (PF-15). In a
 championship event, each team has its own market and its own book. Only one
 team can win (PF-17). This lesson adds the YES quotes across books and asks
-how much cash those prices cover after taker fees.
+whether selling at each best bid would cover the split cost and taker fees.
 
 ## Run it
 
@@ -22,94 +22,105 @@ the lesson's `data/` directory. It uses public data and places no orders.
    active and open, accepts orders and has its order book enabled (PF-18).
    A market flagged `negRiskOther` can pass all four checks.
    PF-17 advises trading named outcomes. Skip an event with fewer than two
-   selected outcomes or a missing YES identifier or unsupported fee schedule.
-2. Request the selected YES books in batches of up to 500 (PF-14, PF-15).
-   If a book is omitted, exclude the event poll from the price statistics.
-   If a returned book has no bids, its contribution to the bid sum is zero.
+   selected outcomes. Every listed market must belong to the event's
+   negative-risk group. Match the YES label to its identifier in the field
+   for that market version (PF-14). Skip the event if a selected YES ID is
+   missing or repeated, or the version is missing or outside `v1` and `v2`.
+   Each selected market must have fees explicitly disabled or an enabled
+   schedule with exponent 1 and a nonnegative rate in exact millionths.
+   Keep the selected outcomes and rates fixed for the window.
+2. Request the selected YES books in batches of up to 500 (PF-14). Use the
+   highest bid and lowest ask with the sizes at those prices. If any selected
+   book is missing or lacks a nonempty state hash, exclude the event poll
+   from both price sums. A pinned book with no bids contributes zero.
 3. **Sell at the bids.** Model a split and a fee-free conversion (PF-17,
    PF-40). Price up to 100 sets, limited by the smallest size at a quoted
-   bid. Subtract the split cost and each sold leg's taker fee from the cash
-   proceeds (PF-16). Give no cash credit for YES shares left unsold.
-4. **Buy at the asks.** Require a non-augmented event in which every outcome
-   passes the trading filter or has already resolved NO (PF-18). Every
-   selected outcome must have an ask. Price up to 100 sets at the smallest
-   ask size and compare cost plus fees with the complete set's payout.
-5. Compare each book's hash with its hash in the next poll. Count a match
-   only if every selected book has a matching, nonempty hash. An extra poll
-   supplies the last comparison. Report runs of positive bid sums in numbers
-   of measured polls. A missing book breaks a run.
+   bid. Subtract the split cost and each sold leg's modeled taker fee from
+   the proceeds. Give no cash credit for YES shares left unsold.
+4. **Buy at the asks.** Require `negRiskAugmented` to be explicitly false.
+   Every outcome must pass the trading filter or have resolved NO (PF-18).
+   Every selected outcome must have an ask. Price up to 100 sets at the
+   smallest best-ask size and compare cost plus fees with the set's payout.
+5. Count consecutive measured polls in which the event's bid sum is strictly
+   above 1 pUSD. An unknown sum or a sum at or below 1 breaks the run.
+   Separately, compare every selected book's hash with its hash at the next
+   read. One extra poll supplies the final hash comparison.
 
-Prices, sizes and cash use integer millionths. For a conservative quote at
-a fractional size, round each leg's proceeds down and its cost up to a micro-pUSD.
-Round the taker fee down separately on each leg as in PF-16.
+Prices, sizes, cash and fees use integer millionths. Round each leg's
+proceeds down and its cost up to a micro-pUSD. PF-16 quotes taker fees in
+USDC. The model floors each leg's fee to a multiple of 0.00001 USDC and
+values 1 USDC at 1 pUSD when subtracting fees. The rounding direction
+above the minimum was not verified in settlement.
 [Protocol facts](../../docs/protocol-facts.md)
 
 ## Observed on 2026-11-30
 
-From 09:41:52 to 09:42:54 UTC, including the final hash check. The 15
-events had 385 selected outcomes, so each poll took one book request. All
-450 measured event polls (15 × 30) returned every selected book. All hashes
-matched the next poll in 72 of 450 (16.0%). Percentiles use nearest rank.
-For the 60 positive polls, the median is the 30th value when each measure
-is sorted separately.
+From 12:05:44 to 12:06:45 UTC, including the final hash check. The 15
+events had 366 selected outcomes, so each poll took one book request. All
+450 measured event polls (15 × 30) had a hash for every selected book. All
+hashes matched the next read in 90 of 450 (20.0%). The local recording is
+`data/20261130T120542736812Z/`. Percentiles use nearest rank. Across the
+30 polls above 1, the median is the 15th sorted value.
 
 | Selling side | Window result |
 |---|---|
-| Best bids summed to more than 1 pUSD | 60 of 450 polls (13.3%) |
-| All hashes matched at the next poll among those above 1 | 8 of 60 |
-| Displayed bids covered 100 sets among those above 1 | 30 of 60 (50.0%) |
-| Cash exceeded split cost after taker fees at the tested size | 0 of 60 |
-| Bid sum minus 1 across all 450 polls | median −0.014, 90th percentile 0.014, max 0.016 pUSD |
+| Best bids summed to more than 1 pUSD | 30 of 450 polls (6.7%) |
+| All hashes matched at the next read among those above 1 | 13 of 30 |
+| Displayed bids covered 100 sets among those above 1 | 30 of 30 (100%) |
+| Cash exceeded split cost after modeled taker fees at the tested size | 0 of 30 |
+| Bid sum minus 1 across all 450 polls | median −0.014, 90th percentile −0.001, max 0.017 pUSD |
 
-Two events accounted for all 60 positive reads. The cash columns show the
-poll with the best after-fee result for each event, in pUSD. Both events had
-a taker rate of 0.05 on all selected legs.
+All 30 reads above 1 came from **NBA: 2027 Champion**. In each, 24 of 30
+outcomes had bids. The smallest best-bid size was 887.58 shares, so the
+100-set cap determined the size priced. The taker rate was 0.05 on all
+selected legs. At a bid sum of 1.017 pUSD, selling 100 sets would return
+101.70000 pUSD against a split cost of 100 pUSD. Modeled fees totaled 4.56007 USDC,
+leaving a cash shortfall of 2.86007 pUSD at the assumed exchange rate.
 
-| Event | Positive polls | Legs with bids / selected | Smallest bid (sets) | Sets priced | Cash less split cost | Taker fees | Cash less cost and fees |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| NBA: 2027 Champion | 30/30 | 24/30 | 887.58 | 100 | 1.40000 | 4.54540 | −3.14540 |
-| PGL Major Singapore 2026: Winner | 30/30 | 20/22 | 35 | 35 | 0.56000 | 1.48497 | −0.92497 |
-
-![Across the 60 positive polls, the median quoted cash above split cost was +0.56000 pUSD before taker fees and −3.14540 after fees. The best after-fee result was −0.92497 pUSD. Each poll used its displayed depth, capped at 100 sets.](figures/quoted-sale-gains.svg)
+![Across the 30 polls above 1, the median bid proceeds less split cost were +1.70000 pUSD before modeled taker fees and −2.86007 pUSD after fees. The best after-fee result was also −2.86007 pUSD. All 30 polls priced 100 sets.](figures/quoted-sale-gains.svg)
 
 | Buying side | Window result |
 |---|---|
-| Events that passed the complete-set filter | 4 of 15 |
-| Polls with an ask on every selected leg of those events | 120 of 120 (4 × 30) |
-| Complete ask sum below 1 pUSD | 0 of 120 |
-| Ask sum minus 1 across those 120 polls | median 0.018, 90th percentile 0.029, max 0.030 pUSD |
+| Events that passed the complete-set filter | 5 of 15 |
+| Polls with an ask on every selected leg of those events | 150 of 150 (5 × 30) |
+| Complete ask sum below 1 pUSD | 0 of 150 |
+| Ask sum minus 1 across those 150 polls | median 0.018, 90th percentile 0.034, max 0.041 pUSD |
 
-The remaining 11 events were augmented. No selected market in this window
+The remaining 10 events were augmented. No selected market in this window
 had `negRiskOther` set.
 
-At Polygon block 98217516 (09:42:36 UTC), a separate read through Multicall3
-checked the pUSD adapter, the question count and one YES token ID per event
-(PF-22, PF-38, PF-39). The CTF adapter returned 0 bps from `getFeeBips` for
-all 15 market IDs (PF-40). The polling script assumes zero conversion fees
-on each run. A positive fee would reduce the YES shares on the converted legs.
+At Polygon block 98223267 (12:06:22 UTC), a separate Multicall3 read checked
+the pUSD adapter, the question count and one tradable YES token ID per event
+(PF-22, PF-38, PF-39). All 15 events used v1 markets. The CTF adapter
+returned 0 bps from `getFeeBips` for all 15 market IDs (PF-40). The polling
+script assumes zero conversion fees on each run. A positive fee would reduce
+the YES shares on the converted legs.
 
 ## Reading the result
 
-- The NBA and PGL bids summed to more than 1 in all 30 measured polls.
-  Only 5 NBA and 3 PGL polls matched every hash at the next read.
-  Each hash describes one book. Whether the quotes coexisted and how long a
-  positive sum lasted between polls are unknown.
-- The earlier window on 2026-11-26, 12:45:12–12:55:13 UTC, reported a
-  maximum depth of 91 sets in its 675 positive polls. The 100-set cash
-  figures for those polls were extrapolations. In the new window half of
-  the positive polls had depth for 100 sets. At the sizes quoted here,
-  taker fees exceeded the cash surplus. Fee rounding on each leg can change
-  the sign at a smaller size.
-- Fees depend on prices and rates as well as the number of bids taken.
-  The smallest quoted bid size limits a sale across those bids. The script
-  records the minimum size and does not identify which outcome supplied it.
-- Selling brings in cash for the legs with bids. In the NBA example, 6
-  selected outcomes had no bid. Their YES shares remained in the basket and
-  could still pay at resolution.
-  On the buy side, holding a genuinely complete set to resolution pays
-  1 pUSD per set whichever outcome wins (PF-17). For an incomplete basket,
-  named asks totaling 0.80 pUSD quote only those shares. The 0.20 difference
-  supplies no quote for “Other”.
+- The NBA bid sum was above 1 in 30 consecutive measured polls. All hashes
+  matched at the next read in 13 of them. Each hash identifies one book.
+  These reads do not establish that every bid was available at the same
+  instant or how long the sum stayed above 1 between reads.
+- On 2026-11-26, 12:45:12–12:55:13 UTC, the reported depth reached at most
+  91 sets in 675 polls above 1. Pricing 100 sets in that window required
+  extrapolation. On 2026-11-30, 09:41:52–09:42:54 UTC, 60 of 450 polls
+  were above 1 and half covered 100 sets. The new window had 30 of 450
+  above 1, all with depth for 100 sets. In both windows that day the
+  quoted surplus fell short of modeled fees. The older books were
+  unavailable for repricing with the corrected code.
+- At smaller sizes the rounding choice can decide a close result. In the
+  5-set test at bids 0.006, 0.047 and 0.948 and a rate of 0.01, the
+  gross surplus is 0.00500 pUSD. Flooring each leg gives 0.00498 USDC in
+  fees and leaves 0.00002 pUSD. Rounding each to the nearest fee step gives
+  0.00500 USDC in fees and breaks even under the same valuation.
+- Selling at the NBA bids would leave YES shares in 6 outcomes unsold. Their
+  eventual payout is separate from the quoted cash. The summary reports
+  the smallest quoted size. The cached books retain each token ID and the
+  size at each price, so the limiting outcome can be traced.
+- A complete set held to resolution pays 1 pUSD per set whichever outcome
+  wins (PF-17). For an incomplete basket, named asks totaling 0.80 pUSD
+  quote only those shares. The 0.20 difference supplies no quote for “Other”.
 
 ## What this lesson cannot tell
 
@@ -117,8 +128,7 @@ The books do not show whether every leg would fill together at the displayed
 price and size. The calculation omits gas, order-size rules, deeper levels
 and the eventual value of unsold shares. No split, conversion, trade or
 settlement was executed. Whether conversion would succeed in a partly
-resolved event was not checked. The earlier window's books were unavailable
-for repricing at their displayed sizes.
+resolved event was not checked.
 
 ## Offline checks
 

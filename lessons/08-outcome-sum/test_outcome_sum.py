@@ -18,6 +18,7 @@ from outcome_sum import (
     longest_run,
     measure_event,
     observe,
+    pick_events,
     quantile,
     read_books,
     report,
@@ -36,13 +37,15 @@ def leg(bid=None, ask=None, rate="0", size="1000"):
     }
 
 
-def market(active=True, closed=False, accepting=True, prices='["0.5", "0.5"]'):
+def market(active=True, closed=False, accepting=True, prices='["0.5", "0.5"]', **fields):
     return {
         "active": active,
         "closed": closed,
         "acceptingOrders": accepting,
         "enableOrderBook": True,
+        "outcomes": '["Yes", "No"]',
         "outcomePrices": prices,
+        **fields,
     }
 
 
@@ -69,7 +72,7 @@ class ObservationTest(unittest.TestCase):
         (state,) = event["states"]
         self.assertEqual((state["bid_sum"], state["ask_sum"], state["held"]), (None, None, False))
         text = report_text(event)
-        self.assertIn("event polls with every selected book   0 of 1", text)
+        self.assertIn("event polls with a hash for every selected book   0 of 1", text)
         self.assertNotIn("bid sum minus 1:", text)
 
     def test_one_missing_book_breaks_the_event_and_both_adjacent_matches(self):
@@ -79,12 +82,23 @@ class ObservationTest(unittest.TestCase):
         self.assertEqual([state["bid_sum"] for state in event["states"]], [0, None, 0])
         self.assertEqual([state["held"] for state in event["states"]], [False, False, True])
 
-    def test_a_returned_book_without_a_hash_can_quote_but_never_match(self):
-        empty = {"bids": [], "asks": []}
-        full = {"A": empty, "B": dict(empty, hash="b")}
-        (state,) = observed(full, full)["states"]
-        self.assertEqual(state["bid_sum"], 0)
-        self.assertFalse(state["held"])
+    def test_unpinned_quotes_break_price_runs_and_hash_matches(self):
+        book = {
+            "bids": [{"price": "0.60", "size": "100"}],
+            "asks": [{"price": "0.61", "size": "100"}],
+        }
+        pinned = {"A": dict(book, hash="a"), "B": dict(book, hash="b")}
+        for other in (book, pinned["B"]):
+            with self.subTest(other_hash=other.get("hash")):
+                event = observed(pinned, {"A": book, "B": other}, pinned, pinned)
+                states = event["states"]
+                self.assertEqual([s["bid_sum"] for s in states], [1_200_000, None, 1_200_000])
+                self.assertIsNone(states[1]["ask_sum"])
+                self.assertEqual([s["held"] for s in states], [False, False, True])
+                text = report_text(event)
+                self.assertIn("event polls with a hash for every selected book   2 of 3", text)
+                row = next(line for line in text.splitlines() if "Fixture" in line)
+                self.assertEqual(row.split()[-3:-1], ["2", "1"])
 
     def test_one_positive_poll_reports_one_read_even_if_next_hash_changes(self):
         book = {"hash": "a", "bids": [{"price": "0.60", "size": "5"}], "asks": []}
@@ -108,9 +122,21 @@ class ObservationTest(unittest.TestCase):
         self.assertEqual([len(call.args[1]) for call in fetch.call_args_list], [500, 1])
         self.assertEqual(fetch.call_args_list[-1].args[1], [{"token_id": "500"}])
 
+    def test_a_run_requires_a_bid_sum_strictly_above_one(self):
+        def books(second_bid):
+            def book(token, price):
+                return {"hash": token + price, "bids": [{"price": price, "size": "5"}], "asks": []}
+
+            return {"A": book("A", "0.50"), "B": book("B", second_bid)}
+
+        polls = [books(p) for p in ("0.51", "0.50", "0.51", "0.49", "0.51", "0.51")]
+        event = observed(*polls)
+        row = next(line for line in report_text(event).splitlines() if "Fixture" in line)
+        self.assertEqual(row.split()[-3:-1], ["3", "1"])
+
 
 class TopOfBookTest(unittest.TestCase):
-    def test_best_prices_are_the_last_entries(self):
+    def test_best_prices_and_sizes_in_the_guide_order(self):
         book = {
             "bids": [{"price": "0.37", "size": "500"}, {"price": "0.38", "size": "120.5"}],
             "asks": [{"price": "0.41", "size": "900"}, {"price": "0.40", "size": "80"}],
@@ -118,6 +144,16 @@ class TopOfBookTest(unittest.TestCase):
         self.assertEqual(
             top_of_book(book),
             {"bid": (380_000, 120_500_000), "ask": (400_000, 80_000_000)},
+        )
+
+    def test_best_prices_and_sizes_in_the_batch_schema_order(self):
+        book = {
+            "bids": [{"price": "0.45", "size": "100"}, {"price": "0.44", "size": "200"}],
+            "asks": [{"price": "0.46", "size": "150"}, {"price": "0.47", "size": "250"}],
+        }
+        self.assertEqual(
+            top_of_book(book),
+            {"bid": (450_000, 100_000_000), "ask": (460_000, 150_000_000)},
         )
 
     def test_an_empty_side_or_a_missing_book_has_no_best_price(self):
@@ -197,7 +233,67 @@ class BuySideTest(unittest.TestCase):
         self.assertIsNone(measure_event(legs, complete=True)["ask_sum"])
 
 
+class SelectionTest(unittest.TestCase):
+    def setUp(self):
+        self.first = market(
+            version="v1", clobTokenIds='["11","12"]', positionIds=["21", "22"],
+            feesEnabled=False, negRisk=True, negRiskMarketID="group",
+        )
+        self.second = dict(self.first, clobTokenIds='["13","14"]', positionIds=["23", "24"])
+
+    def select(self, *markets):
+        event = {
+            "title": "Fixture", "negRisk": True, "negRiskMarketID": "group",
+            "negRiskAugmented": False, "markets": markets,
+        }
+        with patch("outcome_sum.fetch_json", return_value=[event]):
+            return pick_events(1)
+
+    def test_duplicate_yes_cannot_turn_one_60_pusd_bid_into_a_surplus(self):
+        selected = self.select(self.first, dict(self.first))
+        book = {"hash": "h", "timestamp": "1", "bids": [{"price": "0.60", "size": "100"}], "asks": []}
+        with patch("outcome_sum.read_books", return_value={"11": book}):
+            observe(selected, polls=1, interval=0)
+        sums = [(s["bid_sum"], s["sell_net"]) for event in selected for s in event["states"]]
+        self.assertEqual(sums, [])
+
+    def test_yes_id_follows_label_and_version(self):
+        second = dict(self.second, version="v2", outcomes='["No", "Yes"]')
+        (event,) = self.select(self.first, second)
+        self.assertEqual([o["token"] for o in event["outcomes"]], ["11", "24"])
+        self.assertTrue(event["complete"])
+
+    def test_unsupported_and_missing_versions_do_not_enter_the_cohort(self):
+        missing = self.first.copy()
+        del missing["version"]
+        for entry in (dict(self.first, version="v3"), missing):
+            with self.subTest(entry=entry):
+                self.assertEqual(self.select(entry, self.second), [])
+
+    def test_unidentified_positions_and_ambiguous_labels_do_not_enter_the_cohort(self):
+        for fields in (
+            {"version": "v2", "positionIds": [None, "23"]},
+            {"outcomes": '["Yes", "Yes"]'},
+            {"outcomes": None},
+        ):
+            with self.subTest(fields=fields):
+                self.assertEqual(self.select(dict(self.first, **fields), self.second), [])
+
+    def test_only_markets_from_the_same_negative_risk_group_form_a_basket(self):
+        self.assertEqual(self.select(self.first, dict(self.second, negRiskMarketID="other")), [])
+
+
 class CompleteSetTest(unittest.TestCase):
+    def test_missing_augmentation_flag_cannot_establish_completeness(self):
+        self.assertFalse(is_complete({"markets": [market(), market()]}))
+
+    def test_closed_prices_follow_the_order_of_the_yes_no_labels(self):
+        for prices, expected in (('["1", "0"]', True), ('["0", "1"]', False)):
+            gone = market(closed=True, accepting=False, outcomes='["No", "Yes"]', prices=prices)
+            with self.subTest(prices=prices):
+                event = {"negRiskAugmented": False, "markets": [market(), gone]}
+                self.assertEqual(is_complete(event), expected)
+
     def test_every_outcome_listed_and_tradable(self):
         self.assertTrue(is_complete({"negRiskAugmented": False, "markets": [market(), market()]}))
 
@@ -223,6 +319,10 @@ class CompleteSetTest(unittest.TestCase):
 
 
 class HelpersTest(unittest.TestCase):
+    def test_negative_fee_rate_is_ineligible(self):
+        schedule = {"exponent": 1, "rate": "-0.05"}
+        self.assertIsNone(fee_rate({"feesEnabled": True, "feeSchedule": schedule}))
+
     def test_fee_rate_distinguishes_disabled_from_unknown(self):
         self.assertEqual(fee_rate({"feesEnabled": False}), 0)
         schedule = {"rate": "0.01", "exponent": 1}
@@ -232,12 +332,15 @@ class HelpersTest(unittest.TestCase):
             {"feesEnabled": True},
             {"feesEnabled": True, "feeSchedule": {"exponent": 1}},
             {"feesEnabled": True, "feeSchedule": {"exponent": 2, "rate": "0.05"}},
+            {"feesEnabled": True, "feeSchedule": {"exponent": 1, "rate": "Infinity"}},
+            {"feesEnabled": True, "feeSchedule": {"exponent": True, "rate": "0.05"}},
+            {"feesEnabled": True, "feeSchedule": ["0.05"]},
         ):
             with self.subTest(metadata=metadata):
                 self.assertIsNone(fee_rate(metadata))
 
     def test_rate_is_parsed_from_the_exact_cached_response(self):
-        raw = b'{"feesEnabled":true,"feeSchedule":{"exponent":1,"rate":0.049999999999999999}}'
+        raw = b'{"feesEnabled":true,"feeSchedule":{"exponent":1,"rate":0.049999999999999999999999999999999999}}'
         response = io.BytesIO(gzip.compress(raw))
         response.headers = {"Content-Encoding": "gzip"}
         with tempfile.TemporaryDirectory() as directory:
@@ -246,6 +349,11 @@ class HelpersTest(unittest.TestCase):
                 metadata = fetch_json("https://example.invalid/events", cache_file=target)
             self.assertEqual(gzip.decompress(target.read_bytes()), raw)
         self.assertIsNone(fee_rate(metadata))
+
+    def test_millionths_are_exact_beyond_default_decimal_precision(self):
+        with self.assertRaises(ValueError):
+            to_micro("0.049999999999999999999999999999999999")
+        self.assertEqual(to_micro("0.050000000000000000000000000000000000"), 50_000)
 
     def test_429_waits_before_retrying(self):
         url = "https://example.invalid/books"
