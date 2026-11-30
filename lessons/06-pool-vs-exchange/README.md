@@ -1,120 +1,105 @@
 # Lesson 6: the pool against the exchange
 
-Lesson 2 found that the two V2 pools are not kept in line by trading one
-against the other. Something outside moves them. This lesson brings in the
-outside price, ETHUSDC on Binance, and asks what the pool's swaps are worth
-at that price.
-
-It is the pool's side of exchange-to-pool arbitrage: whatever the pool gives
-away to a trader with a better price is that trader's revenue.
+What were the Uniswap V2 WETH/USDC pool's swaps worth at the Binance
+ETHUSDC price? A pool that sells 1 WETH for 2,000 USDC when the exchange
+price is 1,990 USDC comes out 10 USDC ahead of that benchmark. This
+difference is the pool's *markout*. It includes the pool's trading fee.
 
 ## Run it
 
-```bash
-python3 lessons/06-pool-vs-exchange/markout.py
-```
+Run this command from the repository root to reproduce the window below.
 
 ```bash
-python3 lessons/06-pool-vs-exchange/markout.py --to-block 26499413
+python3 lessons/06-pool-vs-exchange/markout.py --blocks 1200 --to-block 26527328
 ```
 
-The second form pins the window, while the endpoint still serves those logs
-(about 33 hours, see lesson 2). It takes about a minute, most of it fetching
-one price per second from Binance (PF-19).
+Without arguments, the script samples 9,000 blocks and leaves 30 blocks at
+the end for the later prices to become available. It reads public Ethereum
+logs and Binance price history. It saves both under the lesson's ignored
+`data/` directory. A repeat of the pinned command uses the cache. A first
+run needs an endpoint that still serves the window.
 
 ## What it does
 
-1. Rebuilds the Uniswap V2 pool's reserves from its `Sync` logs (PF-5). Two
-   consecutive snapshots that moved the reserves in opposite directions are
-   a swap, and their difference is what the pool received and what it gave.
-2. Reads the Binance price at the timestamp of the swap's block.
-3. Values the swap at that price: USDC received plus WETH received times the
-   price, one of the two being negative. Above zero, the pool did better
-   than the exchange price. Below zero, the trader did.
-4. Adds this up over all swaps. The sum is what liquidity providers made
-   against trading the same amounts at the exchange price, fees included.
-5. Repeats step 4 with the price read 12 seconds earlier and 12 seconds, 1
-   minute and 5 minutes later.
+1. Reads the pair's `Swap` and `Sync` logs across the same block range
+   (PF-2, PF-3, PF-5, PF-125). Each `Swap` gives the pool's signed token
+   flows, including the first swap in the window. Each `Sync` gives one
+   post-update reserve price, including updates without a swap.
+2. For each block timestamp, takes the latest Binance one-second candle
+   that has closed by that instant (PF-19). For example, at 12:00:00 UTC it
+   can use the close at 11:59:59.999 UTC. If a candle is missing, the script
+   looks back up to 60 seconds for a price.
+3. Values each swap in micro-USDC. It adds the net USDC received to the net
+   WETH received times the reference price, rounding down to a whole
+   micro-USDC. It groups positive, negative and zero results separately.
+   Volume is the sum of the absolute net USDC flows.
+4. Revalues the same swaps at four offsets from their block timestamps.
+   For each offset it also squares each swap's change in markout, sums the
+   squares, then takes the integer square root. The calculation omits
+   correlations between swaps, including those that share a price move in
+   the same block. This scale gives no significance threshold.
 
-A block's timestamp says when its slot began. It does not say when, in the
-seconds before, each trader decided. Step 5 shows how much that matters.
+The contract and exchange fields are documented in [Protocol facts](../../docs/protocol-facts.md).
 
-## Observed on blocks 26490414..26499413 (30.0 hours)
+## Observed on blocks 26526129..26527328
 
-883 swaps, 1,464,589.60 USDC of volume. 17 other reserve changes (liquidity
-added or removed) were left out.
+Across these 1,200 blocks there were 104 swaps and 106 reserve snapshots.
+Two snapshots had no corresponding swap. The first and last snapshots were
+at 06:01:11 and 09:53:11 UTC on 2026-11-30, 3 h 52 min apart.
 
-| Pool price against Binance, after each reserve change | |
-|---|---|
-| Median distance | 26.4 bps |
-| 90% / 99% | 30.8 / 37.6 bps |
+| Pool price against Binance after each of the 106 snapshots | Distance |
+|---|---:|
+| Median (upper middle snapshot) | 27.2 bps |
+| 90th percentile | 36.3 bps |
+| 99th percentile | 65.4 bps |
 
-| Liquidity providers' result, by when the price is read | USDC | Difference from block time | Chance alone |
-|---|---|---|---|
-| 12 s before the block | 2,047.42 | +1,745.70 | about 316 |
-| At the block's timestamp | 301.72 | | |
-| 12 s after | -18.31 | -320.02 | about 197 |
-| 1 min after | 388.64 | +86.93 | about 271 |
-| 5 min after | 622.55 | +320.83 | about 596 |
+| Binance price time | Pool markout (USDC) | Change from block time (USDC) | Root sum of squared changes (USDC) |
+|---|---:|---:|---:|
+| 12 s before | +615.421368 | +8.824655 | 7.38 |
+| Block timestamp | +606.596713 | 0 | 0 |
+| 12 s after | +605.112841 | -1.483872 | 8.79 |
+| 1 min after | +630.871068 | +24.274355 | 28.19 |
+| 5 min after | +646.663648 | +40.066935 | 115.61 |
 
-![For the 883 swaps in blocks 26490414–26499413, the pool result was +2,047.42 USDC using Binance prices 12 seconds before each block, +301.72 USDC at block time and −18.31 USDC 12 seconds after.](figures/price-read-time.svg)
+![For the 104 swaps in blocks 26526129–26527328, the pool markout was positive at all five price times, from +605.11 to +646.66 USDC.](figures/price-read-time.svg)
 
-| At the block's timestamp | Swaps | Share of volume | Result (USDC) |
-|---|---|---|---|
-| Swaps the pool lost on | 324 (36.7%) | 74.5% | -942.62 |
-| Swaps the pool gained on | 559 (63.3%) | 25.5% | +1,244.33 |
+| At block time | Swaps | Volume (USDC) | Share of volume | Pool markout (USDC) |
+|---|---:|---:|---:|---:|
+| Loss | 34 (32.7%) | 102,980.518248 | 44.0% | -437.533434 |
+| Gain | 68 (65.4%) | 131,118.807713 | 56.0% | +1,044.130147 |
+| Break-even at micro-USDC precision | 2 (1.9%) | 0.000032 | <0.1% | 0 |
+| Total | 104 | 234,099.325993 | 100% | +606.596713 |
 
-| The same result, split another way | USDC |
-|---|---|
-| Fees the pool kept (0.3% of input) | 4,393.90 |
-| Given away to better prices, before fees | 4,092.19 |
-| Result | 301.72 |
-
-The result is +0.18 bps of the pool's value (about 16.8 million USDC) over
-the 30 hours.
+At block-time prices, the fees paid in USDC and WETH were worth
+705.397450 USDC in total (PF-4). The
+markout before fees was -98.800737 USDC. Together they give +606.596713 USDC,
+or +0.37 bps of the estimated pool value. The estimate doubles the USDC
+reserve at the last snapshot and rounds to 16,541,965 USDC.
 
 ## Reading the result
 
-- **The pool sits at the edge of its fee band.** After a change its price is
-  typically 26 to 31 bps from the Binance price, and the fee is 30 bps.
-  Traders with the exchange price push the pool until one more unit would
-  no longer pay, the same stopping point as in lesson 3, with the exchange
-  in the place of the second pool.
-- **The fees are nearly all given back.** The pool kept 4,394 USDC in fees
-  and gave away 4,092 by trading at prices the exchange had already left.
-  Liquidity providers netted about 300 USDC on 16.8 million. "Fees minus
-  losses to arbitrageurs" is how the paper that named this loss,
-  loss-versus-rebalancing, describes a liquidity provider's return apart
-  from market exposure (Milionis, Moallemi, Roughgarden, Zhang,
-  [arXiv:2208.06046](https://arxiv.org/abs/2208.06046)).
-- **Large trades are the informed ones.** A third of the swaps carried
-  three quarters of the volume, and those are the swaps the pool lost on.
-  The many small swaps are where it earned.
-- **Twelve seconds decide the sign.** Valued at the price 12 seconds before
-  the block, the providers made 2,047 USDC. At the block's timestamp, 302.
-  The difference is more than five times what chance would give. The swaps
-  reflect price moves from the last seconds before the block, which a pool
-  cannot react to and a trader can. The later readings do not differ from
-  the block-time one by more than chance.
-- **What is left for the arbitrageur.** On the swaps the pool lost, traders
-  came out 943 USDC ahead of the exchange price after the pool's fee, on
-  about 1.09 million USDC of volume in 30 hours. From that come the cost of
-  the opposite trade on the exchange, gas, and whatever was paid for
-  position (lesson 5).
+The median price gap after a reserve update was near the pool's 30 bps swap
+fee. The 99th percentile was more than twice that fee. The losing swaps
+were larger on average than the gaining swaps in this window, 3,028.84
+versus 1,928.22 USDC.
+
+Moving the reference 12 s later cut the pool markout by 1.483872 USDC.
+Moving it 5 min later added 40.066935 USDC. All five totals stayed
+positive. The earlier report for blocks 26490414..26499413 showed a loss
+at +12 s. That report omitted the first reserve change and could read a
+close after the valuation instant. We measured a different window here.
+The old window has not been revalued with the corrected method.
 
 ## What this lesson cannot tell
 
-- **When each trader decided.** The table of reading times is the size of
-  that uncertainty: thousands of USDC on a result of a few hundred.
-- **Who the traders were.** A swap the pool lost on need not be arbitrage,
-  and the script does not look at senders. Only 2.8% of those swaps were in
-  the first three positions of their block.
-- **The providers' whole return.** Holding the pool also means holding ETH.
-  That exposure is not measured here.
-- **Other pools and other days.** One pool, one 30-hour window, during which
-  the Binance price went from 1,657.82 to 1,699.25.
-- **The true price.** The reference is the last trade on one exchange in
-  each second.
+- The candles give a benchmark on one exchange. We did not check order-book
+  depth, exchange fees, gas or payments for transaction position. A trader's
+  realized profit and the time of their decision are unknown.
+- The markout measures the whole pool. We did not check `feeTo`, LP token
+  dilution (PF-126), or the return from holding ETH. The amount attributable
+  to passive liquidity providers is unknown.
+- The results cover one pool and one window. The logs give trade sizes and
+  directions. They do not identify which traders were informed.
 
 ## Offline checks
 

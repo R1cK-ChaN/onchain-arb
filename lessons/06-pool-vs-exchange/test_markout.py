@@ -2,14 +2,10 @@
 
 import unittest
 
-from markout import chance_scale, fee_paid, pool_result, price_at, swaps_from_syncs, to_micro
+from markout import chance_scale, fee_paid, pool_result, price_at, to_micro
 
 USDC = 10**6
 WETH = 10**18
-
-
-def sync(usdc, weth, timestamp=100, tx_index=0):
-    return {"usdc": usdc, "weth": weth, "timestamp": timestamp, "tx_index": tx_index}
 
 
 class MarkoutTest(unittest.TestCase):
@@ -26,19 +22,6 @@ class MarkoutTest(unittest.TestCase):
         with self.assertRaises(KeyError):
             price_at(prices, 99)
 
-    def test_swaps_are_the_changes_that_move_reserves_in_opposite_directions(self):
-        events = [
-            sync(2_000_000 * USDC, 1_000 * WETH),
-            sync(2_002_000 * USDC, 999 * WETH, timestamp=112, tx_index=4),  # pool sold 1 WETH
-            sync(2_102_100 * USDC, 1_049 * WETH),  # liquidity added: both up
-            sync(2_100_100 * USDC, 1_050 * WETH),  # pool bought 1 WETH
-        ]
-        swaps, other = swaps_from_syncs(events)
-        self.assertEqual(other, 1)
-        self.assertEqual(len(swaps), 2)
-        self.assertEqual(swaps[0], {"timestamp": 112, "tx_index": 4, "usdc": 2_000 * USDC, "weth": -WETH})
-        self.assertEqual((swaps[1]["usdc"], swaps[1]["weth"]), (-2_000 * USDC, WETH))
-
     def test_pool_result_values_weth_at_the_exchange_price(self):
         sold = {"usdc": 2_000 * USDC, "weth": -WETH}  # pool sold 1 WETH for 2,000
         self.assertEqual(pool_result(sold, 1_990 * USDC), 10 * USDC)  # exchange says 1,990: pool won
@@ -47,8 +30,9 @@ class MarkoutTest(unittest.TestCase):
         self.assertEqual(pool_result(bought, 2_015 * USDC), 15 * USDC)
 
     def test_fee_is_three_thousandths_of_whatever_came_in(self):
-        self.assertEqual(fee_paid({"usdc": 2_000 * USDC, "weth": -WETH}, 2_000 * USDC), 6 * USDC)
-        self.assertEqual(fee_paid({"usdc": -2_000 * USDC, "weth": WETH}, 2_000 * USDC), 6 * USDC)
+        self.assertEqual(fee_paid({"usdc_in": 2_000 * USDC, "weth_in": 0}, 2_000 * USDC), 6 * USDC)
+        self.assertEqual(fee_paid({"usdc_in": 0, "weth_in": WETH}, 2_000 * USDC), 6 * USDC)
+        self.assertEqual(fee_paid({"usdc_in": 2_000 * USDC, "weth_in": WETH}, 2_000 * USDC), 12 * USDC)
 
     def test_chance_scale_is_the_root_of_summed_squares(self):
         prices = {100: 2_000 * USDC, 112: 2_003 * USDC}

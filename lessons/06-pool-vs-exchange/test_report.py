@@ -1,0 +1,56 @@
+"""Exercise the report with pinned logs and a price for every requested second."""
+
+import io
+import sys
+import unittest
+from contextlib import redirect_stdout
+from unittest.mock import patch
+
+import markout
+from test_events import SWAP, SYNC, USDC, WETH, log
+
+
+def run_report(logs):
+    def reply(method, params):
+        if method != "eth_getLogs":
+            raise AssertionError(method)
+        topics = params[0]["topics"][0]
+        return [row for row in logs if row["topics"][0] in topics]
+
+    def prices(first, last):
+        return {second: 2_000 * USDC for second in range(first, last + 1)}
+
+    output = io.StringIO()
+    with (
+        patch.object(markout.Rpc, "call", side_effect=reply),
+        patch.object(markout, "fetch_prices", side_effect=prices),
+        patch.object(sys, "argv", ["markout.py", "--blocks", "3", "--to-block", "12"]),
+        redirect_stdout(output),
+    ):
+        markout.main()
+    return output.getvalue()
+
+
+class ReportTest(unittest.TestCase):
+    def test_price_window_includes_liquidity_before_swap(self):
+        logs = [
+            log(SYNC, 10, 100, 0, (2_000_000 * USDC, 1_000 * WETH)),
+            log(SYNC, 11, 112, 0, (2_100_000 * USDC, 1_050 * WETH)),
+            log(SYNC, 12, 400, 0, (2_102_000 * USDC, 1_049 * WETH)),
+            log(SWAP, 12, 400, 1, (2_000 * USDC, 0, 0, WETH)),
+        ]
+        self.assertIn("median 0.0 bps", run_report(logs))
+
+    def test_break_even_swap_has_its_own_volume(self):
+        logs = [
+            log(SYNC, 10, 100, 0, (2_000_000 * USDC, 1_000 * WETH)),
+            log(SYNC, 11, 112, 0, (2_002_000 * USDC, 999 * WETH)),
+            log(SWAP, 11, 112, 1, (2_000 * USDC, 0, 0, WETH)),
+        ]
+        report = run_report(logs)
+        self.assertRegex(report, r"break-even swaps\s+1\s+\(100\.0% of swaps, 100\.0% of volume\)")
+        self.assertRegex(report, r"swaps the pool gained on\s+0\s+\(0\.0% of swaps, 0\.0% of volume\)")
+
+
+if __name__ == "__main__":
+    unittest.main()

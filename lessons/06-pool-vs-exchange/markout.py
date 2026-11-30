@@ -1,14 +1,9 @@
 #!/usr/bin/env python3
 """Lesson 6: what the pool's trades are worth at the exchange price.
 
-Rebuilds every swap of the Uniswap V2 WETH/USDC pool over a recent window
-from its Sync logs, reads the Binance ETHUSDC price at the time of each
-swap's block, and values what the pool received and gave at that price.
-
-A positive result on a swap means the pool traded at a better price than the
-exchange showed. A negative one means the trader did. Summed over all swaps
-this is what the pool's liquidity providers made or lost against simply
-trading at the exchange price, fees included.
+Reads swaps from the Uniswap V2 WETH/USDC pair's Swap logs and post-change
+reserves from its Sync logs. The markout values each swap's net token flows
+at the Binance ETHUSDC reference price. Positive values favor the pool.
 
 Read-only: `eth_getLogs` on Ethereum and public price history from Binance.
 Protocol facts are cited by id from docs/protocol-facts.md.
@@ -20,7 +15,12 @@ import os
 import time
 import urllib.error
 import urllib.request
+from fractions import Fraction
+from math import isqrt
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
+DATA_DIR = Path(__file__).resolve().parent / "data"
 DEFAULT_RPC_URL = "https://ethereum-rpc.publicnode.com"
 BINANCE_URL = "https://data-api.binance.vision/api/v3/klines"  # PF-19
 SYMBOL = "ETHUSDC"
@@ -29,6 +29,8 @@ SYMBOL = "ETHUSDC"
 POOL = "0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc"
 # PF-5
 SYNC_TOPIC = "0x1c411e9a96e071241c2f21f7726b17ae89e3cab4c78be50e062b03a9fffbbad1"
+# PF-125
+SWAP_TOPIC = "0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822"
 
 USDC_UNIT = 10**6
 WETH_UNIT = 10**18
@@ -45,7 +47,11 @@ OFFSETS = [
 ]
 
 
-def http_json(url, body=None):
+def http_json(url, body=None, cache_name=None):
+    if cache_name:
+        path = DATA_DIR / cache_name
+        if path.exists():
+            return json.loads(path.read_text())
     headers = {"User-Agent": "onchain-arb-lesson"}
     if body is not None:
         headers["Content-Type"] = "application/json"
@@ -54,12 +60,18 @@ def http_json(url, body=None):
     for attempt in range(4):
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
-                return json.load(response)
+                result = json.load(response)
+            if cache_name and not (isinstance(result, dict) and "error" in result):
+                DATA_DIR.mkdir(exist_ok=True)
+                with NamedTemporaryFile(mode="w", dir=DATA_DIR, delete=False) as temporary:
+                    json.dump(result, temporary, separators=(",", ":"))
+                Path(temporary.name).replace(path)
+            return result
         except urllib.error.HTTPError as error:
             detail = error.read()[:300].decode(errors="replace")
             if attempt == 3:
                 raise RuntimeError(f"HTTP {error.code} from {url[:60]}: {detail}") from None
-            time.sleep(1 + attempt)
+            time.sleep(2**attempt)
 
 
 class Rpc:
@@ -72,22 +84,33 @@ class Rpc:
             {"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params}
         ).encode()
         self.next_id += 1
-        reply = http_json(self.url, body)
+        cache_name = None
+        if method == "eth_getLogs":
+            query = params[0]
+            cache_name = f"usdc-weth-sync-swap-{query['fromBlock']}-{query['toBlock']}.json"
+        elif method == "eth_getBlockByNumber":
+            cache_name = f"block-{params[0]}.json"
+        reply = http_json(self.url, body, cache_name)
         if "error" in reply:
             raise RuntimeError(f"{method} failed: {reply['error']}")
         return reply["result"]
 
 
-def fetch_syncs(rpc, first_block, last_block, chunk):
-    """Sync events of the pool in on-chain order, each with its block's timestamp."""
-    events = []
+def fetch_events(rpc, first_block, last_block, chunk):
+    """Return the in-window Sync snapshots and Swap flows, each in on-chain order."""
+    syncs, swaps = [], []
     timestamps = {}
     low = first_block
     while low <= last_block:
         high = min(low + chunk - 1, last_block)
         logs = rpc.call(
             "eth_getLogs",
-            [{"address": POOL, "topics": [SYNC_TOPIC], "fromBlock": hex(low), "toBlock": hex(high)}],
+            [{
+                "address": POOL,
+                "topics": [[SYNC_TOPIC, SWAP_TOPIC]],
+                "fromBlock": hex(low),
+                "toBlock": hex(high),
+            }],
         )
         for log in logs:
             block = int(log["blockNumber"], 16)
@@ -98,59 +121,48 @@ def fetch_syncs(rpc, first_block, last_block, chunk):
                     header = rpc.call("eth_getBlockByNumber", [hex(block), False])
                     timestamps[block] = int(header["timestamp"], 16)
             data = log["data"][2:]
-            events.append(
-                {
-                    "block": block,
-                    "timestamp": timestamps[block],
-                    "log_index": int(log["logIndex"], 16),
-                    "tx_index": int(log["transactionIndex"], 16),
-                    "usdc": int(data[0:64], 16),
-                    "weth": int(data[64:128], 16),
-                }
-            )
+            amounts = [int(data[i:i + 64], 16) for i in range(0, len(data), 64)]
+            event = {
+                "block": block,
+                "timestamp": timestamps[block],
+                "log_index": int(log["logIndex"], 16),
+                "tx_index": int(log["transactionIndex"], 16),
+            }
+            if log["topics"][0].lower() == SYNC_TOPIC:
+                event["usdc"], event["weth"] = amounts
+                syncs.append(event)
+            else:
+                usdc_in, weth_in, usdc_out, weth_out = amounts
+                event.update(usdc=usdc_in - usdc_out, weth=weth_in - weth_out,
+                             usdc_in=usdc_in, weth_in=weth_in)
+                swaps.append(event)
         low = high + 1
-    events.sort(key=lambda e: (e["block"], e["log_index"]))
-    return events
-
-
-def swaps_from_syncs(events):
-    """Turn consecutive reserve snapshots into swaps.
-
-    A swap moves the two reserves in opposite directions. A change that moves
-    both the same way is liquidity being added or removed and is counted
-    separately. `usdc` and `weth` in a swap are what the pool gained (positive)
-    or gave up (negative).
-    """
-    swaps, other = [], 0
-    for before, after in zip(events, events[1:]):
-        usdc = after["usdc"] - before["usdc"]
-        weth = after["weth"] - before["weth"]
-        if (usdc > 0 and weth < 0) or (usdc < 0 and weth > 0):
-            swaps.append(
-                {
-                    "timestamp": after["timestamp"],
-                    "tx_index": after["tx_index"],
-                    "usdc": usdc,
-                    "weth": weth,
-                }
-            )
-        else:
-            other += 1
-    return swaps, other
+    for events in (syncs, swaps):
+        events.sort(key=lambda e: (e["block"], e["log_index"]))
+    return syncs, swaps
 
 
 def fetch_prices(first_second, last_second):
-    """Binance ETHUSDC 1-second closes as {unix second: micro-USDC per ETH} (PF-19)."""
+    """Index each close by the first whole second at or after its close time (PF-19)."""
     prices = {}
-    start = first_second
-    while start <= last_second:
-        url = f"{BINANCE_URL}?symbol={SYMBOL}&interval=1s&startTime={start * 1000}&limit=1000"
-        rows = http_json(url)
+    if last_second > time.time():
+        raise ValueError("The last comparison time is still in the future. Choose an earlier block.")
+    # Binance paginates by open time. The candle open at T-1 closes just before T.
+    start_ms = (first_second - 1) * 1000
+    end_ms = last_second * 1000 - 1
+    while start_ms <= end_ms:
+        url = (
+            f"{BINANCE_URL}?symbol={SYMBOL}&interval=1s&startTime={start_ms}"
+            f"&endTime={end_ms}&limit=1000"
+        )
+        rows = http_json(url, cache_name=f"{SYMBOL}-1s-{start_ms}-{end_ms}.json")
         if not rows:
             break
         for row in rows:
-            prices[row[0] // 1000] = to_micro(row[4])
-        start = rows[-1][0] // 1000 + 1
+            available_second = (row[6] + 999) // 1000
+            if first_second <= available_second <= last_second:
+                prices[available_second] = to_micro(row[4])
+        start_ms = rows[-1][0] + 1000
     return prices
 
 
@@ -174,28 +186,29 @@ def pool_result(swap, price):
 
 
 def fee_paid(swap, price):
-    """The 0.3% the pool kept from the swap's input, in micro-USDC (PF-4)."""
-    if swap["usdc"] > 0:
-        return swap["usdc"] * FEE_NUM // FEE_DEN
-    return swap["weth"] * FEE_NUM // FEE_DEN * price // WETH_UNIT
+    """Value the fee on both gross inputs, rounded down to micro-USDC (PF-4, PF-125)."""
+    inputs = swap["usdc_in"] * WETH_UNIT + swap["weth_in"] * price
+    return inputs * FEE_NUM // (WETH_UNIT * FEE_DEN)
 
 
 def chance_scale(swaps, prices, offset):
-    """How far the total would typically move between two reading times by chance.
-
-    Each swap's result changes by its WETH amount times the price move between
-    the two times. If those changes were unrelated to one another, their sum
-    would typically be about the square root of the sum of their squares.
-    """
+    """Root sum of squared changes in swap results, in micro-USDC."""
     total = 0
     for swap in swaps:
-        move = price_at(prices, swap["timestamp"] + offset) - price_at(prices, swap["timestamp"])
-        total += (swap["weth"] * move // WETH_UNIT) ** 2
-    return int(total**0.5)
+        second = swap["timestamp"]
+        before = swap["weth"] * price_at(prices, second) // WETH_UNIT
+        after = swap["weth"] * price_at(prices, second + offset) // WETH_UNIT
+        total += (after - before) ** 2
+    return isqrt(total)
 
 
-def quantile(sorted_values, q):
-    return sorted_values[min(int(len(sorted_values) * q), len(sorted_values) - 1)]
+def distance_bps(event, price):
+    """Absolute distance from the Binance price, as an exact fraction of a basis point."""
+    return abs(Fraction(event["usdc"] * WETH_UNIT, event["weth"] * price) - 1) * 10_000
+
+
+def percentile(sorted_values, percent):
+    return sorted_values[min(len(sorted_values) * percent // 100, len(sorted_values) - 1)]
 
 
 def usdc(amount, places=2):
@@ -203,7 +216,11 @@ def usdc(amount, places=2):
 
 
 def share(part, whole):
-    return f"{part / whole:.1%}" if whole else "n/a"
+    if not whole:
+        return "n/a"
+    if 0 < part * 1000 < whole:
+        return "<0.1%"
+    return f"{part / whole:.1%}"
 
 
 def main():
@@ -222,56 +239,62 @@ def main():
         last_block = int(rpc.call("eth_blockNumber", []), 16) - 30
     first_block = last_block - args.blocks + 1
 
-    events = fetch_syncs(rpc, first_block, last_block, args.chunk)
-    swaps, other = swaps_from_syncs(events)
+    if args.blocks < 1 or args.chunk < 1 or first_block < 0:
+        parser.error("choose a positive block count and chunk size within chain history")
+    events, swaps = fetch_events(rpc, first_block, last_block, args.chunk)
     if not swaps:
         raise SystemExit("No swaps in the window.")
 
-    first_second = min(s["timestamp"] for s in swaps) + OFFSETS[0][0] - 60
-    last_second = max(s["timestamp"] for s in swaps) + OFFSETS[-1][0]
+    first_second = min(events[0]["timestamp"], swaps[0]["timestamp"] + OFFSETS[0][0]) - 60
+    last_second = max(events[-1]["timestamp"], swaps[-1]["timestamp"] + OFFSETS[-1][0])
     prices = fetch_prices(first_second, last_second)
 
     hours = (events[-1]["timestamp"] - events[0]["timestamp"]) / 3600
     volume = sum(abs(s["usdc"]) for s in swaps)
     print(f"Uniswap V2 WETH/USDC, blocks {first_block}..{last_block}")
     print(
-        f"  {len(swaps):,} swaps over {hours:.1f} hours, volume {usdc(volume)} USDC,"
-        f" {other} other reserve changes left out"
+        f"  {len(swaps):,} swaps, volume {usdc(volume, 6)} USDC,"
+        f" {len(events):,} Sync logs ({len(events) - len(swaps)} without a swap)"
     )
+    print(f"  first to last Sync: {events[0]['timestamp']}..{events[-1]['timestamp']} ({hours:.1f} hours)")
     print()
 
-    deviations = sorted(
-        abs(e["usdc"] * WETH_UNIT / (e["weth"] * price_at(prices, e["timestamp"])) - 1) * 10_000
-        for e in events[1:]
-    )
+    deviations = sorted(distance_bps(e, price_at(prices, e["timestamp"])) for e in events)
     print("pool price against the Binance price, right after each reserve change")
     print(
-        f"  distance: median {quantile(deviations, 0.5):.1f} bps"
-        f"   90% {quantile(deviations, 0.9):.1f} bps   99% {quantile(deviations, 0.99):.1f} bps"
+        f"  distance: median {float(percentile(deviations, 50)):.1f} bps"
+        f"   90% {float(percentile(deviations, 90)):.1f} bps"
+        f"   99% {float(percentile(deviations, 99)):.1f} bps"
     )
     print()
 
-    print("liquidity providers' result on those swaps, by when the Binance price is read")
+    print("pool result on those swaps, by when the Binance price is read")
     at_block = sum(pool_result(s, price_at(prices, s["timestamp"])) for s in swaps)
     for offset, label in OFFSETS:
         total = sum(pool_result(s, price_at(prices, s["timestamp"] + offset)) for s in swaps)
-        line = f"  {label:<26} {usdc(total):>12} USDC"
+        line = f"  {label:<26} {usdc(total, 6):>14} USDC"
         if offset != 0:
             line += (
-                f"   {usdc(total - at_block):>10} from the block-time figure,"
-                f" chance alone about {usdc(chance_scale(swaps, prices, offset))}"
+                f"   {usdc(total - at_block, 6):>12} from the block-time figure,"
+                f" root sum of squared changes {usdc(chance_scale(swaps, prices, offset))}"
             )
         print(line)
     print()
 
     lost = {"count": 0, "volume": 0, "sum": 0, "top": 0}
     gained = {"count": 0, "volume": 0, "sum": 0, "top": 0}
+    even = {"count": 0, "volume": 0, "sum": 0, "top": 0}
     fees = 0
     for swap in swaps:
         price = price_at(prices, swap["timestamp"])
         result = pool_result(swap, price)
         fees += fee_paid(swap, price)
-        group = lost if result < 0 else gained
+        if result < 0:
+            group = lost
+        elif result > 0:
+            group = gained
+        else:
+            group = even
         group["count"] += 1
         group["volume"] += abs(swap["usdc"])
         group["sum"] += result
@@ -280,17 +303,22 @@ def main():
     total = lost["sum"] + gained["sum"]
 
     print("split at the block's timestamp")
-    for label, group in (("swaps the pool lost on  ", lost), ("swaps the pool gained on", gained)):
+    for label, group in (
+        ("swaps the pool lost on", lost),
+        ("swaps the pool gained on", gained),
+        ("break-even swaps", even),
+    ):
         print(
-            f"  {label} {group['count']:5,}  ({share(group['count'], len(swaps))} of swaps,"
-            f" {share(group['volume'], volume)} of volume)   {usdc(group['sum']):>12} USDC"
+            f"  {label:24} {group['count']:5,}  ({share(group['count'], len(swaps))} of swaps,"
+            f" {share(group['volume'], volume)} of volume)   {usdc(group['sum'], 6):>14} USDC"
+            f" on {usdc(group['volume'], 6)} USDC of volume"
             f"   {share(group['top'], group['count'])} in the first {TOP_POSITIONS} positions"
         )
     print()
-    print("the same result as fees minus what was given away")
-    print(f"  fees the pool kept (0.3% of input)       {usdc(fees):>12} USDC")
-    print(f"  given away to better prices, before fees {usdc(fees - total):>12} USDC")
-    print(f"  result                                   {usdc(total):>12} USDC")
+    print("pool result before and after trading fees")
+    print(f"  result before fees   {usdc(total - fees, 6):>14} USDC")
+    print(f"  fees on swap inputs  {usdc(fees, 6):>14} USDC")
+    print(f"  result with fees     {usdc(total, 6):>14} USDC")
 
     pool_value = 2 * events[-1]["usdc"]
     print()
