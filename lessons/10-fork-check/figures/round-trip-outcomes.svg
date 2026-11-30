@@ -1,59 +1,69 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="360" height="257" viewBox="0 0 360 257"
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="287" viewBox="0 0 360 287"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
-  <title id="title">No gains in 28 round trips</title>
-  <desc id="desc">Each mark is one candidate pair at the census input. Every completed round trip lost WETH before gas.</desc>
+  <title id="title">36 pairs at their census inputs</title>
+  <desc id="desc">Each mark is one candidate pair at the census input. Three gained WETH, eight lost WETH and 25 reverted before completing both swaps.</desc>
   <style>
     :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
   </style>
-  <text x="12" y="26" font-size="21" font-weight="bold">No gains in 28 round trips</text>
-  <text x="12" y="49">Local fork of block 26,499,575</text>
+  <text x="12" y="26" font-size="21" font-weight="bold">36 pairs at their census inputs</text>
+  <text x="12" y="49">Local fork of block 26,503,367</text>
   <text x="12" y="82" font-weight="bold">Outcome before gas</text>
-  <path d="M116 92V210H340" fill="none" stroke="currentColor"/>
+  <path d="M116 92V240H332" fill="none" stroke="currentColor"/>
   <text x="12" y="108">Buy reverted</text>
-  <rect x="117" y="98" width="6" height="10" fill="#168579"/>
-  <rect x="125" y="98" width="6" height="10" fill="#168579"/>
-  <rect x="133" y="98" width="6" height="10" fill="#168579"/>
-  <rect x="141" y="98" width="6" height="10" fill="#168579"/>
-  <rect x="149" y="98" width="6" height="10" fill="#168579"/>
-  <rect x="157" y="98" width="6" height="10" fill="#168579"/>
-  <rect x="165" y="98" width="6" height="10" fill="#168579"/>
-  <rect x="173" y="98" width="6" height="10" fill="#168579"/>
-  <rect x="181" y="98" width="6" height="10" fill="#168579"/>
-  <rect x="189" y="98" width="6" height="10" fill="#168579"/>
-  <rect x="197" y="98" width="6" height="10" fill="#168579"/>
-  <rect x="205" y="98" width="6" height="10" fill="#168579"/>
-  <rect x="213" y="98" width="6" height="10" fill="#168579"/>
-  <rect x="221" y="98" width="6" height="10" fill="#168579"/>
-  <rect x="229" y="98" width="6" height="10" fill="#168579"/>
-  <rect x="237" y="98" width="6" height="10" fill="#168579"/>
-  <rect x="245" y="98" width="6" height="10" fill="#168579"/>
-  <rect x="253" y="98" width="6" height="10" fill="#168579"/>
-  <rect x="261" y="98" width="6" height="10" fill="#168579"/>
-  <rect x="269" y="98" width="6" height="10" fill="#168579"/>
-  <rect x="277" y="98" width="6" height="10" fill="#168579"/>
-  <text x="290" y="108">21</text>
+  <rect x="117" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="123" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="129" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="135" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="141" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="147" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="153" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="159" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="165" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="171" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="177" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="183" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="189" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="195" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="201" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="207" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="213" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="219" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="225" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="231" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="237" y="98" width="4" height="10" fill="#168579"/>
+  <rect x="243" y="98" width="4" height="10" fill="#168579"/>
+  <text x="254" y="108">22</text>
   <text x="12" y="138">Sell reverted</text>
-  <rect x="117" y="128" width="6" height="10" fill="#168579"/>
-  <rect x="125" y="128" width="6" height="10" fill="#168579"/>
-  <text x="138" y="138">2</text>
+  <rect x="117" y="128" width="4" height="10" fill="#168579"/>
+  <rect x="123" y="128" width="4" height="10" fill="#168579"/>
+  <rect x="129" y="128" width="4" height="10" fill="#168579"/>
+  <text x="140" y="138">3</text>
   <text x="12" y="168">Lost WETH</text>
-  <rect x="117" y="158" width="6" height="10" fill="#168579"/>
-  <rect x="125" y="158" width="6" height="10" fill="#168579"/>
-  <rect x="133" y="158" width="6" height="10" fill="#168579"/>
-  <rect x="141" y="158" width="6" height="10" fill="#168579"/>
-  <rect x="149" y="158" width="6" height="10" fill="#168579"/>
-  <text x="162" y="168">5</text>
-  <text x="12" y="198">Gained WETH</text>
+  <rect x="117" y="158" width="4" height="10" fill="#168579"/>
+  <rect x="123" y="158" width="4" height="10" fill="#168579"/>
+  <rect x="129" y="158" width="4" height="10" fill="#168579"/>
+  <rect x="135" y="158" width="4" height="10" fill="#168579"/>
+  <rect x="141" y="158" width="4" height="10" fill="#168579"/>
+  <rect x="147" y="158" width="4" height="10" fill="#168579"/>
+  <rect x="153" y="158" width="4" height="10" fill="#168579"/>
+  <rect x="159" y="158" width="4" height="10" fill="#168579"/>
+  <text x="170" y="168">8</text>
+  <text x="12" y="198">Broke even</text>
   <text x="122" y="198">0</text>
-  <path d="M116 210v5" stroke="currentColor"/>
-  <text x="116" y="231" text-anchor="middle">0</text>
-  <path d="M172 210v5" stroke="currentColor"/>
-  <text x="172" y="231" text-anchor="middle">7</text>
-  <path d="M228 210v5" stroke="currentColor"/>
-  <text x="228" y="231" text-anchor="middle">14</text>
-  <path d="M284 210v5" stroke="currentColor"/>
-  <text x="284" y="231" text-anchor="middle">21</text>
-  <path d="M340 210v5" stroke="currentColor"/>
-  <text x="340" y="231" text-anchor="middle">28</text>
-  <text x="228" y="250" text-anchor="middle">Candidate pairs (one mark per pair)</text>
+  <text x="12" y="228">Gained WETH</text>
+  <rect x="117" y="218" width="4" height="10" fill="#168579"/>
+  <rect x="123" y="218" width="4" height="10" fill="#168579"/>
+  <rect x="129" y="218" width="4" height="10" fill="#168579"/>
+  <text x="140" y="228">3</text>
+  <path d="M116 240v5" stroke="currentColor"/>
+  <text x="116" y="261" text-anchor="middle">0</text>
+  <path d="M170 240v5" stroke="currentColor"/>
+  <text x="170" y="261" text-anchor="middle">9</text>
+  <path d="M224 240v5" stroke="currentColor"/>
+  <text x="224" y="261" text-anchor="middle">18</text>
+  <path d="M278 240v5" stroke="currentColor"/>
+  <text x="278" y="261" text-anchor="middle">27</text>
+  <path d="M332 240v5" stroke="currentColor"/>
+  <text x="332" y="261" text-anchor="middle">36</text>
+  <text x="224" y="280" text-anchor="middle">Candidate pairs (one mark per pair)</text>
 </svg>
