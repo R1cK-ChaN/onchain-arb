@@ -134,17 +134,18 @@ def account_block(block, receipts, before, after):
     return priority, delta - priority
 
 
-def measure(rpc, arb, parent, bids, gross):
+def measure(rpc, arb, parent, bids, floor, expected_statuses, expected_payment):
+    snapshot = rpc("evm_snapshot")
     parent_tag = parent["number"]
     child_tag = hex(int(parent_tag, 16) + 1)
     before = int(rpc("eth_getBalance", RECIPIENT, parent_tag), 16)
     assert before > 0
     rpc("evm_setNextBlockTimestamp", int(parent["timestamp"], 16) + 12)
     rpc("anvil_setNextBlockBaseFeePerGas", hex(GWEI))
-    hashes = [
-        send(rpc, trader, cast("calldata", "roundTrip(uint256,uint256,uint256)", str(INPUT), str(share), "0"), arb)
-        for trader, share in bids
-    ]
+    hashes = []
+    for trader, share in bids:
+        data = cast("calldata", "roundTrip(uint256,uint256,uint256)", str(INPUT), str(share), str(floor))
+        hashes.append(send(rpc, trader, data, arb))
     rpc("evm_mine")
     block = rpc("eth_getBlockByNumber", child_tag, True)
     receipts = sorted(rpc("eth_getBlockReceipts", child_tag), key=lambda item: int(item["transactionIndex"], 16))
@@ -154,14 +155,19 @@ def measure(rpc, arb, parent, bids, gross):
     assert int(block["baseFeePerGas"], 16) == GWEI
     assert int(block["timestamp"], 16) == int(parent["timestamp"], 16) + 12
     assert [tx["hash"] for tx in block["transactions"]] == hashes == [item["transactionHash"] for item in receipts]
-    assert [item["status"] for item in receipts] == ["0x1", "0x0"]
+    assert [item["status"] for item in receipts] == expected_statuses
     assert all(item["blockHash"] == block["hash"] for item in receipts)
     assert all(int(item["effectiveGasPrice"], 16) - int(block["baseFeePerGas"], 16) == GWEI for item in receipts)
     priority, remainder = account_block(block, receipts, before, after)
-    first_share = bids[0][1]
-    assert remainder == gross * first_share // 10_000
+    assert remainder == expected_payment
     gas = [int(item["gasUsed"], 16) for item in receipts]
-    print(f"{first_share:5} bps | {gas[0]:6} | {gas[1]:6} | {after - before:18} | {priority:15} | {remainder:18}")
+    if len(receipts) == 2:
+        print(f"{bids[0][1]:5} bps | {gas[0]:6} | {gas[1]:6} | {after - before:18} | {priority:15} | {remainder:18}")
+    else:
+        print(f"Bob alone, floor {floor}: status {receipts[0]['status']}, {gas[0]} gas, "
+              f"{priority} wei in tips, {remainder} wei paid directly")
+    if not rpc("evm_revert", snapshot):
+        raise RuntimeError("Failed to restore the common parent")
     return {"block": block, "receipts": receipts, "balanceBefore": before, "balanceAfter": after}
 
 
@@ -188,14 +194,19 @@ def main():
                 ((BOB, 7500), (ALICE, 2500)),
             )
             for bids in orders:
-                snapshot = rpc("evm_snapshot")
-                records.append(measure(rpc, arb, parent, bids, gross))
-                if not rpc("evm_revert", snapshot):
-                    raise RuntimeError("Failed to restore the common parent")
+                payment = gross * bids[0][1] // 10_000
+                records.append(measure(rpc, arb, parent, bids, 0, ["0x1", "0x0"], payment))
             gas = [int(record["receipts"][0]["gasUsed"], 16) for record in records]
             assert gas[2] > gas[0]
             print(f"Added gas, 7500 vs 0 bps, same sender: {gas[2] - gas[0]}")
             (DATA / "local-blocks.json").write_text(json.dumps(records, indent=2) + "\n")
+
+            paid = gross * 7500 // 10_000
+            kept = gross - paid
+            floor_records = []
+            for floor, status, payment in ((kept, "0x1", paid), (kept + 1, "0x0", 0)):
+                floor_records.append(measure(rpc, arb, parent, ((BOB, 7500),), floor, [status], payment))
+            (DATA / "floor-blocks.json").write_text(json.dumps(floor_records, indent=2) + "\n")
 
 
 if __name__ == "__main__":

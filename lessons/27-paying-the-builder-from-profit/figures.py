@@ -1,8 +1,7 @@
 from pathlib import Path
 
 
-# README.md, "Observed on a fork of block 26499325". For each ordering of
-# this local block, the table gives WETH kept and the ETH remainder in wei.
+# The Observed table gives WETH kept and ETH paid in wei for each child.
 LOCAL_BLOCK = 26_499_332
 GROSS_PROFIT_WETH = "0.325845573456188517"
 ORDERS = (
@@ -13,18 +12,18 @@ ORDERS = (
 
 
 def profit_split():
-    title = "Who gets the round-trip profit?"
+    title = "Profit in three sibling blocks"
     parts = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="360" height="304" viewBox="0 0 360 304"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
   <title id="title">{title}</title>
-  <desc id="desc">Both searchers set a zero profit floor. Only the first earns a profit. Its bid determines the share paid directly to the fee recipient, in addition to priority fees.</desc>
+  <desc id="desc">Each row is a different child of local block {LOCAL_BLOCK - 1:,}. Both searchers set a zero profit floor. Only the first earns a profit. Its bid determines the share paid directly to the fee recipient, in addition to priority fees.</desc>
   <style>
     :root {{ color-scheme: light dark; color: CanvasText; background-color: Canvas; }}
     .paid {{ fill: #168579; }}
     .kept {{ fill: none; stroke: #6e7f91; stroke-width: 1.5; }}
   </style>
   <text x="12" y="26" font-size="21" font-weight="bold">{title}</text>
-  <text x="12" y="49">Local block {LOCAL_BLOCK:,}, zero profit floor</text>
+  <text x="12" y="49">Local height {LOCAL_BLOCK:,}, zero profit floor</text>
   <rect x="12" y="68" width="16" height="11" class="paid"/>
   <text x="35" y="79">Direct payment (ETH)</text>
   <rect x="204" y="68" width="16" height="11" class="kept"/>

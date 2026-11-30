@@ -65,12 +65,14 @@ def cached_endpoint(offline):
         if not pinned_read(method, params):
             return dict(reply, error={"code": -32601, "message": f"Only pinned reads are served: {method}"})
         key = json.dumps([method, params], sort_keys=True)
-        if key not in saved:
+        if saved.get(key) is None:
             if offline:
                 raise RuntimeError(f"Missing cached {method} at block {BLOCK}")
             result = fetch(method, params)
             if "error" in result:
                 return dict(reply, error=result["error"])
+            if result["result"] is None:
+                return dict(reply, result=None)
             saved[key] = result["result"]
         return dict(reply, result=saved[key])
 
