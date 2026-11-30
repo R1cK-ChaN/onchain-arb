@@ -59,6 +59,8 @@ FORK_BLOCK=26499325 ~/.foundry/bin/forge test --root lessons/03-atomic-arb -vv
 | 场景 1 中，投入 1 WETH 原本能收回多少 | 0.978480 WETH |
 | 场景 3 中，第二名套利者原本能收回多少 | 4.121683 WETH（投入 4.406347） |
 
+![大额卖出后，先成交的交易者在扣除 gas 费用前赚了约 0.326 WETH。手续费带内的交易和晚到一步的交易都回滚了，这两次回滚都保住了交易者原有的 WETH。](figures/round-trip-outcomes.svg)
+
 ## 如何解读结果
 
 - **利润来自大额交易的滑点。** 与按 Uniswap 价格成交相比，卖家少收了 631.42 USDC。套利者赚走了其中的 553.51。其余部分留在池子里，一部分是手续费，一部分体现在尚存的价差中。
@@ -70,3 +72,7 @@ FORK_BLOCK=26499325 ~/.foundry/bin/forge test --root lessons/03-atomic-arb -vv
 
 - 这里的交易者事先就持有交易所需的 WETH。第 4 课会在同一笔交易中借入 WETH。
 - 这里没有人争抢紧跟在大额交易后面的交易位置。在真实网络上，交易者会为这个位置付费。
+
+## 离线检查
+
+运行 `python3 lessons/03-atomic-arb/figures.py` 重新生成图表，再运行 `python3 -m unittest discover -s lessons/03-atomic-arb` 检查生成结果。

@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 320 320"
+     role="img" aria-labelledby="title desc" font-family="Roboto, Arial, sans-serif" font-size="15" fill="currentColor">
+  <title id="title">Two losing round trips revert</title>
+  <desc id="desc">On a local fork of block 26499325, only the first trader after the sale gains WETH. Both negative quotes revert with zero WETH balance change before gas.</desc>
+  <style>
+    svg { color: #20262e; background: #fff; }
+    @media (prefers-color-scheme: dark) { svg { color: #e7edf3; background: #151a20; } }
+    .quote { fill: none; stroke: #ad6838; stroke-width: 2; }
+    .actual { fill: #237f78; }
+  </style>
+  <text x="12" y="26" font-size="20" font-weight="bold">Two losing round trips revert</text>
+  <text x="12" y="47">Local fork of block 26499325</text>
+  <circle class="quote" cx="19" cy="71" r="7"/>
+  <text x="33" y="76">Quoted change</text>
+  <circle class="actual" cx="168" cy="71" r="3.5"/>
+  <text x="179" y="76">Actual change</text>
+  <text x="12" y="103" font-weight="bold">Inside the fee band</text>
+  <text x="308" y="103" text-anchor="end">Reverted</text>
+  <path d="M151 118 H160" stroke="currentColor" stroke-dasharray="3 3"/>
+  <circle class="quote" cx="151" cy="118" r="7"/>
+  <circle class="actual" cx="160" cy="118" r="3.5"/>
+  <text x="151" y="140" text-anchor="middle">−0.022</text>
+  <text x="168" y="123">0</text>
+  <text x="12" y="159" font-weight="bold">First after the sale</text>
+  <text x="308" y="159" text-anchor="end">Filled</text>
+  <path d="M290 174 H290" stroke="currentColor" stroke-dasharray="3 3"/>
+  <circle class="quote" cx="290" cy="174" r="7"/>
+  <circle class="actual" cx="290" cy="174" r="3.5"/>
+  <text x="290" y="196" text-anchor="middle">+0.326</text>
+  <text x="12" y="215" font-weight="bold">Second, same trade</text>
+  <text x="308" y="215" text-anchor="end">Reverted</text>
+  <path d="M46 230 H160" stroke="currentColor" stroke-dasharray="3 3"/>
+  <circle class="quote" cx="46" cy="230" r="7"/>
+  <circle class="actual" cx="160" cy="230" r="3.5"/>
+  <text x="46" y="252" text-anchor="middle">−0.285</text>
+  <text x="168" y="235">0</text>
+  <path d="M20 267 H300" stroke="currentColor"/>
+  <g text-anchor="middle">
+    <path d="M40 267 v5" stroke="currentColor"/>
+    <text x="40" y="289">−0.3</text>
+    <path d="M160 267 v5" stroke="currentColor"/>
+    <text x="160" y="289">0</text>
+    <path d="M280 267 v5" stroke="currentColor"/>
+    <text x="280" y="289">+0.3</text>
+    <text x="160" y="312">Balance change (WETH, before gas)</text>
+  </g>
+</svg>

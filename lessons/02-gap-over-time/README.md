@@ -56,6 +56,8 @@ These describe the default public endpoint, not Ethereum.
 | Largest gross profit in an excursion | 0.4576 USDC, at an input of 222.66 USDC |
 | Sum of gross profit over all six | 0.62 USDC |
 
+![Across blocks 26490264–26499263, the median closing gap was 4.1 bps. Only one of 8,751 blocks ended beyond 60.3 bps, at 77.7 bps. Five of six excursions closed in their opening block.](figures/block-end-gaps.svg)
+
 - Five of the six excursions opened and closed inside one block. Three of
   those were opened and closed by the same sender, in two transactions next
   to each other, each using more than 6 million gas and emitting over 200
@@ -88,6 +90,8 @@ These describe the default public endpoint, not Ethereum.
   appear to be looking.
 
 ## Offline checks
+
+Regenerate the figure with `python3 lessons/02-gap-over-time/figures.py`.
 
 ```bash
 python3 -m unittest discover -s lessons/02-gap-over-time

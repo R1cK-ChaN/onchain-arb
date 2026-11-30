@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 320 160"
+     role="img" aria-labelledby="title desc" font-family="Roboto, Arial, sans-serif" font-size="15" fill="currentColor">
+  <title id="title">Two swaps set the fee band</title>
+  <desc id="desc">The 0.3% fee applies when buying WETH and again when selling it back. The price gap must cover about 60 basis points in swap fees alone.</desc>
+  <style>
+    svg { color: #20262e; background: #fff; }
+    @media (prefers-color-scheme: dark) { svg { color: #e7edf3; background: #151a20; } }
+  </style>
+  <text x="12" y="26" font-size="20" font-weight="bold">Two swaps set the fee band</text>
+  <g text-anchor="middle">
+    <text x="90" y="54">USDC → WETH</text>
+    <text x="230" y="54">WETH → USDC</text>
+    <text x="90" y="74">0.3% fee</text>
+    <text x="230" y="74">0.3% fee</text>
+  </g>
+  <rect x="20" y="83" width="139" height="12" fill="#237f78"/>
+  <rect x="161" y="83" width="139" height="12" fill="#ad6838"/>
+  <path d="M20 106 H300 M20 106 v5 M160 106 v5 M300 106 v5" fill="none" stroke="currentColor"/>
+  <g text-anchor="middle">
+    <text x="20" y="128">0</text>
+    <text x="160" y="128">30</text>
+    <text x="300" y="128">≈60</text>
+    <text x="160" y="151">Cumulative swap fees (basis points)</text>
+  </g>
+</svg>

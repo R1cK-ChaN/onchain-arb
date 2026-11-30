@@ -44,6 +44,8 @@ Facts are in [docs/protocol-facts.md](../../docs/protocol-facts.md).
 - **Gas is a fixed cost.** It does not shrink with trade size, so a small
   profitable gap can still lose money.
 
+![Buying WETH costs 0.3% and selling it back costs another 0.3%, so the price gap must cover about 60 basis points in fees alone.](figures/fee-band.svg)
+
 ## Questions for the next lessons
 
 - When the gap does leave the fee band, how many blocks does it stay there,
@@ -52,6 +54,8 @@ Facts are in [docs/protocol-facts.md](../../docs/protocol-facts.md).
   guarantee that? (Lesson 3)
 
 ## Offline checks
+
+Regenerate the figure with `python3 lessons/01-two-pool-gap/figures.py`.
 
 ```bash
 python3 -m unittest discover -s lessons/01-two-pool-gap

@@ -32,12 +32,16 @@ python3 lessons/01-two-pool-gap/gap.py --block 26499213
 - **池子深度。** 能获利的交易规模受较小的池子限制。池子很浅时，即使价差很大，能赚到的钱也很少。
 - **gas 是固定成本。** 交易规模缩小，gas 成本也不会随之降低。即使小幅价差能带来利润，扣除 gas 费用后仍可能亏损。
 
+![买入 WETH 和卖回 WETH 各收 0.3% 的手续费。仅覆盖这两笔手续费，价差就要达到约 60 个基点。](figures/fee-band.svg)
+
 ## 留给后续课程的问题
 
 - 价差超出手续费带后，会在带外持续多少个区块？是谁的交易让价差回到带内？（第 2 课）
 - 这里的往返假设两次兑换都能完成。一笔交易如何保证这一点？（第 3 课）
 
 ## 离线检查
+
+运行 `python3 lessons/01-two-pool-gap/figures.py` 重新生成图表。
 
 ```bash
 python3 -m unittest discover -s lessons/01-two-pool-gap

@@ -73,6 +73,8 @@ fork the same way as on mainnet, by wrapping ETH (PF-8).
 | Scenario 1: 1 WETH would have returned | 0.978480 WETH |
 | Scenario 3: second arbitrageur would have got back | 4.121683 WETH for 4.406347 in |
 
+![The first trader after the sale gained about 0.326 WETH before gas. The trade inside the fee band and the late trade both reverted. Each left the trader's WETH balance unchanged.](figures/round-trip-outcomes.svg)
+
 ## Reading the result
 
 - **The profit is the large trader's slippage.** The seller got 631.42 USDC
@@ -95,3 +97,7 @@ fork the same way as on mainnet, by wrapping ETH (PF-8).
   inside the same transaction.
 - Nobody competes for the position right after the large trade. On a real
   network that position is what gets paid for.
+
+## Offline checks
+
+Regenerate the figure with `python3 lessons/03-atomic-arb/figures.py` and check it with `python3 -m unittest discover -s lessons/03-atomic-arb`.
