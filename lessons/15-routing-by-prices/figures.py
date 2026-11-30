@@ -2,20 +2,20 @@ from math import log10
 from pathlib import Path
 
 
-# README.md, "Observed at block 26527347". The three integer gains in the
+# README.md, "Observed at block 26527474". The three integer gains in the
 # method table are expressed here in wei. The text gives the rounded-up bound.
-BLOCK = 26_527_347
-UPPER_WEI = 32_097_739_739_766
+BLOCK = 26_527_474
+UPPER_WEI = 43_582_551_673_970
 ROUTE_GAINS_WEI = (
     ("Best single cycle", 24_954_763_287_748),
-    ("Greedy cycles", 32_097_640_178_979),
-    ("Joint integer replay", 32_097_739_738_299),
+    ("Greedy cycles", 43_366_379_801_771),
+    ("Joint integer replay", 43_582_551_672_504),
 )
 
 
 def shortfall_position(wei):
-    # Spread 1,000 to 10 trillion wei across the width of the axis.
-    return 20 + (log10(wei) - 3) * 32
+    # Spread 1,000 to 100 trillion wei across the width of the axis.
+    return 20 + (log10(wei) - 3) * 320 / 11
 
 
 def route_shortfalls():
@@ -40,7 +40,7 @@ def route_shortfalls():
         parts.append(f'  <circle cx="{shortfall_position(shortfall):.2f}" cy="{y}" r="5" fill="#168579"/>')
 
     parts.append('  <path d="M20 220h320" stroke="currentColor"/>')
-    for wei, label in ((10**3, "1k"), (10**6, "1M"), (10**9, "1B"), (10**12, "1T")):
+    for wei, label in ((10**3, "1k"), (10**6, "1M"), (10**9, "1B"), (10**12, "1T"), (10**14, "100T")):
         x = shortfall_position(wei)
         parts.append(f'  <path d="M{x:g} 220v5" stroke="currentColor"/>')
         parts.append(f'  <text x="{x:g}" y="239" text-anchor="middle">{label}</text>')

@@ -41,6 +41,25 @@ class FilterTests(unittest.TestCase):
 
 
 class SnapshotTests(unittest.TestCase):
+    def test_truncated_multicall_cannot_change_factory_count(self):
+        # One successful allPairsLength() call returns the ABI word for 4,843.
+        words = (32, 1, 32, 1, 64, 32, 4843)
+        reply = "0x" + "".join(snapshot.word(n) for n in words)
+        self.assertEqual(snapshot.decode_aggregate3(reply), ["0x" + snapshot.word(4843)])
+        for cut in (1, 32, 33):
+            with self.subTest(missing_bytes=cut), self.assertRaisesRegex(ValueError, "Truncated"):
+                snapshot.decode_aggregate3(reply[:-2 * cut])
+
+    def test_factory_count_requires_a_full_uint256(self):
+        # The bytes field itself is complete, but the count contains only 31 bytes.
+        words = (32, 1, 32, 1, 64, 31)
+        reply = "0x" + "".join(snapshot.word(n) for n in words) + snapshot.word(4843)[:-2] + "00"
+        rpc = snapshot.Rpc()
+        with patch.object(rpc, "call", side_effect=[reply]) as call, patch("time.sleep"):
+            with self.assertRaisesRegex(ValueError, "allPairsLength"):
+                snapshot.read_pools(rpc, 23)
+            call.assert_called_once()
+
     def test_http_429_respects_retry_after(self):
         error = urllib.error.HTTPError(snapshot.RPC_URL, 429, "rate limit", {"Retry-After": "7"}, None)
         reply = io.BytesIO(b'{"jsonrpc":"2.0","id":1,"result":"0x17"}')

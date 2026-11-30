@@ -28,7 +28,7 @@ def report_cycles(pools, max_hops):
     print(f"Greedy cycles     {weth(cycles.greedy_profit)} WETH "
           f"({len(cycles.steps)} rounds, {len(touched)} distinct pools)")
     print(f"Max gap to best choice in any round <= {cycles.max_step_gap:,} wei, "
-          f"remaining single-cycle gain <= {cycles.remaining_upper:,} wei")
+          f"remaining simple WETH-cycle gain ({limit}) <= {cycles.remaining_upper:,} wei")
 
 
 def report(snapshot, max_hops, show_trades):

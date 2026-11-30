@@ -6,28 +6,30 @@
     :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
   </style>
   <text x="12" y="26" font-size="21" font-weight="bold">Joint routing came closest</text>
-  <text x="12" y="49">Before gas at block 26,527,347</text>
-  <text x="12" y="70">Shared upper bound: 32,097,739,739,766 wei</text>
+  <text x="12" y="49">Before gas at block 26,527,474</text>
+  <text x="12" y="70">Shared upper bound: 43,582,551,673,970 wei</text>
   <text x="12" y="102">Best single cycle</text>
-  <text x="348" y="102" text-anchor="end">7,142,976,452,018 wei</text>
+  <text x="348" y="102" text-anchor="end">18,627,788,386,222 wei</text>
   <path d="M20 112h320" stroke="currentColor" stroke-opacity=".45"/>
-  <circle cx="335.32" cy="112" r="5" fill="#168579"/>
+  <circle cx="318.77" cy="112" r="5" fill="#168579"/>
   <text x="12" y="148">Greedy cycles</text>
-  <text x="348" y="148" text-anchor="end">99,560,787 wei</text>
+  <text x="348" y="148" text-anchor="end">216,171,872,199 wei</text>
   <path d="M20 158h320" stroke="currentColor" stroke-opacity=".45"/>
-  <circle cx="179.94" cy="158" r="5" fill="#168579"/>
+  <circle cx="262.47" cy="158" r="5" fill="#168579"/>
   <text x="12" y="194">Joint integer replay</text>
-  <text x="348" y="194" text-anchor="end">1,467 wei</text>
+  <text x="348" y="194" text-anchor="end">1,466 wei</text>
   <path d="M20 204h320" stroke="currentColor" stroke-opacity=".45"/>
-  <circle cx="25.33" cy="204" r="5" fill="#168579"/>
+  <circle cx="24.83" cy="204" r="5" fill="#168579"/>
   <path d="M20 220h320" stroke="currentColor"/>
   <path d="M20 220v5" stroke="currentColor"/>
   <text x="20" y="239" text-anchor="middle">1k</text>
-  <path d="M116 220v5" stroke="currentColor"/>
-  <text x="116" y="239" text-anchor="middle">1M</text>
-  <path d="M212 220v5" stroke="currentColor"/>
-  <text x="212" y="239" text-anchor="middle">1B</text>
-  <path d="M308 220v5" stroke="currentColor"/>
-  <text x="308" y="239" text-anchor="middle">1T</text>
+  <path d="M107.273 220v5" stroke="currentColor"/>
+  <text x="107.273" y="239" text-anchor="middle">1M</text>
+  <path d="M194.545 220v5" stroke="currentColor"/>
+  <text x="194.545" y="239" text-anchor="middle">1B</text>
+  <path d="M281.818 220v5" stroke="currentColor"/>
+  <text x="281.818" y="239" text-anchor="middle">1T</text>
+  <path d="M340 220v5" stroke="currentColor"/>
+  <text x="340" y="239" text-anchor="middle">100T</text>
   <text x="180" y="261" text-anchor="middle">Shortfall from the bound (wei, log scale)</text>
 </svg>

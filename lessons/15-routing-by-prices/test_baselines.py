@@ -46,8 +46,33 @@ class CycleSizeTest(unittest.TestCase):
         self.assertGreater(exact, 0)
         self.assertEqual((measured.profit, measured.upper), (exact, exact))
 
+    def test_partially_full_input_reserve_can_still_accept_a_smaller_trade(self):
+        maximum = 2**112 - 1
+        # In the second path the largest input sends exactly 89 units to hop two.
+        for hops, largest in (
+            ([(maximum - 8, maximum), (1000, 4000)], 8),
+            ([(1000, 15_000), (maximum - 89, maximum // 2)], 6),
+        ):
+            with self.subTest(largest=largest):
+                exact = max(quote(hops, d) - d for d in range(largest + 1))
+                self.assertGreater(exact, 0)
+                measured = size_cycle(hops)
+                self.assertEqual(measured.amount_in, largest)
+                self.assertEqual((measured.profit, measured.upper), (exact, exact))
+
 
 class BaselineTest(unittest.TestCase):
+    def test_full_sell_reserve_blocks_single_and_greedy_cycles(self):
+        maximum = 2**112 - 1
+        pools = [
+            pool("buy", "W", "A", 10**18, maximum),
+            pool("sell", "A", "W", maximum, 4 * 10**18),
+        ]
+        result = cycle_baselines(pools, "W")
+        self.assertEqual((result.best_profit, result.greedy_profit), (0, 0))
+        self.assertEqual((result.best_upper, result.remaining_upper), (0, 0))
+        self.assertEqual(result.steps, [])
+
     def test_parallel_pools_and_four_hops_in_both_directions(self):
         edges = [
             pool("wa1", "W", "A", 100, 100),
@@ -93,6 +118,23 @@ class BaselineTest(unittest.TestCase):
             self.assertEqual(amount - step.amount_in, step.profit)
             gains.append(step.profit)
         self.assertEqual(sum(gains), result.greedy_profit)
+
+    def test_zero_weth_cycle_bound_can_leave_a_profitable_token_cycle(self):
+        depth = 10**20
+        pools = [
+            pool("wa", "WETH", "A", depth, depth),
+            pool("wb", "WETH", "B", depth, depth),
+            pool("ab", "A", "B", 1000 * depth, 1005 * depth),
+            pool("ba", "B", "A", 1000 * depth, 1005 * depth),
+        ]
+        weth = cycle_baselines(pools, "WETH")
+        self.assertEqual(weth.cycle_count, 4)
+        self.assertEqual((weth.greedy_profit, weth.remaining_upper), (0, 0))
+
+        # A -> B -> A uses the two parallel pools directly.
+        token_cycle = [(p["r0"], p["r1"]) for p in pools[2:]]
+        stake = 99_449_941_870_506_962_161
+        self.assertEqual(quote(token_cycle, stake) - stake, 197_408_134_612_956_318)
 
 
 if __name__ == "__main__":

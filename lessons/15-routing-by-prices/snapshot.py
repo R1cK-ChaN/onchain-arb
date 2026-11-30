@@ -94,8 +94,13 @@ def decode_aggregate3(result):
     for a call that failed or returned nothing."""
     data = bytes.fromhex(result[2:])
 
+    def read(position, size):
+        if position + size > len(data):
+            raise ValueError("Truncated Multicall3 reply")
+        return data[position : position + size]
+
     def number(position):
-        return int.from_bytes(data[position : position + 32], "big")
+        return int.from_bytes(read(position, 32), "big")
 
     array = number(0)
     items = array + 32
@@ -104,8 +109,9 @@ def decode_aggregate3(result):
         item = items + number(items + 32 * index)
         payload = item + number(item + 32)
         size = number(payload)
+        returned = read(payload + 32, size)
         if number(item) and size:
-            decoded.append("0x" + data[payload + 32 : payload + 32 + size].hex())
+            decoded.append("0x" + returned.hex())
         else:
             decoded.append(None)
     return decoded
@@ -126,7 +132,10 @@ def address(result):
 
 def read_pools(rpc, block):
     """All Sushi pools, their Uniswap V2 twins and the tokens' Uniswap V2 WETH pools."""
-    count = int(rpc.eth_calls([(SUSHISWAP_FACTORY, ALL_PAIRS_LENGTH)], block)[0], 16)
+    count_word, = rpc.eth_calls([(SUSHISWAP_FACTORY, ALL_PAIRS_LENGTH)], block)
+    if len(count_word) != 66:
+        raise ValueError("Invalid allPairsLength() reply")
+    count = int(count_word, 16)
     sushi = [
         address(result)
         for result in rpc.eth_calls(

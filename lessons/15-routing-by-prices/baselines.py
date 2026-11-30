@@ -4,6 +4,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from math import isqrt
 
+MAX_RESERVE = 2**112 - 1  # PF-23
+
 
 def amount_out(amount_in, reserve_in, reserve_out):
     """PF-4, including the floor in the pair's smallest output unit."""
@@ -27,6 +29,18 @@ def min_input(hops, target):
     return target
 
 
+def max_cycle_input(hops):
+    """Largest initial amount that fits all input reserves after integer hops (PF-23)."""
+    limit = MAX_RESERVE
+    for hop in reversed(hops):
+        # The first input that sends limit + 1 or more into the suffix is too large.
+        first_excess = min_input([hop], limit + 1)
+        limit = MAX_RESERVE - hop[0]
+        if first_excess is not None:
+            limit = min(limit, first_excess - 1)
+    return limit
+
+
 @dataclass(frozen=True)
 class Size:
     amount_in: int
@@ -42,19 +56,25 @@ def size_cycle(hops):
         a, b, c = 997 * y * a, 1000 * x * b, 1000 * x * c + 997 * a
     if a <= b:
         return Size(0, 0, 0)
+    limit = max_cycle_input(hops)
     optimum = (isqrt(a * b) - b) // c
-    # Integer profit <= floor((a+b-2*sqrt(a*b))/c).
-    upper = (a + b - (isqrt(4 * a * b - 1) + 1)) // c
+    if limit <= optimum:
+        # The unrounded gain increases up to the optimum.
+        optimum = limit
+        upper = a * limit // (b + c * limit) - limit
+    else:
+        # Integer profit <= floor((a+b-2*sqrt(a*b))/c).
+        upper = (a + b - (isqrt(4 * a * b - 1) + 1)) // c
 
     # With coarse token units many inputs buy exactly the same amount.
     # Try the cheapest input that crosses each nearby output threshold.
-    candidates = {0, optimum, optimum + 1}
+    candidates = {0, optimum, min(optimum + 1, limit)}
     out = optimum
     for i, (x, y) in enumerate(hops, 1):
         out = amount_out(out, x, y)
         for target in (out, out + 1):
             needed = min_input(hops[:i], target)
-            if needed is not None:
+            if needed is not None and needed <= limit:
                 candidates.add(needed)
 
     def best_of(amounts):
@@ -71,7 +91,7 @@ def size_cycle(hops):
     linear = a - b - c * goal
     root = isqrt(linear * linear - 4 * c * b * goal)
     low = -((root - linear) // (2 * c))
-    high = (linear + root) // (2 * c)
+    high = min(limit, (linear + root) // (2 * c))
     for i in range(len(hops)):
         # Any feasible path pays at most high WETH and gets at least low+goal.
         start = min_input(hops[i:], low + goal)

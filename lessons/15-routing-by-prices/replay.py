@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
 
-from baselines import amount_out, min_input
+from baselines import MAX_RESERVE, amount_out, min_input
 
 
 class ReserveLimit(ValueError):
@@ -29,7 +29,7 @@ def quote(pool, token_in, amount):
         raise ValueError("input token is absent from pool")
     if amount < 0:
         raise ValueError("negative swap input")
-    if x + amount >= 2**112:
+    if x + amount > MAX_RESERVE:
         raise ReserveLimit(f'input exceeds reserve limit for {pool["address"]}')
     return Swap(pool["address"], token_in, token_out, amount, amount_out(amount, x, y))
 
