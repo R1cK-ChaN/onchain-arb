@@ -95,7 +95,7 @@ def round_trip_losses():
         parts.append(f'  <text x="{x}" y="205" text-anchor="middle">{tick}</text>')
     parts.extend([
         '  <text x="174" y="225" text-anchor="middle">Loss (USDC)</text>',
-        '  <text x="12" y="248">Best input on both routes was 0 USDC.</text>',
+        '  <text x="12" y="248">Zero input maximized gross profit on both routes.</text>',
         '</svg>',
     ])
     return "\n".join(parts) + "\n"

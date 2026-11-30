@@ -44,6 +44,15 @@ class SizingTest(unittest.TestCase):
                     exact = quote(self.pool, left, amount).amount_out
                     self.assertGreaterEqual(smooth_v3(self.pool, left, amount), exact)
 
+    def test_unread_word_loosens_the_bound_and_stops_the_exact_quote(self):
+        narrow = Pool(Q96, 0, 10_000, 1, 500, {0: 0}, {})
+        wide = Pool(Q96, 0, 10_000, 1, 500, {0: 0, 1: 0, 2: 0}, {})
+        self.assertEqual(round(smooth_v3(narrow, False, 200), 6), Fraction("196.472134"))
+        self.assertEqual(round(smooth_v3(wide, False, 200), 6), Fraction("195.982314"))
+        with self.assertRaisesRegex(WindowExhausted, "word 1"):
+            quote(narrow, False, 200)
+        self.assertEqual(quote(wide, False, 200).amount_out, 192)
+
     def test_fee_band_includes_zero_and_its_one_unit_neighbor(self):
         for left in (True, False):
             args = (self.pool, 2000, 2000, left)

@@ -52,6 +52,7 @@ class Quote:
     crossings: int
     liquidity: int
     amount_in_used: int
+    tick: int
 
 
 class WindowExhausted(ValueError):
@@ -142,6 +143,18 @@ def swap_step(price, target, liquidity, remaining, fee):
     return end, spent, out
 
 
+def tick_at_price_in_step(price, tick, boundary):
+    """Find the greatest tick whose square root price does not exceed the swap price."""
+    lower, upper = sorted((tick, boundary))
+    while lower < upper:
+        middle = (lower + upper + 1) // 2
+        if sqrt_at_tick(middle) <= price:
+            lower = middle
+        else:
+            upper = middle - 1
+    return lower
+
+
 def quote(pool, zero_for_one, amount_in):
     """Walk one exact-input swap, using the Quoter's default price limit."""
     if not 0 <= amount_in < (1 << 255):
@@ -156,6 +169,7 @@ def quote(pool, zero_for_one, amount_in):
         boundary = min(MAX_TICK, max(-MAX_TICK, boundary))
         boundary_price = sqrt_at_tick(boundary)
         target = max(limit, boundary_price) if zero_for_one else min(limit, boundary_price)
+        step_start = price
         price, spent, out = swap_step(price, target, liquidity, remaining, pool.fee)
         remaining -= spent
         total_out += out
@@ -165,6 +179,6 @@ def quote(pool, zero_for_one, amount_in):
                 liquidity += -change if zero_for_one else change
                 crossings += 1
             tick = boundary - 1 if zero_for_one else boundary
-        # Between boundaries either the input is spent or the price limit
-        # was reached. No subsequent step needs the final tick in that case.
-    return Quote(total_out, price, crossings, liquidity, amount_in - remaining)
+        elif price != step_start:
+            tick = tick_at_price_in_step(price, tick, boundary)
+    return Quote(total_out, price, crossings, liquidity, amount_in - remaining, tick)

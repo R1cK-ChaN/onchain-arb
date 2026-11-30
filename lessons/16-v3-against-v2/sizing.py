@@ -44,7 +44,11 @@ def marginal_rate(pool, reserve0, reserve1, v3_first):
 
 
 def smooth_v3(pool, zero_for_one, amount):
-    """Upper bound from the same tick ranges with fractional inputs and outputs."""
+    """Bound output with fractional swaps inside the saved tick ranges.
+
+    If the next word is missing or the next boundary reaches a protocol
+    extreme, value the remaining input at the last marginal price.
+    """
     def oriented_price(sqrt_x96):
         # sqrt(output / input) decreases in the swap direction on both routes.
         return Fraction(sqrt_x96, Q96) if zero_for_one else Fraction(Q96, sqrt_x96)
@@ -113,7 +117,7 @@ def best_size(pool, reserve0, reserve1, v3_first):
         high = 1
         while upper_gain(high) > 0:
             high *= 2
-        # The unrounded curve is concave. Its peak on the integer inputs
+        # The upper bound is concave. Its peak on the integer inputs
         # bounds even an integer curve with local dips from rounding.
         peak = first_true(0, high, lambda n: upper_gain(n + 1) <= upper_gain(n))
         ceiling = int(upper_gain(peak))

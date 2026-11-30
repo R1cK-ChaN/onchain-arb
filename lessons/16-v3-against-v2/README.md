@@ -39,20 +39,24 @@ Foundry repeats the gas measurements on a local fork of the same block.
    code uses the contract's integer price, fee and rounding rules at each
    step (PF-56–58). See [v3_math.py](v3_math.py).
 3. Ask QuoterV2 for the same inputs using `eth_call`. Check the amount out
-   and ending square root price as integers. Check that the full input was
-   spent and that the sample crosses initialized ticks in both directions
-   (PF-59).
+   and ending square root price as integers. Recount the saved bitmap from
+   the starting tick to the ending tick using QuoterV2's endpoint rules
+   (PF-59). Check that the full input was spent and that the swaps crossed
+   initialized ticks in both directions.
 4. Start and finish in USDC. Try V3 then V2 and V2 then V3, with WETH between
    the hops. Use V2's integer swap formula (PF-4). Search in steps of one
    micro-USDC. The starting rate uses the first V3 price with liquidity
    in the direction of the swap (PF-57, PF-58). A round trip pays a fee on
    each leg. As the size grows, both prices move against the trader. If
    the starting rate returns less than one USDC per USDC, zero input wins.
-5. For a starting rate above one, find the peak of the same swap curves
-   with rounding removed. This gives an upper bound. Integer fees and output
-   rounding can shift the winning size, so check every candidate that could
-   still improve the best profit by a micro-USDC. Finish by quoting the
-   neighboring integer inputs. See [sizing.py](sizing.py).
+5. For a starting rate above one, bound gross profit using fractional swap
+   amounts. Within the saved ranges, the bound follows the swap curves.
+   If the next bitmap word is missing or the next boundary reaches the
+   protocol limit, it prices the remaining input at the last marginal rate.
+   The actual rate can only get worse as the swap moves the price. Use this
+   upper bound to skip sizes that cannot improve the best gross profit by
+   one micro-USDC. Quote the remaining candidates and the neighboring inputs
+   with integer rounding. See [sizing.py](sizing.py).
 
 Protocol sources and their check dates are in the [protocol facts](../../docs/protocol-facts.md#pf-55).
 
@@ -66,7 +70,8 @@ initialized ticks at spacing 10. V2 held 49,422,826.860781 USDC and
 19,269.716861587999119523 WETH.
 
 All six Python quotes matched QuoterV2 to the last wei of WETH or the last
-micro-USDC. The ending square root prices matched in all six cases too.
+micro-USDC. Their ending square root prices and the independent counts from
+the saved bitmap also matched.
 
 | Input | Output from both | Initialized ticks crossed by the swap | QuoterV2 count |
 | ---: | ---: | ---: | ---: |
@@ -93,8 +98,8 @@ was **−1.339525 bps**. Buying on V3 and selling on V2 gave the better rate.
 After both fees, even its starting rate returned only 0.9966350017 USDC per
 USDC. The reverse route returned 0.9963680161.
 
-**The best input on both routes was 0 USDC. Gross profit and profit after
-gas were both 0 USDC.** The next input was one micro-USDC. On the local
+**On both routes, 0 USDC maximized gross profit.** Skipping the swap earned
+0 USDC and used no gas. The next input was one micro-USDC. On the local
 fork, V3 took that unit as its fee and produced zero WETH. The V2 hop
 reverted with `UniswapV2: INSUFFICIENT_OUTPUT_AMOUNT` (PF-23). The whole
 call rolled back and the account's USDC balance stayed the same. In the
@@ -129,9 +134,12 @@ V2-first route the test account receives WETH and pays it into V3. See
 This is one end-of-block state for one pair and one V3 fee tier. It says
 nothing about earlier trades in the block, how often a larger gap appears,
 or what a builder would charge for a position. The gas comparison omits
-priority fees. The script uses the two measured route costs as estimates
-at other sizes and blocks. Exact swaps that need a bitmap word outside
-the saved window stop and name the missing word.
+priority fees. The search maximizes profit before gas. At the selected
+input, the report also estimates net profit using the gas measured for
+10,000 USDC on that route at block 19000000. Other sizes or blocks can use
+different amounts of gas. Compare the estimate with the 0 USDC earned by
+skipping the swap. An exact quote stops and names the missing word if it needs
+bitmap data outside the saved window.
 
 ## Offline checks
 
@@ -143,12 +151,13 @@ python3 -m unittest discover -s lessons/16-v3-against-v2
 ```
 
 Synthetic pools test rounding, bitmap word edges, the first liquid price
-after a gap, crossings in both directions and searches with a positive
-optimum. The offline suite also replays all six QuoterV2 quotes from block
-19000000. Changing any output or ending price by one unit fails the
-comparison. The four fork tests check the tokens received against the
-published Python amounts. To repeat the full report from a saved snapshot,
-run the following command.
+after a gap and a positive gross gain that gas turns into a loss. The
+offline suite replays all six QuoterV2 quotes from block 19000000. A
+mismatch in output, ending price or bitmap count fails the comparison.
+The fork tests check the quoted amounts, both one-micro-USDC outcomes,
+and the gas used by each 10,000 USDC round trip. The Python tests check
+both gas costs and net losses in the report. To replay the full report
+from a saved snapshot, run the following command.
 
 ```bash
 python3 lessons/16-v3-against-v2/compare.py --block 19000000 --offline

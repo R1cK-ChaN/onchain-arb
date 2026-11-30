@@ -33,5 +33,5 @@
   <path d="M324 184v5" stroke="currentColor"/>
   <text x="324" y="205" text-anchor="middle">50</text>
   <text x="174" y="225" text-anchor="middle">Loss (USDC)</text>
-  <text x="12" y="248">Best input on both routes was 0 USDC.</text>
+  <text x="12" y="248">Zero input maximized gross profit on both routes.</text>
 </svg>

@@ -6,7 +6,7 @@ from fractions import Fraction
 
 from chain_state import DEFAULT_BLOCK, SAMPLES, load_snapshot
 from sizing import best_size, marginal_rate, round_trip
-from v3_math import Pool, Q96, quote
+from v3_math import Pool, Q96, WindowExhausted, quote
 
 # Full route gas after refunds. test/Gas.t.sol, 10,000 USDC at block 19000000.
 ROUTE_GAS = {True: 158_592, False: 152_216}
@@ -18,6 +18,24 @@ def units(amount, decimals):
     whole, remainder = divmod(abs(amount), 10**decimals)
     fraction = f"{remainder:0{decimals}d}".rstrip("0")
     return ("-" if amount < 0 else "") + f"{whole:,}" + (f".{fraction}" if fraction else "")
+
+
+def quoter_bitmap_count(pool, end_tick):
+    """Recount the saved bitmap between the two active ticks as in PF-59."""
+    lower, upper = sorted((pool.tick, end_tick))
+    spacing = pool.tick_spacing
+    # PoolTicksCounter divides signed ticks toward zero.
+    first = int(Fraction(lower, spacing))
+    last = int(Fraction(upper, spacing))
+    if lower != upper and lower % spacing == 0:
+        first += 1  # An exactly aligned lower endpoint is excluded in either direction.
+    count = 0
+    for position in range(first, last + 1):
+        word, bit = divmod(position, 256)
+        if word not in pool.bitmap:
+            raise WindowExhausted(f"bitmap word {word} was not read")
+        count += (pool.bitmap[word] >> bit) & 1
+    return count
 
 
 def validate_quotes(pool, rows):
@@ -33,6 +51,9 @@ def validate_quotes(pool, rows):
         if expected != actual:
             raise ValueError(f"quote mismatch for {'USDC' if direction else 'WETH'} in {amount}: "
                              f"(out, sqrtPriceX96, spent) = {actual}, expected {expected}")
+        count = quoter_bitmap_count(pool, result.tick)
+        if count != row["crossings"]:
+            raise ValueError(f"bitmap count {count} at input {amount}, QuoterV2 returned {row['crossings']}")
         if result.crossings:
             crossed.add(direction)
         results.append(result)
@@ -56,7 +77,7 @@ def report(snapshot):
     print(f"V2 {snapshot['v2_pair']}  {units(reserve0, 6)} USDC / {units(reserve1, 18)} WETH")
     print(f"USDC per WETH: V3 {float(v3_price):,.6f}, V2 {float(v2_price):,.6f}, "
           f"(V3 / V2 - 1) {float((v3_price / v2_price - 1) * 10_000):+.6f} bps")
-    print("\nQuoterV2 matched every output unit and ending sqrtPriceX96")
+    print("\nQuoterV2 matched every output, ending sqrtPriceX96 and bitmap count")
     print("input                         output                    ticks crossed / Quoter count")
     for row, result in zip(snapshot["quotes"], results):
         direction = row["zero_for_one"]
@@ -68,6 +89,7 @@ def report(snapshot):
 
     print(f"\nUSDC -> WETH -> USDC. Base fee {units(base_fee, 9)} gwei, gas valued at the V2 spot.")
     print("Route gas measured for 10,000 USDC at block 19000000.")
+    print("No swap earns 0 USDC and uses no gas.")
     v2_revert = "reverts (UniswapV2: INSUFFICIENT_OUTPUT_AMOUNT)"
     for v3_first, gas in ROUTE_GAS.items():
         name = "V3 then V2" if v3_first else "V2 then V3"
@@ -76,8 +98,9 @@ def report(snapshot):
         # Gas is in wei. Its USDC value uses the reserve ratio at the same block.
         gas_usdc = Fraction(gas * base_fee * reserve0, reserve1 * 10**6)
         net = Fraction(gain, 10**6) - (gas_usdc if size else 0)
-        print(f"{name}: marginal return {float(rate):.10f}, best input {units(size, 6)} USDC, "
-              f"gross {units(gain, 6)} USDC, after base-fee gas {float(net):,.6f} USDC")
+        print(f"{name}: marginal return {float(rate):.10f}, input maximizing gross profit "
+              f"{units(size, 6)} USDC, gross {units(gain, 6)} USDC, "
+              f"estimated net at this input {float(net):,.6f} USDC")
         for neighbor in (size - 1, size + 1):
             if neighbor >= 0:
                 out = round_trip(pool, reserve0, reserve1, v3_first, neighbor)
