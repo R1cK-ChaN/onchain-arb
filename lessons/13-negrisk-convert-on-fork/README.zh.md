@@ -14,10 +14,10 @@ python3 pick_event.py
 ~/.foundry/bin/forge test -j 1 -vv
 ```
 
-筛选脚本把结果写入 `data/candidates.json`，下次运行时直接复用。加上 `--refresh` 可以重新采样。要重建下文观测所用的输入，同时指定事件 ID 和区块号。脚本获取该事件当前的各项标识符，fork 测试运行时再和历史链上状态核对。
+筛选脚本把结果保存在 `data/candidates.json`。不带参数运行时，如果文件已存在，就会复用。只加 `--refresh` 可以重新采样。指定事件 ID 和区块号时，两者都匹配才会复用。下面的命令加上了 `--refresh`，会重新向 Gamma 查询该事件的标识符。随后运行的 fork 测试会将这些标识符与指定区块的链上状态核对。按 ID 查询单个事件无法还原当时的成交量排名。
 
 ```bash
-python3 pick_event.py --event-id 770450 --block 98218571
+python3 pick_event.py --refresh --event-id 770450 --block 98218571
 ```
 
 筛选脚本通过 PublicNode 读取区块头。fork 通过 Tenderly 的免费 Polygon RPC 读取历史状态。此前在区块 98215913 上测试时，PublicNode 读取历史账户状态返回了 HTTP 403。设置 `RPC_URL` 可改用其他公开 Polygon 节点。Foundry 在测试进程内执行状态变更。
@@ -65,7 +65,7 @@ python3 pick_event.py --event-id 770450 --block 98218571
 
 ## 离线检查
 
-安装 Solidity 0.8.30 后，在本课目录下运行以下命令。舍入测试核对 fork 测试用来判断余额的计算方法。按 1 bp 对 10,001 个最小单位收费，手续费为 1 个单位，持有人得到 10,000 个单位。
+安装 Solidity 0.8.30 后，在本课目录下运行以下命令。舍入测试核对 fork 测试用来判断余额的计算方法。按 1 bp 对 19,999 个最小单位收费，手续费向下取整为 1 个单位，持有人剩下 19,998 个单位。如果手续费四舍五入，就只剩 19,997 个单位。
 
 ```bash
 python3 -m unittest discover

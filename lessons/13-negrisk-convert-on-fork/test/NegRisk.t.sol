@@ -64,7 +64,7 @@ function amountAfterFee(uint256 amount, uint256 feeBips) pure returns (uint256) 
 
 contract FeeRoundingTest {
     function test_FloorsConversionFee() public pure {
-        require(amountAfterFee(10_001, 1) == 10_000, "wrong net amount");
+        require(amountAfterFee(19_999, 1) == 19_998, "wrong net amount");
     }
 }
 

@@ -15,14 +15,15 @@ python3 pick_event.py
 ~/.foundry/bin/forge test -j 1 -vv
 ```
 
-The selector writes `data/candidates.json` and reuses it on the next run.
-Use `--refresh` to sample again. To rebuild the input for the
-observation below, use the event ID and block together. This fetches the
-event's current identifiers and checks them against historical chain state
-when the fork test runs.
+The selector saves its result in `data/candidates.json`. With no arguments,
+it reuses the file if present. Use `--refresh` alone for a new sample.
+With an event ID and block, the selector reuses the file if both match.
+The example below adds `--refresh` to fetch that event's identifiers from
+Gamma again. The fork test checks them against the specified block.
+Looking up one event by ID does not reproduce the original volume ranking.
 
 ```bash
-python3 pick_event.py --event-id 770450 --block 98218571
+python3 pick_event.py --refresh --event-id 770450 --block 98218571
 ```
 
 The selector uses PublicNode for block headers. The fork uses Tenderly's
@@ -116,7 +117,8 @@ proceeds of the YES basket.
 
 Run these in the lesson directory with Solidity 0.8.30 installed. The
 rounding test checks the expected balance used by the fork assertions.
-For 10,001 base units at 1 bp, the fee is 1 unit and the holder keeps 10,000.
+For 19,999 base units at 1 bp, the fee rounds down to 1 unit and the holder
+keeps 19,998. Rounding the fee to the nearest unit would leave 19,997.
 
 ```bash
 python3 -m unittest discover
