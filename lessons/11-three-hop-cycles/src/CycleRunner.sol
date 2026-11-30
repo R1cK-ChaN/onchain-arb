@@ -26,7 +26,7 @@ library V2Math {
 /// A cycle through any number of V2 pools, in two forms.
 ///
 /// `run` is the round trip of lesson 3 with the pools passed as a list: all
-/// swaps in one call, reverted if less comes back than went in. `hop` is one
+/// swaps in one call, reverted if the final quote does not exceed the input. `hop` is one
 /// swap on its own, reporting what the token did, so that a cycle can be
 /// walked pool by pool and the hop that fails can be seen.
 ///
@@ -39,7 +39,7 @@ contract CycleRunner {
     /// Sends `amountIn` of `tokenIn` from the caller through `pairs` in order,
     /// each pool paying straight into the next and the last one paying the
     /// caller. Every output is the formula's (PF-4) for the input the formula
-    /// expects, as in lesson 3.
+    /// expects, as in lesson 3. The return value uses the final quote.
     function run(IPair[] calldata pairs, address tokenIn, uint256 amountIn) external returns (uint256 profit) {
         // PF-7: a V2 pair expects its input to arrive before swap() is called.
         require(IERC20(tokenIn).transferFrom(msg.sender, address(pairs[0]), amountIn), "transfer failed");

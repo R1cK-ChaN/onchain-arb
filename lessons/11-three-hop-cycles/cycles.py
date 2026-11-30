@@ -7,8 +7,9 @@ every cycle WETH -> A -> WETH and WETH -> A -> B -> WETH those pools allow.
 For each cycle, at one block, it works out
 
 - the rate at zero size: what one unit returns before it moves any price,
-- the input with the largest profit, from a closed form (Wang et al., 2021),
-- that profit by the integer swap formula, and what is left after gas.
+- a starting size from the smooth curve (Wang et al., 2021),
+- the best integer quote among nearby inputs and hop-output boundaries,
+  and what remains after the gas allowance.
 
 It then ranks the cycles twice, by rate and by profit, to show that the two
 orders have little to do with each other.
@@ -19,13 +20,16 @@ cited by id from docs/protocol-facts.md.
 """
 
 import argparse
+import hashlib
 import json
 import math
 import os
+import tempfile
 import time
 import urllib.error
 import urllib.request
 from fractions import Fraction
+from pathlib import Path
 
 DEFAULT_RPC_URL = "https://ethereum-rpc.publicnode.com"
 
@@ -58,17 +62,19 @@ AGGREGATE3 = "0x82ad56cb"  # aggregate3((address,bool,bytes)[])
 
 ZERO_ADDRESS = "0x" + "0" * 40
 
-# Gas of one cycle, by number of pools, including the 21,000 every transaction
-# pays. Two pools: lesson 3. Three pools: measured by this lesson's fork test.
-CYCLE_GAS = {2: 177_185, 3: 235_121}
+# Screening allowances from local control receipts, including intrinsic gas.
+# Two pools: lesson 28, block 26499325. Three pools: this lesson, block 26503367.
+CYCLE_GAS = {2: 152_974, 3: 210_603}
 
 CALLS_PER_REQUEST = 300
 PAUSE = 0.25  # seconds between requests; the public endpoint limits the rate
+MULTICALL_CACHE = Path(__file__).resolve().parent / "data" / "multicall"
 
 
 class Rpc:
-    def __init__(self, url):
+    def __init__(self, url, cache_dir=MULTICALL_CACHE):
         self.url = url
+        self.cache_dir = Path(cache_dir)
 
     def call(self, method, params):
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
@@ -92,19 +98,31 @@ class Rpc:
             raise RuntimeError(f"{method} failed: {reply['error']}")
         return reply["result"]
 
-    def eth_calls(self, calls, block):
-        """Many read calls at one block, carried by Multicall3 (PF-22). Returns
-        one hex result per call, or None where the call failed."""
+    def eth_calls(self, calls, block_hash):
+        """Cache each Multicall3 reply by block hash and calldata (PF-22).
+        Return one hex result per subcall, or None where the subcall failed."""
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
         results = []
         for start in range(0, len(calls), CALLS_PER_REQUEST):
             chunk = calls[start : start + CALLS_PER_REQUEST]
-            reply = self.call(
-                "eth_call", [{"to": MULTICALL3, "data": encode_aggregate3(chunk)}, hex(block)]
-            )
-            results.extend(decode_aggregate3(reply))
-            time.sleep(PAUSE)
-        if len(results) != len(calls):
-            raise RuntimeError(f"asked for {len(calls)} calls, got {len(results)} results")
+            calldata = encode_aggregate3(chunk)
+            key = hashlib.sha256((block_hash + calldata).encode("ascii")).hexdigest()
+            path = self.cache_dir / f"{key}.hex"
+            cached = path.is_file()
+            if cached:
+                reply = path.read_text(encoding="ascii")
+            else:
+                reply = self.call("eth_call", [{"to": MULTICALL3, "data": calldata}, {"blockHash": block_hash}])
+            decoded = decode_aggregate3(reply)
+            if len(decoded) != len(chunk):
+                raise RuntimeError(f"asked for {len(chunk)} calls, got {len(decoded)} results")
+            results.extend(decoded)
+            if not cached:
+                with tempfile.TemporaryDirectory(dir=self.cache_dir) as staging:
+                    temporary = Path(staging) / "reply"
+                    temporary.write_text(reply, encoding="ascii")
+                    temporary.replace(path)
+                time.sleep(PAUSE)
         return results
 
 
@@ -213,18 +231,15 @@ def zero_size_rate(hops):
     return FEE * e1 / e0
 
 
-def best_input(hops):
-    """The input with the largest profit around a cycle, or 0 if there is none.
-
-    The folded pool returns FEE * E1 * d / (E0 + FEE * d). Its profit is
-    largest where the marginal return is 1: d = (sqrt(FEE * E0 * E1) - E0) / FEE.
-    """
-    e0, e1 = fold(hops)
-    if FEE * e1 <= e0:
-        return 0
-    product = FEE * e0 * e1
-    root = Fraction(math.isqrt(product.numerator * product.denominator), product.denominator)
-    return max(int((root - e0) / FEE), 0)
+def least_input(hops, target):
+    """Smallest starting input that reaches the target, or None if unreachable."""
+    for reserve_in, reserve_out in reversed(hops):
+        if target >= reserve_out:
+            return None
+        # Solve amount_out(input) >= target, rounding up at each hop (PF-4).
+        divisor = FEE_NUM * (reserve_out - target)
+        target = (FEE_DEN * reserve_in * target + divisor - 1) // divisor
+    return target
 
 
 def simulate(hops, amount):
@@ -233,6 +248,30 @@ def simulate(hops, amount):
     for reserve_in, reserve_out in hops:
         amount = amount_out(amount, reserve_in, reserve_out)
     return amount
+
+
+def best_input(hops):
+    """Choose the best tested integer input. Other sizes may gain more."""
+    e0, e1 = fold(hops)
+    depth = e0 / FEE
+    if e1 <= depth:
+        return 0
+
+    # The smooth optimum is sqrt(depth * e1) - depth. A common denominator
+    # lets isqrt give its integer floor without rounding either reserve.
+    scale = math.lcm(depth.denominator, e1.denominator)
+    scaled_depth = int(depth * scale)
+    center = (math.isqrt(scaled_depth * int(e1 * scale)) - scaled_depth) // scale
+    sizes = {0, max(0, center - 1), center, center + 1}
+    output = center
+    for end, (reserve_in, reserve_out) in enumerate(hops, start=1):
+        output = amount_out(output, reserve_in, reserve_out)
+        for target in range(max(1, output - 1), output + 2):
+            start = least_input(hops[:end], target)
+            if start is not None:
+                sizes.add(start)
+    # Prefer the smaller input for equal gains, including zero for no gain.
+    return max(sizes, key=lambda size: (simulate(hops, size) - size, -size))
 
 
 def enumerate_cycles(pools):
@@ -275,26 +314,23 @@ def enumerate_cycles(pools):
 
 
 def measure_cycle(cycle, now, gas_cost):
-    """Rate, best input and profit of one cycle, and how long its quietest
-    pool has stood still. Amounts are in wei."""
+    """Rate, tested input, quoted profit and oldest reserve age, in wei and seconds."""
     hops = cycle["hops"]
     dx = best_input(hops)
-    profit = simulate(hops, dx) - dx if dx else 0
+    profit = simulate(hops, dx) - dx
     return {
         **cycle,
         "rate": zero_size_rate(hops),
         "input": dx,
-        "profit": max(profit, 0),
-        "net": max(profit, 0) - gas_cost,
-        # How long the quietest pool of the cycle has gone without a change
-        # (PF-20). Taking the cycle would change every pool in it, so nobody
-        # has taken a cycle through that pool for at least this long.
+        "profit": profit,
+        "net": profit - gas_cost,
+        # Age of the oldest last reserve write among the route's pools (PF-20).
         "quiet": now - min(pool["ts"] for pool in cycle["pools"]),
     }
 
 
 def candidates(rows, block):
-    """The three-pool cycles that gain after gas, largest first, in the form
+    """The three-pool quotes above the allowance, largest first, in the form
     the fork test reads. Amounts are decimal strings."""
     chosen = sorted(
         (row for row in rows if len(row["pools"]) == 3 and row["net"] > 0), key=lambda row: -row["net"]
@@ -311,19 +347,19 @@ def candidates(rows, block):
     }
 
 
-def read_pools(rpc, block):
+def read_pools(rpc, block_hash):
     """Every SushiSwap pair, the Uniswap V2 pair of the same two tokens, and
     a Uniswap V2 pair against WETH for every token met, with reserves at
-    `block`. Pairs are listed from the factory (PF-21) and looked up with
+    `block_hash`. Pairs are listed from the factory (PF-21) and looked up with
     `getPair` (PF-2). In a pair, token0 is the lower address (PF-24)."""
-    count = int(rpc.eth_calls([(SUSHISWAP_FACTORY, ALL_PAIRS_LENGTH)], block)[0], 16)
+    count = int(rpc.eth_calls([(SUSHISWAP_FACTORY, ALL_PAIRS_LENGTH)], block_hash)[0], 16)
     sushi = [
         decode_address(result)
         for result in rpc.eth_calls(
-            [(SUSHISWAP_FACTORY, ALL_PAIRS + word(index)) for index in range(count)], block
+            [(SUSHISWAP_FACTORY, ALL_PAIRS + word(index)) for index in range(count)], block_hash
         )
     ]
-    sides = rpc.eth_calls([(pair, selector) for pair in sushi for selector in (TOKEN0, TOKEN1)], block)
+    sides = rpc.eth_calls([(pair, selector) for pair in sushi for selector in (TOKEN0, TOKEN1)], block_hash)
     pools = {}
     for index, pair in enumerate(sushi):
         token0, token1 = sides[2 * index], sides[2 * index + 1]
@@ -342,7 +378,7 @@ def read_pools(rpc, block):
                 wanted.add(tuple(sorted((token, WETH), key=lambda address: int(address, 16))))
     wanted = sorted(wanted)
     found = rpc.eth_calls(
-        [(UNISWAP_FACTORY, GET_PAIR + word(token0) + word(token1)) for token0, token1 in wanted], block
+        [(UNISWAP_FACTORY, GET_PAIR + word(token0) + word(token1)) for token0, token1 in wanted], block_hash
     )
     for (token0, token1), result in zip(wanted, found):
         if result and decode_address(result) != ZERO_ADDRESS:
@@ -350,9 +386,9 @@ def read_pools(rpc, block):
             pools[pair] = {"address": pair, "venue": "Uniswap V2", "token0": token0, "token1": token1}
 
     listed = list(pools.values())
-    reserves = rpc.eth_calls([(pool["address"], GET_RESERVES) for pool in listed], block)
+    reserves = rpc.eth_calls([(pool["address"], GET_RESERVES) for pool in listed], block_hash)
     for pool, result in zip(listed, reserves):
-        pool["r0"], pool["r1"], pool["ts"] = decode_reserves(result) or (0, 0, 0)
+        pool["r0"], pool["r1"], pool["ts"] = decode_reserves(result) or (None, None, None)
     return count, listed
 
 
@@ -392,7 +428,7 @@ def main():
     parser.add_argument("--block", type=int, help="block to read (default: latest)")
     parser.add_argument("--top", type=int, default=10, help="rows in each ranking (default: 10)")
     parser.add_argument(
-        "--save", metavar="FILE", help="write the three-pool cycles that gain after gas to FILE"
+        "--save", metavar="FILE", help="write the three-pool quotes above the gas allowance to FILE"
     )
     args = parser.parse_args()
 
@@ -404,14 +440,21 @@ def main():
     now = int(header["timestamp"], 16)
     base_fee = int(header["baseFeePerGas"], 16)
 
-    sushi_count, pools = read_pools(rpc, block)
+    block_hash = header["hash"]
+    sushi_count, pools = read_pools(rpc, block_hash)
     usdc_pool = next(
-        (p for p in pools if p["venue"] == "Uniswap V2" and {p["token0"], p["token1"]} == {WETH, USDC}), None
+        (
+            p for p in pools
+            if p["venue"] == "Uniswap V2" and {p["token0"], p["token1"]} == {WETH, USDC}
+            and p["r0"] and p["r1"]
+        ),
+        None,
     )
+    unit = "USDC" if usdc_pool else "WETH"
 
-    def usd(wei):
+    def value(wei):
         if usdc_pool is None:
-            return "?"
+            return eth(wei, 6)
         usdc, weth = usdc_pool["r0"], usdc_pool["r1"]
         if usdc_pool["token0"] != USDC:
             usdc, weth = weth, usdc
@@ -427,35 +470,41 @@ def main():
             json.dump(candidates(rows, block), file, indent=1)
 
     live = sum(1 for pool in pools if pool["r0"] and pool["r1"])
-    print(
-        f"block {block}, base fee {base_fee / 1e9:.4f} gwei,"
-        f" 1 WETH = {usd(10**WETH_DECIMALS)} USDC on Uniswap V2"
+    failed = sum(1 for pool in pools if pool["r0"] is None)
+    price = (
+        f"1 WETH = {value(10**WETH_DECIMALS)} USDC on Uniswap V2"
+        if usdc_pool else "USDC/WETH price unavailable"
     )
+    print(f"block {block}, base fee {base_fee / 1e9:.4f} gwei, {price}")
     print(f"  SushiSwap pairs                        {sushi_count:7,d}")
-    print(f"  pools read, both exchanges             {len(pools):7,d}")
-    print(f"  with reserves                          {live:7,d}")
+    print(f"  pools identified, both exchanges       {len(pools):7,d}")
+    print(f"  failed reserve reads                   {failed:7,d}")
+    print(f"  with an empty reserve                  {len(pools) - live - failed:7,d}")
+    print(f"  with positive reserves                 {live:7,d}")
     print()
 
-    print(f"{'':<34} {'two pools':>12} {'three pools':>12}")
+    print(f"{'':<40} {'two pools':>12} {'three pools':>12}")
     for label, keep in (
         ("cycles through WETH", lambda row: True),
         ("rate above 1 at zero size", lambda row: row["rate"] > 1),
-        ("a gain before gas", lambda row: row["profit"] > 0),
-        ("a gain after gas", lambda row: row["net"] > 0),
+        ("positive gross quote at a tested size", lambda row: row["profit"] > 0),
+        ("quote above the gas allowance", lambda row: row["net"] > 0),
     ):
         counts = [sum(1 for row in rows if len(row["pools"]) == size and keep(row)) for size in (2, 3)]
-        print(f"  {label:<32} {counts[0]:>12,d} {counts[1]:>12,d}")
+        print(f"  {label:<38} {counts[0]:>12,d} {counts[1]:>12,d}")
     for size in (2, 3):
         gas = CYCLE_GAS[size] * base_fee
+        in_usdc = f" ({value(gas)} USDC)" if usdc_pool else ""
         print(
-            f"  gas of a {size}-pool cycle: {CYCLE_GAS[size]:,} gas ="
-            f" {eth(gas, 6)} WETH ({usd(gas)} USDC)"
+            f"  {size}-pool screening allowance: {CYCLE_GAS[size]:,} gas ="
+            f" {eth(gas, 6)} WETH{in_usdc}"
         )
     print()
 
     three = [row for row in rows if len(row["pools"]) == 3 and row["rate"] > 1]
     if not three:
-        raise SystemExit("No three-pool cycle has a rate above 1.")
+        print("No measured three-pool cycle has a rate above 1.")
+        return
     by_rate = sorted(three, key=lambda row: row["rate"], reverse=True)
     by_profit = sorted(three, key=lambda row: row["profit"], reverse=True)
     rate_rank = {id(row): rank for rank, row in enumerate(by_rate, start=1)}
@@ -463,40 +512,40 @@ def main():
 
     def table(title, ordered):
         chosen = ordered[: args.top]
-        symbols = rpc.eth_calls([(row["tokens"][i], SYMBOL) for row in chosen for i in (1, 2)], block)
+        symbols = rpc.eth_calls([(row["tokens"][i], SYMBOL) for row in chosen for i in (1, 2)], block_hash)
         print(title)
         print(
-            f"  {'route':<26} {'rate at zero size':>18} {'rank':>6} {'best input':>12}"
-            f" {'profit USDC':>12} {'rank':>6} {'quiet for':>9}"
+            f"  {'route':<26} {'rate at zero size':>18} {'rank':>6} {'tested input':>12}"
+            f" {'profit ' + unit:>12} {'rank':>6} {'quiet for':>9}"
         )
         for index, row in enumerate(chosen):
             names = [decode_symbol(symbols[2 * index]), decode_symbol(symbols[2 * index + 1])]
             route = f"WETH>{names[0][:8]}>{names[1][:8]}>WETH"
             print(
                 f"  {route:<26} {rate_text(row['rate']):>18} {rate_rank[id(row)]:>6,d}"
-                f" {eth(row['input'], 6):>12} {usd(row['profit']):>12} {profit_rank[id(row)]:>6,d}"
+                f" {eth(row['input'], 6):>12} {value(row['profit']):>12} {profit_rank[id(row)]:>6,d}"
                 f" {duration(row['quiet']):>9}"
             )
         print()
 
     table(f"three-pool cycles with the highest rate ({len(three):,} have a rate above 1)", by_rate)
-    table("three-pool cycles with the largest profit by the formula", by_profit)
+    table("three-pool cycles with the largest tested gross quote", by_profit)
 
     head = by_rate[: max(len(three) // 100, 1)]
     print(f"the {len(head):,} cycles with the highest rate (top 1%)")
-    print(f"  gain after gas                         {sum(1 for row in head if row['net'] > 0):7,d}")
-    print(f"  median profit before gas               {usd(quantile([r['profit'] for r in head], 0.5)):>7} USDC")
+    print(f"  above the gas allowance                {sum(1 for row in head if row['net'] > 0):7,d}")
+    print(f"  lower median gross quote               {value(quantile([r['profit'] for r in head], 0.5)):>7} {unit}")
     winners = [row for row in three if row["net"] > 0]
     if winners:
         ranks = [rate_rank[id(row)] for row in winners]
-        print(f"the {len(winners):,} three-pool cycles that gain after gas")
-        print(f"  median rank by rate                    {quantile(ranks, 0.5):7,d} of {len(three):,}")
-        print(f"  profit after gas, each taken alone     {usd(sum(r['net'] for r in winners)):>7} USDC")
+        print(f"the {len(winners):,} three-pool quotes above the gas allowance")
+        print(f"  lower median rank by rate              {quantile(ranks, 0.5):7,d} of {len(three):,}")
+        print(f"  sum after allowances, each taken alone {value(sum(r['net'] for r in winners)):>7} {unit}")
         day = 86_400
         fresh = sum(1 for r in winners if r["quiet"] < day)
         stale = sum(1 for r in winners if r["quiet"] >= 30 * day)
-        print(f"  quietest pool changed within a day     {fresh:7,d}")
-        print(f"  quietest pool still for 30 days or more {stale:6,d}")
+        print(f"  every pool written within a day        {fresh:7,d}")
+        print(f"  oldest reserve write at least 30 days  {stale:7,d}")
 
 
 if __name__ == "__main__":

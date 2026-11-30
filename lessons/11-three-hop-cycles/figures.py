@@ -1,12 +1,12 @@
 from pathlib import Path
 
 
-# README.md, "Observed at block 26503367", three-pool rate ranking and fork outcomes.
-BLOCK = 26_503_367
-RANKED_CYCLES = 3_064
-BEST_PROFIT_RATE_RANK = 428
-PREDICTED_GAINERS = 41
-MEDIAN_RATE_RANK = 1_758
+# README.md, "Observed at block 26527283", three-pool rate ranking and fork outcomes.
+BLOCK = 26_527_283
+RANKED_CYCLES = 3_109
+BEST_PROFIT_RATE_RANK = 422
+PREDICTED_GAINERS = 20
+LOWER_MEDIAN_RATE_RANK = 727
 
 
 def rank_position(rank):
@@ -15,19 +15,19 @@ def rank_position(rank):
 
 def rate_ranks():
     best = rank_position(BEST_PROFIT_RATE_RANK)
-    median = rank_position(MEDIAN_RATE_RANK)
+    median = rank_position(LOWER_MEDIAN_RATE_RANK)
     title = "Where predicted gains rank"
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="360" height="272" viewBox="0 0 360 272"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
   <title id="title">{title}</title>
-  <desc id="desc">Of {RANKED_CYCLES:,} cycles with a zero-size rate above one, the largest predicted profit ranked {BEST_PROFIT_RATE_RANK} by rate. The median rate rank among the {PREDICTED_GAINERS} predicted to cover gas was {MEDIAN_RATE_RANK:,}.</desc>
+  <desc id="desc">Of {RANKED_CYCLES:,} cycles with a zero-size rate above one, the largest tested gain ranked {BEST_PROFIT_RATE_RANK} by rate. The lower median rank among the {PREDICTED_GAINERS} quotes above the gas allowance was {LOWER_MEDIAN_RATE_RANK:,}.</desc>
   <style>
     :root {{ color-scheme: light dark; color: CanvasText; background-color: Canvas; }}
   </style>
   <text x="12" y="26" font-size="21" font-weight="bold">{title}</text>
   <text x="12" y="49">Three-pool cycles at block {BLOCK:,}</text>
   <text x="12" y="78" font-weight="bold">Rank by zero-size rate (rates above 1)</text>
-  <text x="12" y="107">Largest predicted profit</text>
+  <text x="12" y="107">Largest tested gross quote</text>
   <text x="{best:.2f}" y="127" text-anchor="middle" font-weight="bold">{BEST_PROFIT_RATE_RANK}</text>
   <path d="M24 147H336 M24 142v10 M336 142v10" fill="none" stroke="currentColor"/>
   <path d="M{best:.2f} 132V147 M{median:.2f} 147v26" fill="none" stroke="currentColor"/>
@@ -36,11 +36,11 @@ def rate_ranks():
   <text x="24" y="171">1 (highest)</text>
   <text x="336" y="171" text-anchor="end">{RANKED_CYCLES:,}</text>
   <g text-anchor="middle">
-    <text x="{median:.2f}" y="190" font-weight="bold">{MEDIAN_RATE_RANK:,}</text>
-    <text x="{median:.2f}" y="210">Median for the {PREDICTED_GAINERS} cycles</text>
-    <text x="{median:.2f}" y="228">predicted to cover gas</text>
+    <text x="{median:.2f}" y="190" font-weight="bold">{LOWER_MEDIAN_RATE_RANK:,}</text>
+    <text x="{median:.2f}" y="210">Lower median for the</text>
+    <text x="{median:.2f}" y="228">{PREDICTED_GAINERS} screened candidates</text>
   </g>
-  <text x="12" y="261">None of the {PREDICTED_GAINERS} covered gas on the fork.</text>
+  <text x="12" y="261">None of the {PREDICTED_GAINERS} gained WETH on the fork.</text>
 </svg>
 """
 

@@ -1,25 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="360" height="272" viewBox="0 0 360 272"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
   <title id="title">Where predicted gains rank</title>
-  <desc id="desc">Of 3,064 cycles with a zero-size rate above one, the largest predicted profit ranked 428 by rate. The median rate rank among the 41 predicted to cover gas was 1,758.</desc>
+  <desc id="desc">Of 3,109 cycles with a zero-size rate above one, the largest tested gain ranked 422 by rate. The lower median rank among the 20 quotes above the gas allowance was 727.</desc>
   <style>
     :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
   </style>
   <text x="12" y="26" font-size="21" font-weight="bold">Where predicted gains rank</text>
-  <text x="12" y="49">Three-pool cycles at block 26,503,367</text>
+  <text x="12" y="49">Three-pool cycles at block 26,527,283</text>
   <text x="12" y="78" font-weight="bold">Rank by zero-size rate (rates above 1)</text>
-  <text x="12" y="107">Largest predicted profit</text>
-  <text x="67.49" y="127" text-anchor="middle" font-weight="bold">428</text>
+  <text x="12" y="107">Largest tested gross quote</text>
+  <text x="66.26" y="127" text-anchor="middle" font-weight="bold">422</text>
   <path d="M24 147H336 M24 142v10 M336 142v10" fill="none" stroke="currentColor"/>
-  <path d="M67.49 132V147 M202.97 147v26" fill="none" stroke="currentColor"/>
-  <circle cx="67.49" cy="147" r="5" fill="#168579"/>
-  <rect x="198.47" y="142.5" width="9" height="9" fill="#6e7f91"/>
+  <path d="M66.26 132V147 M96.88 147v26" fill="none" stroke="currentColor"/>
+  <circle cx="66.26" cy="147" r="5" fill="#168579"/>
+  <rect x="92.38" y="142.5" width="9" height="9" fill="#6e7f91"/>
   <text x="24" y="171">1 (highest)</text>
-  <text x="336" y="171" text-anchor="end">3,064</text>
+  <text x="336" y="171" text-anchor="end">3,109</text>
   <g text-anchor="middle">
-    <text x="202.97" y="190" font-weight="bold">1,758</text>
-    <text x="202.97" y="210">Median for the 41 cycles</text>
-    <text x="202.97" y="228">predicted to cover gas</text>
+    <text x="96.88" y="190" font-weight="bold">727</text>
+    <text x="96.88" y="210">Lower median for the</text>
+    <text x="96.88" y="228">20 screened candidates</text>
   </g>
-  <text x="12" y="261">None of the 41 covered gas on the fork.</text>
+  <text x="12" y="261">None of the 20 gained WETH on the fork.</text>
 </svg>

@@ -1,9 +1,15 @@
 """Offline checks for cycles.py. Run: python3 -m unittest discover -s lessons/11-three-hop-cycles"""
 
-import math
+import io
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from fractions import Fraction
+from pathlib import Path
+from unittest.mock import patch
 
+import cycles
 from cycles import (
     FEE,
     WETH,
@@ -12,6 +18,7 @@ from cycles import (
     candidates,
     enumerate_cycles,
     fold,
+    least_input,
     measure_cycle,
     simulate,
     zero_size_rate,
@@ -66,20 +73,47 @@ class BestInputTest(unittest.TestCase):
         fair = [(1_000 * ETH, 2_000_000 * ETH), (2_000_000 * ETH, 1_000 * ETH)]
         self.assertEqual(best_input(fair), 0)
 
-    def test_best_input_is_the_maximum(self):
+    def test_selected_input_beats_one_percent_away_on_a_deep_route(self):
         dx = best_input(self.HOPS)
         best = simulate(self.HOPS, dx) - dx
         self.assertGreater(best, 0)
         for other in (dx * 99 // 100, dx * 101 // 100):
             self.assertLess(simulate(self.HOPS, other) - other, best)
 
-    def test_profit_is_depth_times_the_square_of_root_rate_minus_one(self):
-        # (E0 / fee) * (sqrt(rate) - 1)^2: linear in depth, quadratic in the edge.
-        e0, _ = fold(self.HOPS)
-        rate = zero_size_rate(self.HOPS)
-        expected = float(e0 / FEE) * (math.sqrt(rate) - 1) ** 2
-        dx = best_input(self.HOPS)
-        self.assertAlmostEqual((simulate(self.HOPS, dx) - dx) / expected, 1.0, places=9)
+    def test_integer_rounding_can_move_a_gross_gain_to_the_next_input(self):
+        for hops in ([(5, 15), (15, 15)], [(5, 5), (5, 20), (5, 10)]):
+            with self.subTest(hops=hops):
+                self.assertLessEqual(simulate(hops, 1), 1)
+                self.assertEqual(simulate(hops, 2), 3)
+                self.assertEqual(best_input(hops), 2)
+
+    def test_integer_gain_at_a_later_hop_boundary(self):
+        hops = [(2, 4), (10, 5), (2, 25)]
+        # The smooth optimum rounds down to 2. The second hop first pays
+        # one unit when the starting input reaches 7.
+        self.assertEqual([simulate(hops, size) for size in (1, 2, 3)], [0, 0, 0])
+        self.assertEqual([simulate(hops[:2], size) for size in (6, 7)], [0, 1])
+        self.assertEqual(simulate(hops, 7), 8)
+        self.assertEqual(best_input(hops), 7)
+
+    def test_exactly_reachable_and_unreachable_output_boundaries(self):
+        hops = [(997, 2000)]
+        self.assertEqual(least_input(hops, 1000), 1000)
+        self.assertLess(simulate(hops, 999), 1000)
+        self.assertEqual(simulate(hops, 1000), 1000)
+        self.assertIsNone(least_input(hops, 2000))
+
+    def test_smooth_profit_is_depth_times_the_square_of_root_rate_minus_one(self):
+        for scale in (1, 10):
+            for root_rate in (2, 3):
+                hops = [(997 * scale, 1000 * scale), (997 * scale, 1000 * scale * root_rate**2)]
+                e0, e1 = fold(hops)
+                depth = e0 / FEE
+                self.assertEqual(depth, 500 * scale)
+                self.assertEqual(zero_size_rate(hops), root_rate**2)
+                size = depth * (root_rate - 1)
+                output = e1 * size / (depth + size)
+                self.assertEqual(output - size, depth * (root_rate - 1)**2)
 
     def test_simulate_uses_the_contract_rounding_at_every_hop(self):
         hops = [(1000, 3000), (5000, 900)]
@@ -136,6 +170,93 @@ class MeasureTest(unittest.TestCase):
         self.assertGreater(dust_row["rate"], 100 * deep_row["rate"])
         self.assertLess(dust_row["profit"], deep_row["profit"] // 10**6)
         self.assertEqual(deep_row["quiet"], 5)
+
+
+class MulticallCacheTest(unittest.TestCase):
+    def test_replays_only_matching_block_hash_and_calldata(self):
+        block_a, block_b = ("0x" + digit * 64 for digit in ("a", "b"))
+        calls = [(WETH, cycles.SYMBOL)]
+        other_calls = [(A, cycles.SYMBOL)]
+
+        def reply(value):
+            return "0x" + "".join(cycles.word(x) for x in (32, 1, 32, 1, 64, 32, value))
+
+        with tempfile.TemporaryDirectory() as directory, patch("cycles.time.sleep") as pause:
+            rpc = cycles.Rpc("unused", directory)
+            with patch.object(rpc, "call", side_effect=[reply(1), reply(2), reply(3)]) as request:
+                self.assertEqual(rpc.eth_calls(calls, block_a), ["0x" + cycles.word(1)])
+                request.assert_called_once_with(
+                    "eth_call", [{"to": cycles.MULTICALL3, "data": cycles.encode_aggregate3(calls)},
+                                 {"blockHash": block_a}]
+                )
+                self.assertEqual(rpc.eth_calls(calls, block_b), ["0x" + cycles.word(2)])
+                self.assertEqual(rpc.eth_calls(other_calls, block_a), ["0x" + cycles.word(3)])
+            replay = cycles.Rpc("unused", directory)
+            with patch.object(replay, "call", side_effect=AssertionError("unexpected RPC request")):
+                self.assertEqual(replay.eth_calls(calls, block_a), ["0x" + cycles.word(1)])
+            self.assertEqual(pause.call_count, 3)
+
+
+class ReserveReadTest(unittest.TestCase):
+    HEADER = {"timestamp": "0x2", "baseFeePerGas": "0x1", "hash": "0x" + "12" * 32}
+
+    def test_failed_price_read_preserves_other_routes(self):
+        # Four Sushi pairs: a profitable triangle and an empty USDC/WETH pool.
+        # The fifth pool, the Uniswap price reference, fails getReserves().
+        def words(*values):
+            return "0x" + "".join(cycles.word(v) for v in values)
+
+        pairs = [words(i) for i in range(1, 5)]
+        sides = [A, WETH, A, B, B, WETH, cycles.USDC, WETH]
+        responses = [
+            [words(4)],
+            pairs,
+            [words(token) for token in sides],
+            [words(0), words(0), words(0), words(5)],
+            [
+                words(200 * ETH, 100 * ETH, 1),
+                words(100 * ETH, 200 * ETH, 1),
+                words(100 * ETH, 100 * ETH, 1),
+                words(0, 0, 0),
+                None,
+            ],
+            [None, None],  # symbol calls for the two rankings
+            [None, None],
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            saved = Path(directory) / "candidates.json"
+            args = ["cycles.py", "--block", "123", "--save", str(saved)]
+            output = io.StringIO()
+            with patch("cycles.Rpc") as rpc, patch("sys.argv", args), redirect_stdout(output):
+                rpc.return_value.call.return_value = self.HEADER
+                rpc.return_value.eth_calls.side_effect = responses
+                cycles.main()
+            candidate = json.loads(saved.read_text())
+        self.assertEqual(candidate["block"], 123)
+        self.assertEqual(candidate["first"], [cycles.decode_address(pairs[0])])
+        self.assertEqual(candidate["third"], [cycles.decode_address(pairs[2])])
+        self.assertGreater(int(candidate["predicted"][0]), 0)
+        report = output.getvalue()
+        self.assertIn("USDC/WETH price unavailable", report)
+        self.assertRegex(report, r"failed reserve reads\s+1\b")
+        self.assertRegex(report, r"with an empty reserve\s+1\b")
+        self.assertRegex(report, r"with positive reserves\s+3\b")
+        self.assertIn("profit WETH", report)
+
+    def test_empty_price_pool_with_no_other_cycles(self):
+        reference = pool("0x01", cycles.USDC, WETH, 10, 0, venue="Uniswap V2")
+        output = io.StringIO()
+        with (
+            patch("cycles.Rpc") as rpc,
+            patch("sys.argv", ["cycles.py", "--block", "123"]),
+            patch("cycles.read_pools", return_value=(1, [reference])),
+            redirect_stdout(output),
+        ):
+            rpc.return_value.call.return_value = self.HEADER
+            cycles.main()
+        self.assertIn("USDC/WETH price unavailable", output.getvalue())
+        self.assertRegex(output.getvalue(), r"failed reserve reads\s+0\b")
+        self.assertRegex(output.getvalue(), r"with an empty reserve\s+1\b")
 
 
 class CandidatesTest(unittest.TestCase):

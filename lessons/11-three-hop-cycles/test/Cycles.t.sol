@@ -3,6 +3,8 @@ pragma solidity 0.8.30;
 
 import {CycleRunner, IPair, IERC20, V2Math} from "../src/CycleRunner.sol";
 
+import {WalkToken, WalkPair} from "./WalkFixture.sol";
+
 interface IWETH is IERC20 {
     function deposit() external payable;
 }
@@ -15,6 +17,8 @@ interface IFactory {
 interface Vm {
     function createSelectFork(string calldata url, uint256 blockNumber) external returns (uint256);
     function envOr(string calldata name, string calldata defaultValue) external view returns (string memory);
+    function etch(address account, bytes calldata code) external;
+    function expectRevert(bytes calldata reason) external;
     function deal(address account, uint256 newBalance) external;
     function prank(address sender) external;
     function snapshotState() external returns (uint256);
@@ -29,8 +33,8 @@ interface Vm {
 }
 
 /// Executes, on a local copy of Ethereum mainnet, the three-pool cycles that
-/// cycles.py found profitable by the swap formula. Nothing here reaches a
-/// live network: the WETH is wrapped from conjured ETH.
+/// cycles.py screened by the swap formula. Public RPC supplies the pinned
+/// state. All swaps and WETH funding take place in the local test process.
 contract CyclesTest {
     Vm private constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
@@ -47,6 +51,7 @@ contract CyclesTest {
     uint256 private constant AS_PREDICTED = 3;
     uint256 private constant OTHER_GAIN = 4;
     uint256 private constant LOSS = 5;
+    uint256 private constant BREAK_EVEN = 6;
 
     struct Result {
         uint256 outcome;
@@ -58,13 +63,12 @@ contract CyclesTest {
     }
 
     CycleRunner private runner;
-    string private json;
 
     event log(string);
     event log_named_uint(string key, uint256 val);
     event log_named_decimal_uint(string key, uint256 val, uint256 decimals);
 
-    function setUp() public {
+    function _setUpFork() private returns (string memory json) {
         string memory path = vm.envOr("CANDIDATES", string.concat(vm.projectRoot(), "/data/candidates.json"));
         json = vm.readFile(path);
         string memory url = vm.envOr("RPC_URL", string("https://ethereum-rpc.publicnode.com"));
@@ -83,8 +87,9 @@ contract CyclesTest {
     /// WETH -> USDC -> DAI -> WETH through three Uniswap V2 pools. A made-up
     /// sale of WETH into the WETH/DAI pool makes WETH cheap there, so the
     /// cycle gains. The runner must return the chained formula exactly, by
-    /// both of its routes, and the gas of the one-call form is measured.
+    /// both of its routes.
     function test_PlainTokens_ThreePoolCycleReturnsExactlyTheFormula() public {
+        _setUpFork();
         IPair[] memory pairs = new IPair[](3);
         pairs[0] = IPair(IFactory(UNISWAP_FACTORY).getPair(WETH, USDC));
         pairs[1] = IPair(IFactory(UNISWAP_FACTORY).getPair(USDC, DAI));
@@ -110,9 +115,7 @@ contract CyclesTest {
         require(predicted > amountIn, "the large trade did not open a profitable cycle");
 
         uint256 snapshot = vm.snapshotState();
-        uint256 gasBefore = gasleft();
         uint256 profit = runner.run(pairs, WETH, amountIn);
-        uint256 gasUsed = gasBefore - gasleft();
         require(profit == predicted - amountIn, "run() disagrees with the formula");
         vm.revertToState(snapshot);
 
@@ -124,12 +127,15 @@ contract CyclesTest {
 
         emit log_named_decimal_uint("control input (WETH)", amountIn, 18);
         emit log_named_decimal_uint("control predicted and actual profit (WETH)", profit, 18);
-        emit log_named_uint("gas used by a three-pool run(), without the 21,000 base", gasUsed);
     }
 
     // ---- The candidates ----------------------------------------------------
 
     function test_Candidates_ThreePoolCyclesFromTheSearch() public {
+        walkCandidates(_setUpFork());
+    }
+
+    function walkCandidates(string memory json) public {
         address[] memory first = vm.parseJsonAddressArray(json, ".first");
         address[] memory second = vm.parseJsonAddressArray(json, ".second");
         address[] memory third = vm.parseJsonAddressArray(json, ".third");
@@ -138,8 +144,17 @@ contract CyclesTest {
         uint256[] memory inputs = vm.parseJsonUintArray(json, ".inputs");
         uint256[] memory predicted = vm.parseJsonUintArray(json, ".predicted");
 
-        uint256[6] memory count;
-        uint256[6] memory predictedSum;
+        {
+            uint256 n = first.length;
+            require(n > 0, "no saved cycles");
+            require(
+                second.length == n && third.length == n && tokenA.length == n && tokenB.length == n
+                    && inputs.length == n && predicted.length == n,
+                "candidate array lengths differ"
+            );
+        }
+        uint256[7] memory count;
+        uint256[7] memory predictedSum;
         uint256 gained;
         uint256 lost;
         uint256 mismatched;
@@ -165,23 +180,67 @@ contract CyclesTest {
 
         emit log("");
         emit log_named_uint("candidates", first.length);
-        string[6] memory names = [
+        string[7] memory names = [
             "first hop reverts",
             "second hop reverts",
             "third hop reverts",
             "as predicted",
             "a gain, but not the predicted one",
-            "a loss"
+            "a loss",
+            "break-even"
         ];
-        for (uint256 kind = 0; kind < 6; kind++) {
+        for (uint256 kind = 0; kind < names.length; kind++) {
             emit log(string.concat(
                     names[kind], ": ", vm.toString(count[kind]), ", predicted ", _weth(predictedSum[kind]), " WETH"
                 ));
         }
         emit log_named_decimal_uint("WETH actually gained, all candidates", gained, 18);
         emit log_named_decimal_uint("WETH actually lost, all candidates", lost, 18);
-        emit log_named_decimal_uint("1 WETH in USDC at the Uniswap price", _usdcPerWeth(), 6);
         require(mismatched == 0, "the fork is not in the state the search read");
+    }
+
+    // ---- Offline checks ----------------------------------------------------
+
+    function _fixture() private returns (IPair[] memory pairs, address[3] memory tokens) {
+        runner = new CycleRunner();
+        vm.etch(WETH, address(new WalkToken(0)).code);
+        WalkToken weth = WalkToken(WETH);
+        WalkToken a = new WalkToken(8); // 18 sent by the first pool, 10 reach the second
+        WalkToken b = new WalkToken(0);
+        pairs = new IPair[](3);
+        pairs[0] = IPair(address(new WalkPair(weth, a, 200)));
+        pairs[1] = IPair(address(new WalkPair(a, b, 100)));
+        pairs[2] = IPair(address(new WalkPair(b, weth, 130)));
+        weth.mint(address(this), 10);
+        tokens = [WETH, address(a), address(b)];
+    }
+
+    function test_Offline_ReducedReceiptBreaksEven() public {
+        (IPair[] memory pairs, address[3] memory tokens) = _fixture();
+        Result memory r = _walk(pairs, tokens, 10, 6);
+        require(r.matchesSearch, "the reserve quote returns 16");
+        require(r.sent[0] == 18 && r.arrived[0] == 10, "first receipt");
+        require(r.sent[1] == 9 && r.arrived[1] == 9, "second pool must price the 10 received");
+        require(r.back == 10 && r.outcome == BREAK_EVEN, "equal input and receipt must break even");
+        require(WalkToken(tokens[1]).balanceOf(address(pairs[1])) == 100, "walk did not restore the fixture");
+
+        WalkToken(WETH).approve(address(runner), 10);
+        vm.expectRevert(abi.encodeWithSelector(WalkPair.WrongOutput.selector, 15, 9));
+        runner.run(pairs, WETH, 10);
+    }
+
+    function test_Offline_ReportsTheSecondHopRevert() public {
+        (IPair[] memory pairs, address[3] memory tokens) = _fixture();
+        WalkPair(address(pairs[1])).rejectNextSwap();
+        Result memory r = _walk(pairs, tokens, 10, 6);
+        require(r.matchesSearch && r.outcome == 1 && r.back == 0, "wrong failing hop");
+        require(keccak256(bytes(r.reason)) == keccak256("fixture rejected swap"), "wrong reason");
+        require(r.arrived[0] == 10 && r.sent[2] == 0, "walk must stop at the second pool");
+    }
+
+    function test_Offline_RejectsEmptyCandidates() public {
+        vm.expectRevert(bytes("no saved cycles"));
+        this.walkCandidates('{"first":[],"second":[],"third":[],"tokenA":[],"tokenB":[],"inputs":[],"predicted":[]}');
     }
 
     // ---- Helpers -----------------------------------------------------------
@@ -214,7 +273,8 @@ contract CyclesTest {
         }
         if (r.outcome == LOSS) {
             r.back = r.arrived[2];
-            if (r.back == amountIn + predicted) r.outcome = AS_PREDICTED;
+            if (r.back == amountIn) r.outcome = BREAK_EVEN;
+            else if (r.back == amountIn + predicted) r.outcome = AS_PREDICTED;
             else if (r.back > amountIn) r.outcome = OTHER_GAIN;
         }
         vm.revertToState(snapshot);
@@ -226,12 +286,6 @@ contract CyclesTest {
         return pair.token0() == tokenIn
             ? V2Math.amountOut(amount, reserve0, reserve1)
             : V2Math.amountOut(amount, reserve1, reserve0);
-    }
-
-    function _usdcPerWeth() private view returns (uint256) {
-        IPair pair = IPair(IFactory(UNISWAP_FACTORY).getPair(WETH, USDC));
-        (uint112 reserve0, uint112 reserve1,) = pair.getReserves();
-        return pair.token0() == USDC ? 1 ether * uint256(reserve0) / reserve1 : 1 ether * uint256(reserve1) / reserve0;
     }
 
     function _formulaBack(IPair[] memory pairs, address[3] memory tokens, uint256 amount)
@@ -259,8 +313,8 @@ contract CyclesTest {
         string memory got = r.back >= amountIn
             ? string.concat("+", _weth(r.back - amountIn))
             : string.concat("-", _weth(amountIn - r.back));
-        string memory kind =
-            r.outcome == AS_PREDICTED ? "as predicted" : (r.outcome == OTHER_GAIN ? "other gain" : "loss");
+        string[4] memory completed = ["as predicted", "other gain", "loss", "break-even"];
+        string memory kind = completed[r.outcome - AS_PREDICTED];
         return string.concat(
             head, kind, want, got, " | ", _share(r.arrived[0], r.sent[0]), ", ", _share(r.arrived[1], r.sent[1])
         );
