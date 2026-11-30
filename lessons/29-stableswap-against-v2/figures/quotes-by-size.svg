@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="360" height="376" viewBox="0 0 360 376"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
   <title id="title">Buying DAI with USDC</title>
-  <desc id="desc">At block 16805000, the Curve quote stays nearly flat through one million USDC while the Uniswap V2 quote falls. At a size giving the maximum gross profit, the Curve-first round trip loses money after gas.</desc>
+  <desc id="desc">At block 16805001, the Curve quote stays nearly flat through one million USDC while the Uniswap V2 quote falls. Spending 750.841279 USDC on the Curve-first round trip loses money even before gas.</desc>
   <style>
     :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
     .curve { stroke: #168579; fill: none; }
@@ -9,7 +9,7 @@
     .v2-point { fill: #ac651c; }
   </style>
   <text x="12" y="25" font-size="21" font-weight="bold">Buying DAI with USDC</text>
-  <text x="12" y="47">Ethereum block 16805000</text>
+  <text x="12" y="47">Ethereum block 16805001</text>
   <path d="M12 68h27" class="curve" stroke-width="2.5"/>
   <circle cx="25.5" cy="68" r="4" class="curve" stroke-width="2"/>
   <text x="46" y="73">Curve 3pool</text>
@@ -37,15 +37,15 @@
   <path d="M331.0 256v5" stroke="currentColor"/>
   <text x="331.0" y="278" text-anchor="middle">100M</text>
   <text x="188" y="299" text-anchor="middle">USDC input (log scale)</text>
-  <polyline points="45.00,109.07 152.25,109.07 188.00,109.07 223.75,109.08 259.50,109.14 295.25,110.01 316.77,124.75 331.00,195.31" class="curve" stroke-width="2.5"/>
-  <circle cx="45.00" cy="109.07" r="4" class="curve" stroke-width="2"/>
-  <circle cx="152.25" cy="109.07" r="4" class="curve" stroke-width="2"/>
-  <circle cx="188.00" cy="109.07" r="4" class="curve" stroke-width="2"/>
-  <circle cx="223.75" cy="109.08" r="4" class="curve" stroke-width="2"/>
-  <circle cx="259.50" cy="109.14" r="4" class="curve" stroke-width="2"/>
-  <circle cx="295.25" cy="110.01" r="4" class="curve" stroke-width="2"/>
-  <circle cx="316.77" cy="124.75" r="4" class="curve" stroke-width="2"/>
-  <circle cx="331.00" cy="195.31" r="4" class="curve" stroke-width="2"/>
+  <polyline points="45.00,109.08 152.25,109.08 188.00,109.08 223.75,109.09 259.50,109.16 295.25,110.03 316.77,124.79 331.00,195.32" class="curve" stroke-width="2.5"/>
+  <circle cx="45.00" cy="109.08" r="4" class="curve" stroke-width="2"/>
+  <circle cx="152.25" cy="109.08" r="4" class="curve" stroke-width="2"/>
+  <circle cx="188.00" cy="109.08" r="4" class="curve" stroke-width="2"/>
+  <circle cx="223.75" cy="109.09" r="4" class="curve" stroke-width="2"/>
+  <circle cx="259.50" cy="109.16" r="4" class="curve" stroke-width="2"/>
+  <circle cx="295.25" cy="110.03" r="4" class="curve" stroke-width="2"/>
+  <circle cx="316.77" cy="124.79" r="4" class="curve" stroke-width="2"/>
+  <circle cx="331.00" cy="195.32" r="4" class="curve" stroke-width="2"/>
   <polyline points="45.00,109.96 152.25,109.97 188.00,110.05 223.75,110.84 259.50,118.25 295.25,164.82 316.77,213.13 331.00,235.19" class="v2" stroke-width="2.5"/>
   <rect x="42.50" y="107.46" width="5" height="5" class="v2-point"/>
   <rect x="149.75" y="107.47" width="5" height="5" class="v2-point"/>
@@ -56,8 +56,8 @@
   <rect x="314.27" y="210.63" width="5" height="5" class="v2-point"/>
   <rect x="328.50" y="232.69" width="5" height="5" class="v2-point"/>
   <text x="12" y="326" font-weight="bold">Curve → V2 round trip at 750.841279 USDC</text>
-  <text x="12" y="349">Max gross profit</text>
+  <text x="12" y="349">Before gas</text>
   <text x="195" y="349">After gas</text>
-  <text x="12" y="369" font-weight="bold">+0.034278 USDC</text>
-  <text x="195" y="369" font-weight="bold">−15.562594 USDC</text>
+  <text x="12" y="369" font-weight="bold">−0.036409 USDC</text>
+  <text x="195" y="369" font-weight="bold">−15.844937 USDC</text>
 </svg>

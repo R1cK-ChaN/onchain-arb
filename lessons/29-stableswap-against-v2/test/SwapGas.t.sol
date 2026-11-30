@@ -14,6 +14,10 @@ interface Vm {
     function createSelectFork(string calldata url, uint256 blockNumber) external returns (uint256);
     function envOr(string calldata name, string calldata fallbackValue) external view returns (string memory);
     function envOr(string calldata name, uint256 fallbackValue) external view returns (uint256);
+    function projectRoot() external view returns (string memory);
+    function readFile(string calldata path) external view returns (string memory);
+    function parseJsonUint(string calldata json, string calldata key) external pure returns (uint256);
+    function expectRevert(bytes calldata revertData) external;
     function deal(address account, uint256 balance) external;
     function lastFrameGas() external view returns (Gas memory);
     function snapshotGasLastFrame(string calldata group, string calldata name) external returns (uint256);
@@ -52,14 +56,18 @@ contract SwapGasTest {
     Pair private constant V2 = Pair(0xAE461cA67B15dc8dc81CE7615e0320dA1A9aB8D5);
     ThreePool private constant CURVE = ThreePool(0xbEbc44782C7dB0a1A60Cb6fe97d0b483032FF1C7);
 
-    uint256 private constant BEST_INPUT = 750_841_279;
     uint256 private amountIn;
+    uint256 private referenceInput;
+    string private gasReference;
 
     event log_named_uint(string key, uint256 value);
 
     function setUp() public {
-        vm.createSelectFork(vm.envOr("RPC_URL", string("https://eth.drpc.org")), 16_805_000);
-        amountIn = vm.envOr("INPUT_USDC_UNITS", BEST_INPUT);
+        string memory json = vm.readFile(string.concat(vm.projectRoot(), "/fork-gas.json"));
+        vm.createSelectFork(vm.envOr("RPC_URL", string("https://eth.drpc.org")), vm.parseJsonUint(json, ".block"));
+        gasReference = json;
+        referenceInput = vm.parseJsonUint(json, ".inputUsdcUnits");
+        amountIn = vm.envOr("INPUT_USDC_UNITS", referenceInput);
         // Buy the test's USDC with locally created ETH in a third pool. Leave
         // one micro-USDC in the test's balance during either round trip.
         Pair fundingPool = FACTORY.getPair(address(USDC), address(WETH));
@@ -82,6 +90,15 @@ contract SwapGasTest {
         _measure(false);
     }
 
+    function test_oneMicroUsdcV2FirstReverts() public {
+        uint256 usdcBefore = USDC.balanceOf(address(this));
+        uint256 daiBefore = DAI.balanceOf(address(this));
+        vm.expectRevert(abi.encodeWithSignature("Error(string)", "Exchange resulted in fewer coins than expected"));
+        this.roundTrip(false, 1);
+        require(USDC.balanceOf(address(this)) == usdcBefore, "USDC balance changed");
+        require(DAI.balanceOf(address(this)) == daiBefore, "DAI balance changed");
+    }
+
     function _measure(bool curveFirst) private {
         // Isolation gives this call its own transaction, including intrinsic
         // gas and calldata. The earlier funding and approvals are separate.
@@ -91,13 +108,18 @@ contract SwapGasTest {
         require(paid == used.gasTotalUsed - uint64(used.gasRefunded), "gas snapshot disagrees");
         uint256 back = USDC.balanceOf(address(this)) - 1;
         require(back > 0 && DAI.balanceOf(address(this)) == 0, "incomplete round trip");
-        if (amountIn == BEST_INPUT) require(back == (curveFirst ? 750_875_557 : 746_091_595), "Python output differs");
         emit log_named_uint("USDC input (smallest units)", amountIn);
         emit log_named_uint("USDC returned (smallest units)", back);
         emit log_named_uint("Curve exchange gas (gross, inside route)", curveGas);
         emit log_named_uint("route gas before refund", used.gasTotalUsed);
         emit log_named_uint("applied refund", uint64(used.gasRefunded));
         emit log_named_uint("route gas including intrinsic, after refunds", paid);
+        if (amountIn == referenceInput) {
+            require(back == (curveFirst ? 750_804_870 : 746_161_839), "Python output differs");
+            require(
+                paid == vm.parseJsonUint(gasReference, curveFirst ? ".curveFirstGas" : ".v2FirstGas"), "gas differs"
+            );
+        }
     }
 
     function roundTrip(bool curveFirst, uint256 input) external returns (uint256 curveGas) {

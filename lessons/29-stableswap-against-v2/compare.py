@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
-"""Compare Curve 3pool with Uniswap V2 at Ethereum block 16805000."""
+"""Compare Curve 3pool with Uniswap V2 at the pinned Ethereum block."""
 
 import argparse
+import json
 import math
 import os
 from datetime import datetime, timezone
 from decimal import Decimal
 from fractions import Fraction
+from pathlib import Path
 
 from curve_math import CurvePool, FEE_DENOMINATOR
 from routes import DAI, USDC, V2_FEE_DEN, V2_FEE_NUM, Route, amount_out
 from snapshot import DECIMALS, RPC, quote_inputs, snapshot
 
-# Input and settled gas from test/SwapGas.t.sol at BLOCK, including refunds.
-FORK_INPUT = 750_841_279
-FORK_GAS = {True: 192_824, False: 186_077}
+# Both fork tests check these settled gas counts at this block and input.
+FORK = json.loads(Path(__file__).with_name("fork-gas.json").read_text())
+FORK_INPUT = FORK["inputUsdcUnits"]
+FORK_GAS = {True: FORK["curveFirstGas"], False: FORK["v2FirstGas"]}
 
 
 def decimal(value):
@@ -50,6 +53,8 @@ def gas_cost(gas, base_fee, usdc_weth):
 
 
 def report(state):
+    if state["block"] != FORK["block"]:
+        raise ValueError("snapshot and fork gas measurements must use the same block")
     pool = CurvePool(state["balances"], state["amplification"], state["fee"])
     check_quotes(pool, state["quotes"])
     dai, usdc = state["dai_usdc"]
@@ -87,7 +92,11 @@ def report(state):
         best_gross = max(best_gross, profit)
         print(f"{name}: one best input {token(size)} USDC, gross {token(profit)} USDC")
         for x in range(max(0, size - 1), size + 2):
-            print(f"  input {x} -> profit {route.output(x) - x} (micro-USDC)")
+            back = route.output(x)
+            if back is None:
+                print(f"  input {x} -> reverts (input retained before gas)")
+            else:
+                print(f"  input {x} -> profit {back - x} (micro-USDC)")
         back = route.output(FORK_INPUT)
         cost = gas_cost(FORK_GAS[curve_first], base_fee, state["usdc_weth"])
         print(

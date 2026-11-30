@@ -1,10 +1,10 @@
 # Lesson 29: Curve StableSwap against Uniswap V2
 
-On 11 March 2023, Curve's 3pool held over eight times as much USDC as DAI.
+At Ethereum block 16805001 on 11 March 2023, Curve's 3pool held over eight
+times as much USDC as DAI.
 It still offered almost the same DAI per USDC for one million USDC as for one.
-Uniswap V2's price moved much more over the same range. Buying DAI on Curve
-and selling it on V2 did yield a gain at this block. The largest gain was
-0.034278 USDC before gas.
+Uniswap V2's price moved much more over the same range. At this block the
+gap between the two prices was too small to cover both swap fees.
 
 ## Run it
 
@@ -16,12 +16,14 @@ library and a free Ethereum RPC that serves historical state. The default is
 python3 lessons/29-stableswap-against-v2/compare.py
 ```
 
-The first run fetches block 16805000 and saves the inputs and reference
-quotes in `data/16805000.json` under this lesson. Later runs reuse that
-file. To repeat the gas measurement, run Foundry on the same local fork.
+The first run fetches block 16805001 and saves the inputs and reference
+quotes in `data/16805001.json` under this lesson. Later runs reuse that
+file. The gas measurement used Forge 1.10.0 and solc 0.8.30 on a local
+fork. The command uses the installed compiler and reads fork state from the RPC.
 
 ```bash
-~/.foundry/bin/forge test --root lessons/29-stableswap-against-v2 --threads 1 -vv
+~/.foundry/bin/forge test --offline --root lessons/29-stableswap-against-v2 --threads 1 \
+  --compute-units-per-second 100 --fork-retries 3 --fork-retry-backoff 3000 -vv
 ```
 
 ## What it does
@@ -39,8 +41,10 @@ file. To repeat the gas measurement, run Foundry on the same local fork.
    the fee-free marginal price, the rate for an infinitesimal trade at the
    starting balances (PF-4, PF-120).
 4. Send USDC through the two pools in either order using the actual swap
-   arithmetic. Try zero input as well. Search in units of 0.000001 USDC
-   and check the integers on either side of the best size.
+   arithmetic. The local route requires at least one raw output unit on
+   each leg (PF-23, PF-116). A smaller payout reverts the whole trade.
+   Count zero input as abstaining. Search in units of 0.000001 USDC and
+   check the neighboring inputs.
 5. Run both orders on separate copies of the fork. Measure the whole route
    and the Curve call inside it. Price gas at the block's base fee with a
    zero tip. Convert ETH to USDC at the same block's V2 USDC/WETH reserve
@@ -50,7 +54,8 @@ file. To repeat the gas measurement, run Foundry on the same local fork.
 inputs. A ternary search finds an initial candidate. The final pool's USDC
 balance bounds all inputs that could make money. To check the rest, the
 script works down from that bound. For an input `h` it computes an upper
-limit `U(h)` on the return from any input up to `h`. With a best profit of
+limit `U(h)` on the payout of any successful trade with input up to `h`.
+A revert keeps the input and earns zero before gas. With a best profit of
 `p`, inputs from `U(h) - p` through `h` cannot improve it. This lets the
 search skip whole intervals without assuming rounded profits are smooth.
 
@@ -61,27 +66,27 @@ floor gives an upper bound on the Curve payout. Apply the same fee and
 compose it with the increasing V2 payout to get the bound for the route.
 [routes.py](routes.py) implements the search.
 
-## Observed at block 16805000
+## Observed at block 16805001
 
-Ethereum mainnet, 2023-03-11 12:59:59 UTC. All prices and amounts below
-use the end state of this block.
-[Block and hash](https://etherscan.io/block/16805000)
+Ethereum mainnet, 2023-03-11 13:00:11 UTC. The prices and amounts in this
+section use the end state of this block.
+[Block and hash](https://etherscan.io/block/16805001)
 
 | Pool quantity | Value at this block |
 |---|---:|
 | 3pool DAI | 40,968,865.766218220702144827 |
-| 3pool USDC | 333,638,659.030681 |
-| 3pool USDT | 10,060,090.560452 |
+| 3pool USDC | 333,691,002.889518 |
+| 3pool USDT | 10,012,316.507006 |
 | 3pool A and fee | 2,000 and 0.01% |
-| 3pool D, in 18-decimal units | 383,757,970.852009235704394715 |
+| 3pool D, in 18-decimal units | 383,758,047.757596120854802895 |
 | V2 DAI | 16,181,738.798196077656892895 |
 | V2 USDC | 16,570,961.272602 |
 
 All **18 of 18** Python `get_dy` results matched the chain to the last
 output unit. Each of the six ordered coin pairs was checked at one input
 token, 1,000 tokens plus 37 of its smallest units, and 1,000,000 tokens.
-For the middle DAI input, the view returned 1,020.683101 USDC. Applying
-the fee inside `exchange` gives 1,020.683100 USDC (PF-119).
+For the middle DAI input, the USDT quote was 932.654476 USDT. Applying
+the fee inside `exchange` gives 932.654475 USDT (PF-119).
 
 The rows below show the **average quoted output per input token**, after
 fees. The first two price columns spend USDC. The last two spend DAI.
@@ -89,41 +94,47 @@ Each quote starts with the original balances.
 
 | Input tokens | Curve DAI per USDC | V2 DAI per USDC | Curve USDC per DAI | V2 USDC per DAI |
 |---:|---:|---:|---:|---:|
-| 1 | 0.97953959 | 0.97358218 | 1.02068300 | 1.02098000 |
-| 1,000 | 0.97953911 | 0.97352367 | 1.02068310 | 1.02091813 |
-| 10,000 | 0.97953475 | 0.97299683 | 1.02067847 | 1.02035237 |
-| 100,000 | 0.97949107 | 0.96775967 | 1.02063225 | 1.01472902 |
-| 1,000,000 | 0.97904420 | 0.91833044 | 1.02018092 | 0.96172650 |
-| 10,000,000 | 0.97327849 | 0.60786018 | 1.01654069 | 0.63174569 |
-| 40,000,000 | 0.87499279 | 0.28579130 | 1.01022602 | 0.29469740 |
-| 100,000,000 | 0.40457661 | 0.13875514 | 1.00558503 | 0.14256990 |
+| 1 | 0.97944737 | 0.97358218 | 1.02077900 | 1.02098000 |
+| 1,000 | 0.97944689 | 0.97352367 | 1.02077920 | 1.02091813 |
+| 10,000 | 0.97944251 | 0.97299683 | 1.02077454 | 1.02035237 |
+| 100,000 | 0.97939864 | 0.96775967 | 1.02072811 | 1.01472902 |
+| 1,000,000 | 0.97894984 | 0.91833044 | 1.02027470 | 0.96172650 |
+| 10,000,000 | 0.97315980 | 0.60786018 | 1.01661768 | 0.63174569 |
+| 40,000,000 | 0.87470383 | 0.28579130 | 1.01027388 | 0.29469740 |
+| 100,000,000 | 0.40455359 | 0.13875514 | 1.00561149 | 0.14256990 |
 
-Before fees, the marginal prices were 0.97963755 DAI per USDC on Curve
-and 0.97651177 on V2. Curve's price was **32.00964 basis points higher**
+Before fees, the marginal prices were 0.97954533 DAI per USDC on Curve
+and 0.97651177 on V2. Curve's price was **31.06521 basis points higher**
 relative to V2's. At this block the two fees required a gap of 31.09338
 basis points for an infinitesimal Curve-first round trip to break even.
 
-One gross-profit maximum was **750.841279 USDC** in, Curve first.
-Inputs of 750.841278 and 750.841280 USDC earned the same 0.034278 USDC.
-The reverse order had a maximum profit of zero with zero input.
+Zero input gave the maximum gross profit of **0 USDC** in both directions.
+With 0.000001 USDC in, V2 calculated an output of 973,582,239,219 raw DAI
+units. The Curve leg rounded down to zero micro-USDC and reverted on the fork. The trader kept
+the input before gas. At 0.000002 USDC the same route completed and returned
+0.000001 USDC.
+
+For the fork comparison, we kept the input that had maximized gross
+profit at the previous block, 16805000.
 
 | Fork at 750.841279 USDC in | Curve then V2 | V2 then Curve |
 |---|---:|---:|
-| USDC returned, Python and fork | 750.875557 | 746.091595 |
-| Gross profit (USDC) | +0.034278 | −4.749684 |
+| USDC returned, Python and fork | 750.804870 | 746.161839 |
+| Gross profit (USDC) | −0.036409 | −4.679440 |
 | Curve exchange call, before refunds (gas) | 152,366 | 104,353 |
 | Whole transaction, after refunds (gas) | 192,824 | 186,077 |
-| Gas cost (USDC) | 15.596872 | 15.051131 |
-| Net profit (USDC) | **−15.562594** | **−19.800815** |
+| Gas cost (USDC) | 15.808528 | 15.255381 |
+| Net profit (USDC) | **−15.844937** | **−19.934821** |
 
-![At block 16805000, raising the input from 1 to 1,000,000 USDC lowered the average DAI per USDC by about 0.05% on Curve and 5.68% on V2. The best Curve-first gross profit was 0.034278 USDC, a loss of 15.562594 USDC after gas at that size.](figures/quotes-by-size.svg)
+![At block 16805001, raising the input from 1 to 1,000,000 USDC lowered the average DAI per USDC by about 0.05% on Curve and 5.68% on V2. At 750.841279 USDC, the Curve-first route lost 15.844937 USDC after gas.](figures/quotes-by-size.svg)
 
 The fork test starts with USDC and an existing Curve allowance. It measures
 each order in an isolated transaction, including calldata and the applied
 refund. The Curve-only measurement includes its call overhead. The tokens
 it touches can already be warm when V2 goes first. At this block the base
-fee was 51.751408096 gwei and one ETH was marked at 1,562.98296892 USDC.
-[SwapGas.t.sol](test/SwapGas.t.sol)
+fee was 52.453696266 gwei and one ETH was marked at 1,562.98296892 USDC.
+At the published input, each fork test checks its charged gas against the
+count used in the Python report. [SwapGas.t.sol](test/SwapGas.t.sol)
 
 ## Reading the result
 
@@ -137,23 +148,26 @@ scarce, each extra unit buys less (PF-120).
 Here USDC already dominated the 3pool. Even so, raising the USDC input
 from one to one million lowered its average DAI price by about 0.05%.
 On V2 the drop was about 5.68%. At 100 million USDC the Curve quote fell
-to 0.40458 DAI per USDC, with only about 41 million DAI in the pool at
+to 0.40455 DAI per USDC, with only about 41 million DAI in the pool at
 the start. Both pool depth and curve shape contribute to these differences.
 
-The initial spread cleared the two fees by less than one basis point.
-Buying on Curve used up very little of that edge, but selling the DAI back
-on V2 moved the other price. Even the conservative lower bound on charged gas at this block
-cost over 1.35 USDC (PF-121). **No size paid for a transaction.** Leaving
-the balances alone gave the best net result, zero.
+At block 16805000 the spread exceeded the fee threshold by 0.91626 basis
+points. A Curve-first trade earned at most 0.034278 USDC, below the gas
+cost lower bound of 1.358894 USDC (PF-121). Twelve seconds later, at block
+16805001, the spread fell short of the same threshold by 0.02817 basis
+points. Neither direction earned a positive gross profit at any size.
+Leaving the USDC in place gave the best net result at both blocks.
 
 ## What this lesson cannot tell
 
-This is one end-of-block comparison of two venues. It gives no measure of
+These are two end-of-block snapshots of the same venues. They give no measure of
 how long the gap lasted, who could obtain the next execution, or what any
 token was worth in dollars. The fork measures gas for a prefunded direct
 route. Acquiring the starting balance, approving the pool, borrowing, paying
 a priority fee and competing for block position would change the cost.
-Other blocks, venues and USDT round trips were not tested.
+The fork covered the published input in both orders and the two smallest
+positive V2-first inputs. The size search used integer arithmetic. Other
+venues and USDT round trips were not tested.
 
 ## Offline checks
 
@@ -164,9 +178,11 @@ python3 -m unittest discover -s lessons/29-stableswap-against-v2
 ~/.foundry/bin/forge fmt --root lessons/29-stableswap-against-v2 --check
 ```
 
-The Python tests use synthetic balances, including pools small enough to
-try every integer input. To reproduce the observation without another RPC
-request after the first run, use the cached snapshot.
+The Python tests check the one-micro-USDC revert at block 16805000,
+the quote direction on an imbalanced pool, both encoded Multicall3 requests
+and the refund subtraction for each route. Small synthetic pools let the
+tests compare the search with every integer input. To replay the report
+after the first run, use the cached snapshot.
 
 ```bash
 python3 lessons/29-stableswap-against-v2/compare.py --offline

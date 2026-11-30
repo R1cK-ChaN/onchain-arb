@@ -8,8 +8,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-BLOCK = 16_805_000
-BLOCK_HASH = "0x90be845712cebb68dabee3094dd5568869c0fc879ae7613de4522e1a89f3f404"
+BLOCK = 16_805_001
+BLOCK_HASH = "0x3502352d500eb22e3bdf067741a7680510a090e3f51ef30a99ad983266270939"
 RPC = "https://eth.drpc.org"
 DATA = Path(__file__).resolve().parent / "data"
 DAI = "0x6b175474e89094c44da98b954eedeac495271d0f"

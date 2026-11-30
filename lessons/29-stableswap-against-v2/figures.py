@@ -2,23 +2,23 @@ from math import log10
 from pathlib import Path
 
 
-# README.md, "Observed at block 16805000", average quoted output table.
+# README.md, "Observed at block 16805001", average quoted output table.
 # USDC input, Curve DAI per USDC, V2 DAI per USDC (after fees).
-BLOCK = 16_805_000
+BLOCK = 16_805_001
 QUOTES = (
-    (1,           0.97953959, 0.97358218),
-    (1_000,       0.97953911, 0.97352367),
-    (10_000,      0.97953475, 0.97299683),
-    (100_000,     0.97949107, 0.96775967),
-    (1_000_000,   0.97904420, 0.91833044),
-    (10_000_000,  0.97327849, 0.60786018),
-    (40_000_000,  0.87499279, 0.28579130),
-    (100_000_000, 0.40457661, 0.13875514),
+    (1,           0.97944737, 0.97358218),
+    (1_000,       0.97944689, 0.97352367),
+    (10_000,      0.97944251, 0.97299683),
+    (100_000,     0.97939864, 0.96775967),
+    (1_000_000,   0.97894984, 0.91833044),
+    (10_000_000,  0.97315980, 0.60786018),
+    (40_000_000,  0.87470383, 0.28579130),
+    (100_000_000, 0.40455359, 0.13875514),
 )
 # Same section, fork results table, "Curve then V2" column (USDC).
 INPUT = "750.841279"
-GROSS = "+0.034278"
-NET = "−15.562594"
+GROSS = "−0.036409"
+NET = "−15.844937"
 
 
 def x_position(usdc):
@@ -34,7 +34,7 @@ def quotes_by_size():
     parts = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="360" height="376" viewBox="0 0 360 376"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
   <title id="title">{title}</title>
-  <desc id="desc">At block {BLOCK}, the Curve quote stays nearly flat through one million USDC while the Uniswap V2 quote falls. At a size giving the maximum gross profit, the Curve-first round trip loses money after gas.</desc>
+  <desc id="desc">At block {BLOCK}, the Curve quote stays nearly flat through one million USDC while the Uniswap V2 quote falls. Spending {INPUT} USDC on the Curve-first round trip loses money even before gas.</desc>
   <style>
     :root {{ color-scheme: light dark; color: CanvasText; background-color: Canvas; }}
     .curve {{ stroke: #168579; fill: none; }}
@@ -73,7 +73,7 @@ def quotes_by_size():
                 parts.append(f'  <rect x="{x - 2.5:.2f}" y="{y - 2.5:.2f}" width="5" height="5" class="v2-point"/>')
 
     parts.append(f"""  <text x="12" y="326" font-weight="bold">Curve → V2 round trip at {INPUT} USDC</text>
-  <text x="12" y="349">Max gross profit</text>
+  <text x="12" y="349">Before gas</text>
   <text x="195" y="349">After gas</text>
   <text x="12" y="369" font-weight="bold">{GROSS} USDC</text>
   <text x="195" y="369" font-weight="bold">{NET} USDC</text>

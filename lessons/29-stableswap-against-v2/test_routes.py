@@ -25,6 +25,22 @@ class RouteTests(unittest.TestCase):
         self.assertNotEqual(returned, self.curve.get_dy(DAI, USDC, dai))
         self.assertEqual(Route(self.curve, dai_reserve, 800, False).output(usdc), returned)
 
+    def test_one_micro_usdc_reverts_v2_first(self):
+        # Ethereum block 16805000, balances in each token's smallest unit.
+        curve = CurvePool(
+            (40_968_865_766_218_220_702_144_827, 333_638_659_030_681, 10_060_090_560_452),
+            2_000, 1_000_000,
+        )
+        dai_reserve = 16_181_738_798_196_077_656_892_895
+        usdc_reserve = 16_570_961_272_602
+        route = Route(curve, dai_reserve, usdc_reserve, False)
+        dai = amount_out(1, usdc_reserve, dai_reserve)
+        self.assertEqual(dai, 973_582_239_219)
+        self.assertEqual(curve.exchange_dy(DAI, USDC, dai), 0)
+        self.assertEqual(route.output(0), 0)
+        self.assertIsNone(route.output(1))
+        self.assertEqual(route.output(2), 1)
+
     def test_ceiling_covers_smaller_inputs(self):
         for curve_first in (True, False):
             route = Route(self.curve, 1_300 * SCALES[USDC], 1_000, curve_first)
@@ -32,7 +48,9 @@ class RouteTests(unittest.TestCase):
             for x in range(1, 1_001):
                 ceiling = route._via(x, route._curve_ceiling)
                 self.assertGreaterEqual(ceiling, previous)
-                self.assertGreaterEqual(ceiling, route.output(x))
+                back = route.output(x)
+                if back is not None:
+                    self.assertGreaterEqual(ceiling, back)
                 previous = ceiling
 
     def test_global_best_against_exhaustive_search(self):
@@ -42,7 +60,9 @@ class RouteTests(unittest.TestCase):
                 with self.subTest(dai_units=dai_units, curve_first=curve_first):
                     route = Route(self.curve, dai_units * SCALES[USDC], 1_000, curve_first)
                     limit = 1_000 if curve_first else 3_800
-                    expected = max(route.output(x) - x for x in range(limit + 1))
+                    expected = max(
+                        back - x for x in range(limit + 1) if (back := route.output(x)) is not None
+                    )
                     amount, profit = route.best()
                     self.assertEqual(profit, expected)
                     self.assertEqual(route.output(amount) - amount, profit)

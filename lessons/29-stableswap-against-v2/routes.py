@@ -32,8 +32,12 @@ class Route:
         return curve_quote(DAI, USDC, dai) if dai else 0
 
     def output(self, usdc_in):
-        """USDC returned after both swaps, including both fees."""
-        return self._via(usdc_in, self.curve.exchange_dy)
+        """USDC returned, zero for no trade, or None if a swap rounds to zero."""
+        back = self._via(usdc_in, self.curve.exchange_dy)
+        # The fork sets Curve's minDy to one. V2 also requires positive output.
+        if usdc_in > 0 and back == 0:
+            return None
+        return back
 
     def _curve_ceiling(self, i, j, dx):
         """A monotone upper bound on the integer Curve payout.
@@ -58,7 +62,10 @@ class Route:
 
         def check(x):
             nonlocal best_input, best_gain
-            gain = self.output(x) - x
+            back = self.output(x)
+            if back is None:
+                return 0  # A revert restores the input. Abstaining already earns zero.
+            gain = back - x
             if gain > best_gain:
                 best_input, best_gain = x, gain
             return gain
@@ -76,7 +83,7 @@ class Route:
         for x in range(lo, hi + 1):
             check(x)
 
-        # Certify the whole domain. For every x <= hi, output(x) <= ceiling.
+        # Certify the whole domain. Every successful payout for x <= hi is <= ceiling.
         # An improvement requires x <= ceiling - best_gain - 1. When the
         # bound leaves hi itself in play, quote that input before moving on.
         hi = limit - 1
