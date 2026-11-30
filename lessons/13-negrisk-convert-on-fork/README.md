@@ -22,22 +22,23 @@ event's current identifiers and checks them against historical chain state
 when the fork test runs.
 
 ```bash
-python3 pick_event.py --event-id 770450 --block 98215913
+python3 pick_event.py --event-id 770450 --block 98218571
 ```
 
 The selector uses PublicNode for block headers. The fork uses Tenderly's
-free Polygon RPC for historical state. PublicNode returned HTTP 403 on
-the historical account read for this block. Set `RPC_URL` to use another
-public Polygon endpoint. Foundry runs the state changes inside the test
-process.
+free Polygon RPC for historical state. In the earlier run at block 98215913,
+PublicNode returned HTTP 403 on the historical account read. Set `RPC_URL`
+to use another public Polygon endpoint. Foundry runs the state changes
+inside the test process.
 
 ## What it does
 
 1. Read one page of 50 open events from Gamma in descending order of
    24-hour volume (PF-14, PF-18). Take the first non-augmented CTF
    negative-risk event with three to eight consecutive questions, all open
-   for orders. Save the event ID, market ID, questions, token IDs and
-   finalized Polygon block. The two data sources have separate timestamps.
+   for orders. If a question's token IDs do not decode to a two-element
+   array, try the next event. Save the event ID, market ID, questions, token
+   IDs and finalized Polygon block. The two data sources have separate timestamps.
 2. Fork the saved block and verify its hash. Compare Gamma's question
    count and every condition, YES and NO ID with the Neg Risk Adapter
    (PF-39). Check that all the conditions are unresolved. Read the event's
@@ -52,11 +53,11 @@ process.
    returned to the holder. The contract addresses and the pUSD route
    for CTF events are in [PF-38](../../docs/protocol-facts.md#pf-38).
 
-## Observed at Polygon block 98215913
+## Observed at Polygon block 98218571
 
-On 2026-11-30 at 09:02:04 UTC the selector found “Fed Decision in
+On 2026-11-30 at 10:09:01 UTC the selector found “Fed Decision in
 December?” (Gamma event `770450`). Gamma marked all five markets `v1`.
-At 09:02:31 UTC, the timestamp of the pinned block, the CTF Neg Risk
+At 10:08:58 UTC, the timestamp of the pinned block, the CTF Neg Risk
 Adapter matched all five condition IDs and all ten outcome token IDs.
 The event was undetermined and every condition was unresolved. The
 adapter returned **0 bps** from `getFeeBips` for this event.
@@ -74,9 +75,9 @@ exactly 25 basis points. The other three were no change, a 25-basis-point
 increase and an increase of at least 50 basis points. Every final YES
 balance was exactly 1,000,000 base units in both runs.
 
-![At Polygon block 98215913, both fork runs ended with one YES share on each of the five outcomes. Converting one NO returned 0 pUSD, and converting two NOs returned 1 pUSD.](figures/yes-basket.svg)
+![At Polygon block 98218571, both fork runs ended with one YES share on each of the five outcomes. Converting one NO returned 0 pUSD, and converting two NOs returned 1 pUSD.](figures/yes-basket.svg)
 
-| Gas at block 98215913 | One NO converted | Two NOs converted |
+| Gas at block 98218571 | One NO converted | Two NOs converted |
 |---|---:|---:|
 | Split calls | 412,597 | 727,390 |
 | Convert call | 879,095 | 809,648 |
@@ -92,9 +93,11 @@ The figures exclude transaction intrinsic gas and precede storage refunds.
 ## Reading the result
 
 The split produced the first YES and its matching NO. Converting that NO
-filled in the other four YES balances at no loss of shares. This verifies
-the basket that lesson 8 priced for this event. Selling it would still
-require a buyer for each share and would incur any trading fees (PF-16).
+filled in the other four YES balances at no loss of shares. Lesson 8 priced
+baskets of this kind. Its [published results](../08-outcome-sum/README.md)
+do not identify event `770450`.
+Selling these five shares would require a buyer for each and would incur
+any applicable trading fees (PF-16).
 
 The two-NO case explains the collateral return. If either of the first two
 outcomes wins, one of their NOs pays out. If any of the other three wins,
@@ -111,12 +114,15 @@ proceeds of the YES basket.
 
 ## Offline checks
 
-Run these in the lesson directory with Solidity 0.8.30 installed.
+Run these in the lesson directory with Solidity 0.8.30 installed. The
+rounding test checks the expected balance used by the fork assertions.
+For 10,001 base units at 1 bp, the fee is 1 unit and the holder keeps 10,000.
 
 ```bash
 python3 -m unittest discover
 ~/.foundry/bin/forge fmt --check
 ~/.foundry/bin/forge build --offline
+~/.foundry/bin/forge test --offline --match-contract FeeRoundingTest -vv
 ```
 
 Regenerate the figure in the lesson directory with `python3 figures.py`.

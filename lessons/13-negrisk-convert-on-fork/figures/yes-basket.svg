@@ -12,7 +12,7 @@
   </defs>
   <rect class="paper" width="320" height="324" fill="#f8f7f1"/>
   <text x="16" y="26" font-size="19" font-weight="bold">Two routes to five YES shares</text>
-  <text x="16" y="48">Polygon fork at block 98215913</text>
+  <text x="16" y="48">Polygon fork at block 98218571</text>
   <text x="16" y="72">Each mark is 1 YES share.</text>
   <use href="#split" x="22" y="91"/><text x="36" y="96">Kept from split</text>
   <use href="#conversion" x="161" y="91"/><text x="175" y="96">From conversion</text>

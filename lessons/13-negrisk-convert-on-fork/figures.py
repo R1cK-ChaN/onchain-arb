@@ -3,9 +3,9 @@
 from pathlib import Path
 
 
-# README.md, "Observed at Polygon block 98215913". The cuts and rises are
+# README.md, "Observed at Polygon block 98218571". The cuts and rises are
 # in basis points. The run columns are NOs converted, pUSD split and pUSD returned.
-BLOCK = 98_215_913
+BLOCK = 98_218_571
 OUTCOMES = ("Cut ≥50", "Cut 25", "No change", "Rise 25", "Rise ≥50")
 RUNS = ((1, 1, 0), (2, 2, 1))
 

@@ -78,7 +78,10 @@ def describe_event(event):
             raise ValueError("A question belongs to another negative-risk market")
         if json.loads(market["outcomes"]) != ["Yes", "No"]:
             raise ValueError("Expected the CTF outcomes in Yes, No order")
-        yes, no = json.loads(market["clobTokenIds"])
+        token_ids = json.loads(market["clobTokenIds"])
+        if not isinstance(token_ids, list) or len(token_ids) != 2:
+            raise ValueError("Expected a two-element array of CTF token IDs")
+        yes, no = token_ids
         if not all(isinstance(t, str) and t.isdecimal() and 0 < int(t) < 2**256 for t in (yes, no)):
             raise ValueError("Expected decimal uint256 CTF token IDs")
         questions.append(

@@ -17,21 +17,21 @@ python3 pick_event.py
 筛选脚本把结果写入 `data/candidates.json`，下次运行时直接复用。加上 `--refresh` 可以重新采样。要重建下文观测所用的输入，同时指定事件 ID 和区块号。脚本获取该事件当前的各项标识符，fork 测试运行时再和历史链上状态核对。
 
 ```bash
-python3 pick_event.py --event-id 770450 --block 98215913
+python3 pick_event.py --event-id 770450 --block 98218571
 ```
 
-筛选脚本通过 PublicNode 读取区块头。fork 通过 Tenderly 的免费 Polygon RPC 读取历史状态。读取这个区块的历史账户状态时，PublicNode 返回了 HTTP 403。设置 `RPC_URL` 可改用其他公开 Polygon 节点。Foundry 在测试进程内执行状态变更。
+筛选脚本通过 PublicNode 读取区块头。fork 通过 Tenderly 的免费 Polygon RPC 读取历史状态。此前在区块 98215913 上测试时，PublicNode 读取历史账户状态返回了 HTTP 403。设置 `RPC_URL` 可改用其他公开 Polygon 节点。Foundry 在测试进程内执行状态变更。
 
 ## 验证过程
 
-1. 按 24 小时成交量降序，从 Gamma 读取一页共 50 个开放事件（PF-14、PF-18）。取第一个非增补型的 CTF 负风险事件，要求有三至八个编号连续的问题，且每个问题都接受下单。保存事件 ID、市场 ID、各个问题、代币 ID，以及已最终确认的 Polygon 区块。两个数据源的时间戳各自独立。
+1. 按 24 小时成交量降序，从 Gamma 读取一页共 50 个开放事件（PF-14、PF-18）。取第一个非增补型的 CTF 负风险事件，要求有三至八个编号连续的问题，且每个问题都接受下单。如果某个问题的代币 ID 无法解码为恰有两个元素的数组，就跳过该事件，继续检查下一个。保存事件 ID、市场 ID、各个问题、代币 ID，以及已最终确认的 Polygon 区块。两个数据源的时间戳各自独立。
 2. 在保存的区块上创建本地 fork，核对区块哈希。将 Gamma 的问题数和每个问题的条件 ID、YES 代币 ID、NO 代币 ID 与 Neg Risk Adapter 逐项核对（PF-39）。检查所有条件都尚未结算。读取该事件的转换手续费，单位为基点（PF-40）。
 3. 在本地 fork 上以一名 USDC.e 持有人的身份给测试账户转入资金，再通过抵押品入口合约把 USDC.e 包装成 pUSD。通过 CTF 抵押品适配器，为第一个问题拆分 1 pUSD，检查 YES 和 NO 是否都已到账。转换这份 NO，再逐一检查所有 YES、所有 NO 和 pUSD 的余额。
 4. 重新从同一区块开始，为两个问题各拆分 1 pUSD。在一次调用中转换两份 NO，测量持有人收回多少抵押品。CTF 事件涉及的合约地址和 pUSD 流转路径见 [PF-38](../../docs/protocol-facts.md#pf-38)。
 
-## Polygon 区块 98215913 的观测结果
+## Polygon 区块 98218571 的观测结果
 
-2026-11-30 09:02:04 UTC，筛选脚本找到了 “Fed Decision in December?”（Gamma 事件 `770450`）。Gamma 将五个市场都标为 `v1`。固定区块的时间戳为 09:02:31 UTC。此时，CTF Neg Risk Adapter 上五个条件 ID 和十个结果代币 ID 全部与 Gamma 一致。事件结果尚未确定，各条件也都尚未结算。对这个事件调用适配器的 `getFeeBips`，返回 **0 bps**。
+2026-11-30 10:09:01 UTC，筛选脚本找到了“Fed Decision in December?”（Gamma 事件 `770450`）。Gamma 将五个市场都标为 `v1`。固定区块的时间戳为 10:08:58 UTC。此时，CTF Neg Risk Adapter 上五个条件 ID 和十个结果代币 ID 全部与 Gamma 一致。事件结果尚未确定，各条件也都尚未结算。对这个事件调用适配器的 `getFeeBips`，返回 **0 bps**。
 
 | 本地 fork 上的份额和 pUSD | 转换一份 NO | 转换两份 NO |
 |---|---:|---:|
@@ -43,9 +43,9 @@ python3 pick_event.py --event-id 770450 --block 98215913
 
 前两个结果分别是降息至少 50 个基点和恰好降息 25 个基点。其余三个结果分别是利率不变、加息 25 个基点和加息至少 50 个基点。两次运行中，每个结果的 YES 最终余额都恰好是 1,000,000 个最小单位。
 
-![在 Polygon 区块 98215913 的本地 fork 上，两次运行最终都拿到了五个结果各一份 YES。转换一份 NO 退回 0 pUSD，转换两份 NO 退回 1 pUSD。](figures/yes-basket.svg)
+![在 Polygon 区块 98218571 的本地 fork 上，两次运行最终都拿到了五个结果各一份 YES。转换一份 NO 退回 0 pUSD，转换两份 NO 退回 1 pUSD。](figures/yes-basket.svg)
 
-| 区块 98215913 的 gas 用量 | 转换一份 NO | 转换两份 NO |
+| 区块 98218571 的 gas 用量 | 转换一份 NO | 转换两份 NO |
 |---|---:|---:|
 | 拆分调用 | 412,597 | 727,390 |
 | 转换调用 | 879,095 | 809,648 |
@@ -55,7 +55,7 @@ python3 pick_event.py --event-id 770450 --block 98215913
 
 ## 如何解读
 
-拆分得到第一个结果的 YES 和对应的 NO。转换这份 NO，就能补齐其余四个结果的 YES，份额没有损失。这验证了第 8 课为这一事件估价的那篮子份额。要卖掉它，每份仍需有买家，还要支付适用的交易手续费（PF-16）。
+拆分得到第一个结果的 YES 和对应的 NO。转换这份 NO，就能补齐其余四个结果的 YES，份额没有损失。第 8 课为这种篮子估过价，[公开结果](../08-outcome-sum/README.zh.md)中没有列出事件 `770450`。要卖出这五份 YES，每份都要有买家，还要支付适用的交易手续费（PF-16）。
 
 转换两份 NO 的情形解释了为什么会退回抵押品。如果前两个结果之一成真，对应这两个结果的 NO 中有一份兑付。如果其余三个结果之一成真，两份 NO 都兑付。现在拿到 1 pUSD，再持有其余三个结果各一份 YES，无论哪个结果成真，兑付总额都与原来的两份 NO 相同。因此，从两次拆分开始，最后拿到的仍是同样的五份 YES，还收回了第二个 pUSD。
 
@@ -65,12 +65,13 @@ python3 pick_event.py --event-id 770450 --block 98215913
 
 ## 离线检查
 
-安装 Solidity 0.8.30 后，在本课目录下运行以下命令。
+安装 Solidity 0.8.30 后，在本课目录下运行以下命令。舍入测试核对 fork 测试用来判断余额的计算方法。按 1 bp 对 10,001 个最小单位收费，手续费为 1 个单位，持有人得到 10,000 个单位。
 
 ```bash
 python3 -m unittest discover
 ~/.foundry/bin/forge fmt --check
 ~/.foundry/bin/forge build --offline
+~/.foundry/bin/forge test --offline --match-contract FeeRoundingTest -vv
 ```
 
 在本课目录下运行 `python3 figures.py` 重新生成图表。

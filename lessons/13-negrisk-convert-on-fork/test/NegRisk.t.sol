@@ -58,6 +58,16 @@ interface INegRiskCtfCollateralAdapter {
     function convertPositions(bytes32 marketId, uint256 indexSet, uint256 amount) external;
 }
 
+function amountAfterFee(uint256 amount, uint256 feeBips) pure returns (uint256) {
+    return amount - amount * feeBips / 10_000;
+}
+
+contract FeeRoundingTest {
+    function test_FloorsConversionFee() public pure {
+        require(amountAfterFee(10_001, 1) == 10_000, "wrong net amount");
+    }
+}
+
 contract NegRiskTest {
     Vm private constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
@@ -170,7 +180,7 @@ contract NegRiskTest {
         uint256 convertGas = beforeConvert - gasleft();
         vm.stopPrank();
 
-        uint256 afterFee = UNIT - UNIT * feeBips / 10_000;
+        uint256 afterFee = amountAfterFee(UNIT, feeBips);
         for (uint256 i; i < questions.length; ++i) {
             Question memory q = questions[i];
             require(CTF.balanceOf(ACTOR, q.yes) == (i < splitCount ? UNIT : afterFee), "wrong final YES balance");

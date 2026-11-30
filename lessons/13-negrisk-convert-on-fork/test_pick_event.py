@@ -44,6 +44,9 @@ class CandidateTests(unittest.TestCase):
         cases = (
             ("questionID", None),
             ("clobTokenIds", '["invalid", "1"]'),
+            ("clobTokenIds", json.dumps("12")),
+            ("clobTokenIds", json.dumps({"1": "10", "2": "20"})),
+            ("clobTokenIds", '["1", "2", "3"]'),
             ("questionID", "0x" + "ab" * 31 + "03"),
         )
         for field, value in cases:
