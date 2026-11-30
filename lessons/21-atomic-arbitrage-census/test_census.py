@@ -1,6 +1,8 @@
 """Check coverage, pinning and report units without contacting an endpoint."""
 
 from copy import deepcopy
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -13,6 +15,7 @@ def synthetic_block():
     header = {
         "number": "0xa", "hash": "block-a", "parentHash": "block-9",
         "timestamp": "0x1234", "transactions": ["plain", "round-trip"],
+        "logsBloom": "0x1",
     }
     receipts = []
     for i, tx in enumerate(header["transactions"]):
@@ -20,6 +23,7 @@ def synthetic_block():
             "blockNumber": "0xa", "blockHash": "block-a", "transactionIndex": hex(i),
             "transactionHash": tx, "status": "0x1", "from": "sender", "to": "router",
             "gasUsed": "0x5208", "effectiveGasPrice": "0x2", "logs": [],
+            "logsBloom": "0x1" if tx == "round-trip" else "0x0",
         })
     pools = {}
     for i, amounts in enumerate([(100, 0, 0, 200), (0, 200, 105, 0)]):
@@ -37,7 +41,9 @@ def synthetic_block():
 class CensusTest(unittest.TestCase):
     def test_scan_counts_every_receipt_and_charges_only_the_matched_transaction(self):
         header, receipts, pairs = synthetic_block()
-        block = chain.compact_block(10, header, list(reversed(receipts)))
+        with patch.object(chain, "rpc_batch", return_value=[receipts[1]]) as rpc:
+            block = chain.compact_block(10, header, list(reversed(receipts)))
+        rpc.assert_called_once_with([("eth_getTransactionReceipt", ["round-trip"])])
         with patch.object(chain, "get_block", return_value=block), \
              patch.object(chain, "get_pairs", return_value=pairs) as read_pairs:
             report = census.scan(10, 10, offline=True, end_hash="block-a")
@@ -60,9 +66,49 @@ class CensusTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 chain.compact_block(10, header, bad)
 
+    def test_missing_final_swap_rejected_even_with_consecutive_indices(self):
+        header, receipts, _ = synthetic_block()
+        # The block can end with transactions that emit no logs.
+        header["transactions"].append("trailing")
+        receipts.append(dict(receipts[0], transactionIndex="0x2", transactionHash="trailing"))
+        for repeated in (False, True):
+            if repeated:
+                # Repeating a log adds no new bits to its receipt's bloom.
+                receipts[1]["logs"].append(dict(receipts[1]["logs"][-1], logIndex="0x2"))
+            truncated = deepcopy(receipts)
+            truncated[1]["logs"].pop()
+            with self.subTest(repeated=repeated), \
+                 patch.object(chain, "rpc_batch", return_value=[receipts[1]]), \
+                 self.assertRaisesRegex(ValueError, "final log"):
+                chain.compact_block(10, header, truncated)
+
+    def test_final_log_check_requires_receipt_from_same_transaction_and_block(self):
+        header, receipts, _ = synthetic_block()
+        for changes in ({"blockHash": "orphan"}, {"transactionHash": "other"}, {"logs": []}):
+            with self.subTest(changes=changes), \
+                 patch.object(chain, "rpc_batch", return_value=[dict(receipts[1], **changes)]), \
+                 self.assertRaisesRegex(ValueError, "final log"):
+                chain.compact_block(10, header, receipts)
+
+    def test_all_logs_missing_rejected_and_truly_empty_block_accepted(self):
+        header, receipts, _ = synthetic_block()
+        receipts[1]["logs"].clear()
+        with patch.object(chain, "rpc_batch") as rpc:
+            with self.assertRaisesRegex(ValueError, "bloom"):
+                chain.compact_block(10, header, receipts)
+            receipts[1]["logsBloom"] = "0x0"
+            with self.assertRaisesRegex(ValueError, "bloom"):
+                chain.compact_block(10, header, receipts)
+            header["logsBloom"] = "0x0"
+            self.assertEqual(len(chain.compact_block(10, header, receipts)["receipts"]), 2)
+            header["transactions"] = []
+            self.assertEqual(chain.compact_block(10, header, [])["receipts"], [])
+        rpc.assert_not_called()
+
     def test_wrong_end_hash_and_broken_parent_link_rejected(self):
         header, receipts, pairs = synthetic_block()
-        first = chain.compact_block(10, header, receipts)
+        with patch.object(chain, "rpc_batch", return_value=[receipts[1]]):
+            first = chain.compact_block(10, header, receipts)
         wrong_parent = dict(first, number=11, parentHash="another block")
         with patch.object(chain, "get_block", return_value=first), self.assertRaises(ValueError):
             census.scan(10, 10, end_hash="another block")
@@ -81,6 +127,47 @@ class CensusTest(unittest.TestCase):
         self.assertEqual(report["gross_by_start_token"][census.WETH]["total_raw"], 11)
         self.assertEqual(report["total_execution_fee_wei"], 3)
         self.assertIsNone(census.summarize([])["median_gross_weth"])
+
+
+class CacheReorgTest(unittest.TestCase):
+    def test_online_scan_refreshes_replaced_block_with_or_without_end_pin(self):
+        for end_hash in (None, "replacement"):
+            with self.subTest(end_hash=end_hash), tempfile.TemporaryDirectory() as directory:
+                header = {
+                    "number": "0xb", "hash": "original", "parentHash": "block-a",
+                    "timestamp": "0x1234", "transactions": [], "logsBloom": "0x0",
+                }
+                receipts = []
+                replies = {"eth_getBlockByNumber": header, "eth_getBlockReceipts": receipts}
+
+                def reply(calls):
+                    return [replies[method] for method, _ in calls]
+
+                with patch.object(chain, "DATA", Path(directory)), \
+                     patch.object(chain, "rpc_batch", side_effect=reply) as rpc:
+                    original = census.scan(11, 11)
+                    self.assertEqual(original["last_block"]["hash"], "original")
+                    header.update(hash="replacement", transactions=["plain"])
+                    receipts.append({
+                        "blockNumber": "0xb", "blockHash": "replacement", "transactionIndex": "0x0",
+                        "transactionHash": "plain", "status": "0x1", "from": "sender", "to": "router",
+                        "gasUsed": "0x5208", "effectiveGasPrice": "0x2", "logs": [], "logsBloom": "0x0",
+                    })
+                    refreshed = census.scan(11, 11, end_hash=end_hash)
+                    self.assertEqual(refreshed["last_block"]["hash"], "replacement")
+                    self.assertEqual(refreshed["receipts"], 1)
+                    rpc.reset_mock()
+                    self.assertEqual(census.scan(11, 11), refreshed)
+                    rpc.assert_called_once_with([("eth_getBlockByNumber", ["0xb", False])])
+                    rpc.reset_mock()
+                    self.assertEqual(census.scan(11, 11, offline=True, end_hash="replacement"), refreshed)
+                    rpc.assert_not_called()
+
+    def test_legacy_receipts_cannot_bypass_log_checks_offline(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(chain, "DATA", Path(directory)):
+            chain.save_cache(Path(directory) / "block-11.json.gz", {"hash": "unchecked"})
+            with self.assertRaises(FileNotFoundError):
+                chain.get_block(11, offline=True)
 
 
 if __name__ == "__main__":

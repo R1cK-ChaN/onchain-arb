@@ -107,6 +107,8 @@ def compact_block(height, header, receipts):
         raise ValueError(f"incomplete or duplicate transaction list at {height}")
     kept = []
     next_log = 0
+    block_bloom = 0
+    last_logging_receipt = None
     ordered = sorted(receipts, key=lambda r: int(r["transactionIndex"], 16))
     for index, receipt in enumerate(ordered):
         if (
@@ -120,6 +122,12 @@ def compact_block(height, header, receipts):
                   "gasUsed", "effectiveGasPrice")
         item = {key: receipt[key] for key in fields}
         item["logs"] = []
+        bloom = int(receipt["logsBloom"], 16)
+        if bool(bloom) != bool(receipt["logs"]):
+            raise ValueError(f"receipt bloom disagrees with logs at {height}, index {index}")
+        block_bloom |= bloom
+        if bloom:
+            last_logging_receipt = receipt
         for log in receipt["logs"]:
             if (
                 log.get("removed", False)
@@ -134,6 +142,21 @@ def compact_block(height, header, receipts):
             if log["topics"] and log["topics"][0].lower() in SWAP_TOPICS:
                 item["logs"].append({k: log[k] for k in ("address", "topics", "data", "logIndex")})
         kept.append(item)
+    if block_bloom != int(header["logsBloom"], 16):
+        raise ValueError(f"receipt blooms disagree with the block bloom at {height}")
+    if last_logging_receipt:
+        # Consecutive log indices alone cannot reveal a missing suffix (PF-179).
+        tx_hash = last_logging_receipt["transactionHash"]
+        reference, = rpc_batch([("eth_getTransactionReceipt", [tx_hash])])
+        if (
+            not reference
+            or any(reference.get(key) != last_logging_receipt[key] for key in (
+                "blockHash", "blockNumber", "transactionHash", "transactionIndex"
+            ))
+            or not reference.get("logs")
+            or int(reference["logs"][-1]["logIndex"], 16) != next_log - 1
+        ):
+            raise ValueError(f"final log does not match the separate receipt at {height}")
     return {
         "number": height, "hash": block_hash, "parentHash": header["parentHash"],
         "timestamp": int(header["timestamp"], 16), "receipts": kept,
@@ -141,15 +164,24 @@ def compact_block(height, header, receipts):
 
 
 def get_block(height, offline=False):
-    path = DATA / f"block-{height}.json.gz"
-    if path.exists():
-        return read_cache(path)
+    # Earlier snapshots discarded the logs needed to check for a missing suffix.
+    path = DATA / "blocks-v2" / f"block-{height}.json.gz"
     if offline:
-        raise FileNotFoundError(f"no cached receipts for block {height}")
-    header, receipts = rpc_batch([
-        ("eth_getBlockByNumber", [hex(height), False]),
-        ("eth_getBlockReceipts", [hex(height)]),
-    ])
+        if not path.exists():
+            raise FileNotFoundError(f"no checked receipt cache for block {height}; run online first")
+        return read_cache(path)
+    read_header = ("eth_getBlockByNumber", [hex(height), False])
+    read_receipts = ("eth_getBlockReceipts", [hex(height)])
+    if path.exists():
+        header, = rpc_batch([read_header])
+        if not header or int(header["number"], 16) != height:
+            raise ValueError(f"missing header at {height}")
+        cached = read_cache(path)
+        if cached["hash"] == header["hash"]:
+            return cached
+        receipts, = rpc_batch([read_receipts])
+    else:
+        header, receipts = rpc_batch([read_header, read_receipts])
     block = compact_block(height, header, receipts)
     save_cache(path, block)
     return block

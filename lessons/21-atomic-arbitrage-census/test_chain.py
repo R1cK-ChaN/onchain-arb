@@ -42,6 +42,28 @@ class RpcTests(unittest.TestCase):
 
 
 class MetadataTests(unittest.TestCase):
+    def test_successful_getters_preserve_token0_token1_order(self):
+        pool = "0x" + "12" * 20
+        block_hash = "0x" + "34" * 32
+        target = int(pool, 16)
+        # aggregate3 with token0() followed by token1() on the same pool.
+        call_words = (
+            32, 2, 64, 224,
+            target, 1, 96, 4, 0x0DFE1681 << 224,
+            target, 1, 96, 4, 0xD21220A7 << 224,
+        )
+        calldata = "0x82ad56cb" + "".join(f"{word:064x}" for word in call_words)
+        # Both getters succeeded and returned distinct addresses, 7 and 11.
+        reply_words = (32, 2, 64, 192, 1, 64, 32, 7, 1, 64, 32, 11)
+        reply = "0x" + "".join(f"{word:064x}" for word in reply_words)
+        with tempfile.TemporaryDirectory() as directory, patch.object(chain, "DATA", Path(directory)):
+            with patch.object(chain, "rpc_batch", return_value=[reply]) as rpc:
+                pairs = chain.get_pairs(1, block_hash, {pool})
+        state = {"blockHash": block_hash, "requireCanonical": True}
+        expected_call = {"to": chain.MULTICALL3, "data": calldata}
+        rpc.assert_called_once_with([("eth_call", [expected_call, state])], chain.STATE_URL)
+        self.assertEqual(pairs[pool], (f"0x{7:040x}", f"0x{11:040x}"))
+
     def test_getter_revert_is_cached_but_transport_failure_is_retryable(self):
         pool = "0x" + "12" * 20
         block_hash = "0x" + "34" * 32
