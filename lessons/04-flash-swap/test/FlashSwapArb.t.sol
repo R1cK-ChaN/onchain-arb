@@ -63,6 +63,7 @@ contract FlashSwapArbTest {
     // PF-1, PF-3
     address private constant USDC = 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48;
     address private constant WETH = 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2;
+    // PF-103: the USDC/WETH pairs on Uniswap V2 and SushiSwap V2.
     IPair private constant UNI = IPair(0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc);
     IPair private constant SUSHI = IPair(0x397FF1542f962076d0BFE58eA045FfA2d347ACa0);
 
@@ -161,7 +162,7 @@ contract FlashSwapArbTest {
         emit log_named_decimal_uint("WETH back for a 1 WETH repayment", wouldComeBack, 18);
     }
 
-    function test_ExactRepaymentRevertsAndPreservesReserves() public {
+    function test_BreakEvenRoundTripRevertsAndPreservesReserves() public {
         _whaleSellsIntoSushi();
         // On this fork the WETH paid for one micro-USDC buys that same unit back.
         (uint256 usdc, uint256 weth) = _reserves(SUSHI);
@@ -204,6 +205,19 @@ contract FlashSwapArbTest {
         bytes memory data = abi.encode(SUSHI, WETH, USDC, uint256(1 ether), address(this));
         vm.expectRevert(abi.encodeWithSelector(FlashSwapArb.Unauthorized.selector));
         arb.uniswapV2Call(address(arb), 1, 0, data);
+    }
+
+    function test_FormerPairCallbackRevertsAfterSuccessfulSwap() public {
+        _whaleSellsIntoSushi();
+        (uint256 usdc, uint256 weth) = _reserves(UNI);
+        uint256 usdcOut = V2Math.amountOut(1 ether, weth, usdc);
+        bytes memory data = abi.encode(SUSHI, WETH, USDC, uint256(1 ether), TRADER);
+        vm.prank(TRADER);
+        arb.flashRoundTrip(UNI, SUSHI, WETH, 1 ether);
+
+        vm.expectRevert(abi.encodeWithSelector(FlashSwapArb.Unauthorized.selector));
+        vm.prank(address(UNI));
+        arb.uniswapV2Call(address(arb), usdcOut, 0, data);
     }
 
     function test_ActivePairWithWrongSenderReverts() public {

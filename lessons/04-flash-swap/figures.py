@@ -23,7 +23,7 @@ def render():
   <text x="304" y="{label_y}" text-anchor="end">{gas:,}</text>
   <rect x="16" y="{label_y + 7}" width="{width:.2f}" height="11" fill="#307da2"/>''')
     bars = "\n".join(rows)
-    title = "Same gross profit on both routes"
+    title = "Gas per call by funding method"
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 280"
      role="img" aria-labelledby="title desc" font-family="Roboto, sans-serif" font-size="14"
      color="#1f2328" fill="currentColor">

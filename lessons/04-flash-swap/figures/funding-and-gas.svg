@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 280"
      role="img" aria-labelledby="title desc" font-family="Roboto, sans-serif" font-size="14"
      color="#1f2328" fill="currentColor">
-  <title id="title">Same gross profit on both routes</title>
+  <title id="title">Gas per call by funding method</title>
   <desc id="desc">On the recorded fork both routes earn the same WETH before gas. The bars show gas measured around each contract call.</desc>
   <style>
     @media (prefers-color-scheme: dark) {
@@ -10,7 +10,7 @@
     }
   </style>
   <rect class="paper" width="320" height="280" fill="white"/>
-  <text x="16" y="27" font-size="18" font-weight="bold">Same gross profit on both routes</text>
+  <text x="16" y="27" font-size="18" font-weight="bold">Gas per call by funding method</text>
   <text x="16" y="49">Fork of block 26527219</text>
   <text x="16" y="80">Profit before gas on either trade</text>
   <text x="16" y="104" font-size="20" font-weight="bold">0.320952741832085754 WETH</text>

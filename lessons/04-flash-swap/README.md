@@ -35,8 +35,9 @@ free public RPC endpoint and executes all swaps and reverts locally. Set
    reserves with the flash run.
 4. Exercise the repayment and callback checks separately. The trading contract
    reverts on a loss or an exact break-even. A separate borrower repays too
-   little and then tries again in full. The trading contract also rejects an
-   idle callback and an active pair that passes the wrong `sender`.
+   little and then tries again in full. The trading contract rejects a callback
+   before its first swap and one from the former lending pair after a successful
+   swap. During a swap, it rejects an active pair that passes the wrong `sender`.
 
 The funding paths are in [FlashSwapArb.sol](src/FlashSwapArb.sol) and
 [FundedRoundTrip.sol](test/FundedRoundTrip.sol). The pool rules are in the
@@ -55,7 +56,7 @@ Both runs started from the same pool reserves after the local sale of 5 WETH.
 | Trader's WETH gain before gas | 0.320952741832085754 | 0.320952741832085754 |
 | Gas measured around the call | 148,634 | 247,339 |
 
-![At block 26527219 both routes earned the same WETH before gas. The self-funded call used 148,634 gas and the flash call used 247,339.](figures/funding-and-gas.svg)
+![After the simulated sale of 5 WETH on a local fork of block 26527219, the self-funded call used 148,634 gas and the flash swap call used 247,339 gas. Both earned the same WETH before gas.](figures/funding-and-gas.svg)
 
 Before the local sale, the USDC borrowed against a 1 WETH repayment
 would have sold for only 0.978646505254588776 WETH. That call reverted.
@@ -78,7 +79,7 @@ route. The sizing tests verify the maximum gross profit in whole wei for
 these two recorded states using an independent upper bound.
 
 At block 26527219 the flash call used 98,705 more gas in this comparison.
-The original tests at block 26499359 gave a difference of 91,067 gas.
+The original tests recorded a difference of 91,067 gas at block 26499359.
 In the new test both timers surround the contract call. The funded trader
 starts with WETH and an approval, and the setup touches different balances
 and storage before each timer starts.
@@ -86,7 +87,8 @@ and storage before each timer starts.
 ## What this lesson cannot tell
 
 The test did not measure fees on standalone transaction receipts, isolate the
-gas cost of the callback, supply a gas payer, or test transaction placement.
+gas cost of the callback, supply a gas payer, or test whether a transaction
+would be included in a block or where in the block it would execute.
 The sizing rule checks two nearby quotes and has no general optimality
 guarantee. The contract trusts the pools passed to it. The callback checks
 the active pair and the original swap caller (PF-9). The repayment test used
