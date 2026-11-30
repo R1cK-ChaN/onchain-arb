@@ -103,6 +103,8 @@ Ranking the 3,064 three-pool cycles with a rate above 1:
 | Of the 41, quietest pool changed within a day | 0 |
 | Of the 41, quietest pool still for 30 days or more | 20 |
 
+![At block 26,503,367, the three-pool cycle with the largest predicted profit ranked 428th of 3,064 by zero-size rate. The 41 predicted to cover gas had a median rate rank of 1,758. None covered gas on the fork.](figures/rate-ranks.svg)
+
 The 41 are not 41 separate chances. Most come in twos and fours that differ
 only in which WETH pool is used, and the two largest, 207 USDC each, share
 the pool that makes them look profitable.
@@ -184,6 +186,8 @@ WETH amounts in wei as decimal strings. `CANDIDATES` sets another path and
 `RPC_URL` another endpoint.
 
 ## Offline checks
+
+Regenerate the figure with `python3 lessons/11-three-hop-cycles/figures.py`.
 
 ```bash
 python3 -m unittest discover -s lessons/11-three-hop-cycles

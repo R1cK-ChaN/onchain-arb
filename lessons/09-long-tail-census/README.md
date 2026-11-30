@@ -75,6 +75,8 @@ How long the two pools had stood as they were:
 | Under 30 days | 254 | 6 |
 | 30 days or more | 266 | 22 |
 
+![At block 26,499,575, none of the 186 pairs with a predicted gain less than a day old covered gas. Of the 28 that covered gas, 22 had been unchanged for at least 30 days.](figures/gains-by-age.svg)
+
 The three largest by the formula:
 
 | Token | WETH in SushiSwap pool | WETH in Uniswap pool | Gain after gas | Standing |
@@ -128,6 +130,8 @@ not show.
 - **The price of position.** Gas is the only cost counted (lesson 5).
 
 ## Offline checks
+
+Regenerate the figure with `python3 lessons/09-long-tail-census/figures.py`.
 
 ```bash
 python3 -m unittest discover -s lessons/09-long-tail-census

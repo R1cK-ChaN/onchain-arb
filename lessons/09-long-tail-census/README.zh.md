@@ -63,6 +63,8 @@ python3 lessons/09-long-tail-census/census.py --block 26499575
 | 不到 30 天 | 254 | 6 |
 | 30 天及以上 | 266 | 22 |
 
+![在区块 26499575，过去一天内有池子变动的 186 个账面盈利池对，扣除 gas 后都没有收益。扣费后仍有账面收益的 28 个池对中，22 个的两个池子都至少 30 天没变动。](figures/gains-by-age.svg)
+
 按公式计算，收益最高的是下表中的三个池对。
 
 | 代币 | SushiSwap 池子中的 WETH | Uniswap 池子中的 WETH | 扣除 gas 后的收益 | 价差持续时间 |
@@ -90,6 +92,8 @@ python3 lessons/09-long-tail-census/census.py --block 26499575
 - **争取交易排序位置的成本。** 本课只计入 gas 费用（第 5 课）。
 
 ## 离线检查
+
+运行 `python3 lessons/09-long-tail-census/figures.py` 可重新生成图表。
 
 ```bash
 python3 -m unittest discover -s lessons/09-long-tail-census

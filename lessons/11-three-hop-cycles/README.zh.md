@@ -66,6 +66,8 @@ python3 lessons/11-three-hop-cycles/cycles.py --save lessons/11-three-hop-cycles
 | 这 41 个环中，连最久未变动的池子也在一天内变动过的环数 | 0 |
 | 这 41 个环中，最久未变动的池子已静止至少 30 天的环数 | 20 |
 
+![在区块 26503367，按投入量趋于零时的兑换率排序，预测利润最高的三池环在 3064 个环中排第 428。预计能覆盖 gas 的 41 个环的排名中位数是 1758，实际在 fork 上没有一个能覆盖 gas。](figures/rate-ranks.svg)
+
 这 41 个环不能算作 41 个独立的机会。多数环两个或四个为一组，同组的环只有所用的 WETH 池子不同。利润最高的两个环各有 207 USDC，两个环看起来能盈利，都靠同一个池子。
 
 本地 fork 上的结果如下。
@@ -116,6 +118,8 @@ python3 lessons/11-three-hop-cycles/cycles.py --save lessons/11-three-hop-cycles
 文件按顺序记录每个环的三个池子、池子之间的两种代币，以及用十进制字符串表示的 WETH 数量（单位为 wei）。用 `CANDIDATES` 可以指定其他文件路径，用 `RPC_URL` 可以指定其他 RPC 节点。
 
 ## 离线检查
+
+运行 `python3 lessons/11-three-hop-cycles/figures.py` 可重新生成图表。
 
 ```bash
 python3 -m unittest discover -s lessons/11-three-hop-cycles

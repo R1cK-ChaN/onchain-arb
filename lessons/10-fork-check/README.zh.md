@@ -53,6 +53,8 @@ python3 lessons/09-long-tail-census/census.py --save lessons/10-fork-check/data/
 | 买入回滚 | 21 | 2.320832 | 没有发生交易 |
 | 卖出回滚 | 2 | 0.120121 | 没有发生交易 |
 
+![在区块 26499575 的本地 fork 上，28 个候选池对中有 21 个在买入时回滚，2 个在卖出时回滚。其余 5 个完成了往返，但还没扣 gas 就已亏损 WETH。](figures/round-trip-outcomes.svg)
+
 各池对未能获利的原因如下。
 
 | | 池对数 |
@@ -91,3 +93,7 @@ python3 lessons/09-long-tail-census/census.py --save lessons/10-fork-check/data/
 ```
 
 `inputs` 和 `predicted` 都是以 wei 为单位的 WETH 数量，用十进制字符串表示。`CANDIDATES` 可以指定其他文件路径，`RPC_URL` 可以指定其他节点。
+
+## 离线检查
+
+运行 `python3 lessons/10-fork-check/figures.py` 可重新生成图表，再用 `python3 -m unittest discover -s lessons/10-fork-check` 核对生成结果。

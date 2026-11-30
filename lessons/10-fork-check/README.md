@@ -73,6 +73,8 @@ All 28 candidates matched the census.
 | The buy reverts | 21 | 2.320832 | nothing happens |
 | The sell reverts | 2 | 0.120121 | nothing happens |
 
+![On the fork of block 26,499,575, 21 buys and 2 sells reverted. The other 5 of the 28 candidate pairs completed the round trip and lost WETH before gas.](figures/round-trip-outcomes.svg)
+
 What stopped each one:
 
 | | Pairs |
@@ -136,3 +138,7 @@ What stopped each one:
 
 `inputs` and `predicted` are WETH amounts in wei, as decimal strings.
 `CANDIDATES` sets another path and `RPC_URL` another endpoint.
+
+## Offline checks
+
+Regenerate the figure with `python3 lessons/10-fork-check/figures.py` and check it with `python3 -m unittest discover -s lessons/10-fork-check`.
