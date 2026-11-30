@@ -848,6 +848,37 @@ See also PF-82, PF-134.
 - **Source:** Geth v1.16.5 [log indexing](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/types/receipt.go#L353-L375) and [bloom construction](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/types/bloom9.go#L99-L125), and the Ethereum execution API [receipt schema](https://github.com/ethereum/execution-apis/blob/main/src/schemas/receipt.yaml).
 - **Checked:** 2026-11-30
 
+### PF-187
+
+Uniswap's Ethereum deployment and Circle's mainnet list identify the WETH
+and native USDC in PF-1. Their tier-500 pool and QuoterV2 are in PF-55.
+For that pool, the price in PF-56 is in raw WETH per raw USDC.
+QuoterV2's `quoteExactOutputSingle` reports how much input the pool needs
+to deliver a specified output. With a zero price limit it checks that the
+swap delivers that whole output. Both this quote and the exact-input quote
+in PF-59 use the pool's fee and liquidity at the queried state.
+EIP-1898 lets `eth_call` identify that state by block hash. Setting
+`requireCanonical` to true asks the node to reject a noncanonical block.
+
+- **Source:** [Uniswap Ethereum deployments](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments),
+  [Circle USDC deployments](https://developers.circle.com/stablecoins/usdc-contract-addresses),
+  [QuoterV2](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/lens/QuoterV2.sol)
+  and [EIP-1898](https://eips.ethereum.org/EIPS/eip-1898).
+  At Ethereum block 26525855, the factory returned the PF-55 pool. Buying
+  exactly 0.1 WETH there quoted 167.812340 USDC.
+- **Checked:** 2026-11-30
+
+### PF-200
+
+A chain reorganization can replace a block with another at the same height.
+An `eth_call` can select the state of a specific block by passing its
+`blockHash` in the block parameter. With `requireCanonical: true`, the node
+should return an error if that hash is outside its canonical chain at the
+time of the call.
+
+- **Source:** [EIP-1898](https://eips.ethereum.org/EIPS/eip-1898#specification).
+- **Checked:** 2026-11-30
+
 ## Binance
 
 These entries are about Binance's public spot market data, which needs no
@@ -886,39 +917,6 @@ See also PF-19.
   Lesson 22 checked both timestamps on 3,599 consecutive one-second candles
   per symbol for ETHUSDC and ETHUSDT, opening 2026-11-30 08:26:58 through
   09:26:56 UTC.
-- **Checked:** 2026-11-30
-
-### PF-200
-
-A chain reorganization can replace a block with another at the same height.
-An `eth_call` can select the state of a specific block by passing its
-`blockHash` in the block parameter. With `requireCanonical: true`, the node
-should return an error if that hash is outside its canonical chain at the
-time of the call.
-
-- **Source:** [EIP-1898](https://eips.ethereum.org/EIPS/eip-1898#specification).
-- **Checked:** 2026-11-30
-
-## Ethereum mainnet
-
-### PF-187
-
-Uniswap's Ethereum deployment and Circle's mainnet list identify the WETH
-and native USDC in PF-1. Their tier-500 pool and QuoterV2 are in PF-55.
-For that pool, the price in PF-56 is in raw WETH per raw USDC.
-QuoterV2's `quoteExactOutputSingle` reports how much input the pool needs
-to deliver a specified output. With a zero price limit it checks that the
-swap delivers that whole output. Both this quote and the exact-input quote
-in PF-59 use the pool's fee and liquidity at the queried state.
-EIP-1898 lets `eth_call` identify that state by block hash. Setting
-`requireCanonical` to true asks the node to reject a noncanonical block.
-
-- **Source:** [Uniswap Ethereum deployments](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments),
-  [Circle USDC deployments](https://developers.circle.com/stablecoins/usdc-contract-addresses),
-  [QuoterV2](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/lens/QuoterV2.sol)
-  and [EIP-1898](https://eips.ethereum.org/EIPS/eip-1898).
-  At Ethereum block 26525855, the factory returned the PF-55 pool. Buying
-  exactly 0.1 WETH there quoted 167.812340 USDC.
 - **Checked:** 2026-11-30
 
 ## Polymarket
