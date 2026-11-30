@@ -8,7 +8,8 @@ for every market at every poll,
 - what one YES plus one NO costs at the best asks, against 1 pUSD,
 - what one YES plus one NO sells for at the best bids, against 1 pUSD,
 - whether the NO book is the YES book seen from the other side (PF-15), and
-- what a taker would pay in fees to buy both (PF-16).
+- the quoted cost, including estimated fees, of buying 100 pairs when the
+  best asks show enough shares and the fee rate is known (PF-16).
 
 Read-only: `GET /markets` on the Gamma API and `POST /books` on the CLOB API
 (PF-14). No account, no key, no order. Protocol facts are cited by id from
@@ -21,7 +22,7 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 GAMMA_URL = "https://gamma-api.polymarket.com"
 CLOB_URL = "https://clob.polymarket.com"
@@ -38,10 +39,11 @@ REFERENCE_PAIRS = 100 * MICRO  # the published fee table also uses 100 shares
 
 def to_micro(text):
     """A decimal string from the API as an exact integer count of millionths."""
-    scaled = Decimal(text) * MICRO
-    if scaled != scaled.to_integral_value():
+    numerator, denominator = Decimal(text).as_integer_ratio()
+    units, remainder = divmod(numerator * MICRO, denominator)
+    if remainder:
         raise ValueError(f"{text} is finer than one millionth")
-    return int(scaled)
+    return units
 
 
 def levels(side):
@@ -69,24 +71,27 @@ def mirror_differences(yes, no):
 def measure(yes, no):
     """Best prices of both books and what a YES + NO pair costs and sells for.
 
-    Returns None when either book has an empty side. Amounts are in millionths
-    of a pUSD per share; `pair_size` is in millionths of a share.
+    An unavailable side has no quote. Returns None when neither sum exists.
+    Prices are in millionths of a pUSD per share. The pair size is the depth
+    at the two best asks, in millionths of a share.
     """
     yes_bids, yes_asks = levels(yes["bids"]), levels(yes["asks"])
     no_bids, no_asks = levels(no["bids"]), levels(no["asks"])
-    if not (yes_bids and yes_asks and no_bids and no_asks):
+    has_asks = bool(yes_asks and no_asks)
+    has_bids = bool(yes_bids and no_bids)
+    if not (has_asks or has_bids):
         return None
-    yes_bid, yes_ask = max(yes_bids), min(yes_asks)
-    no_bid, no_ask = max(no_bids), min(no_asks)
+    yes_bid, yes_ask = max(yes_bids, default=None), min(yes_asks, default=None)
+    no_bid, no_ask = max(no_bids, default=None), min(no_asks, default=None)
     return {
         "yes_bid": yes_bid,
         "yes_ask": yes_ask,
         "no_bid": no_bid,
         "no_ask": no_ask,
-        "yes_spread": yes_ask - yes_bid,
-        "ask_sum": yes_ask + no_ask,
-        "bid_sum": yes_bid + no_bid,
-        "pair_size": min(yes_asks[yes_ask], no_asks[no_ask]),
+        "yes_spread": yes_ask - yes_bid if yes_asks and yes_bids else None,
+        "ask_sum": yes_ask + no_ask if has_asks else None,
+        "bid_sum": yes_bid + no_bid if has_bids else None,
+        "pair_size": min(yes_asks[yes_ask], no_asks[no_ask]) if has_asks else None,
     }
 
 
@@ -113,7 +118,7 @@ def fetch_json(url, payload=None):
     for attempt in range(4):
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
-                return json.load(response)
+                return json.load(response, parse_float=Decimal)
         except (urllib.error.URLError, TimeoutError) as error:
             if attempt == 3:
                 raise RuntimeError(f"{url} failed: {error}") from None
@@ -122,12 +127,20 @@ def fetch_json(url, payload=None):
 
 def fee_rate(market):
     """The market's taker fee rate in millionths, or None if it cannot be applied."""
-    schedule = market.get("feeSchedule")
-    if not market.get("feesEnabled") or not schedule:
+    enabled = market.get("feesEnabled")
+    if enabled is False:
         return 0
-    if schedule.get("exponent") != 1:
-        return None  # PF-16 covers the published formula only
-    return to_micro(str(schedule["rate"]))
+    schedule = market.get("feeSchedule")
+    if enabled is not True or not isinstance(schedule, dict):
+        return None
+    exponent = schedule.get("exponent")
+    if isinstance(exponent, bool) or exponent != 1:
+        return None
+    try:
+        rate = to_micro(str(schedule.get("rate")))
+    except (InvalidOperation, ValueError, OverflowError):
+        return None
+    return rate if rate >= 0 else None
 
 
 def pick_markets(count):
@@ -140,10 +153,13 @@ def pick_markets(count):
     for market in listed:
         if not (market.get("enableOrderBook") and market.get("acceptingOrders")):
             continue
-        if market.get("version") == "v2":
+        version = market.get("version")
+        if version == "v2":
             ids = market.get("positionIds") or []
-        else:
+        elif version == "v1":
             ids = json.loads(market.get("clobTokenIds") or "[]")
+        else:
+            continue
         if len(ids) != 2:
             continue
         markets.append(
@@ -170,7 +186,9 @@ def observe(markets, polls, interval):
         books = {book["asset_id"]: book for book in fetch_json(f"{CLOB_URL}/books", request)}
         for market in markets:
             yes, no = books.get(market["yes"]), books.get(market["no"])
-            if yes is None or no is None:
+            if any(
+                not book or not book.get("timestamp") or not book.get("hash") for book in (yes, no)
+            ):
                 skipped["missing"] += 1
                 continue
             # The two views are compared only as one state of the book: the
@@ -183,7 +201,7 @@ def observe(markets, polls, interval):
                 skipped["empty_side"] += 1
                 continue
             result["market"] = market
-            result["state"] = (yes["timestamp"], yes["hash"])
+            result["state"] = (yes["timestamp"], yes["hash"], no["hash"])
             result["differences"] = mirror_differences(yes, no)
             measurements.append(result)
         if poll + 1 < polls:
@@ -192,13 +210,15 @@ def observe(markets, polls, interval):
 
 
 def pusd(amount, places=4):
+    if amount is None:
+        return "–"
     return f"{amount / MICRO:,.{places}f}"
 
 
-def spread_line(values):
+def spread_line(values, places=4):
     return (
-        f"median {pusd(quantile(values, 0.5))}   90% {pusd(quantile(values, 0.9))}"
-        f"   max {pusd(max(values))}"
+        f"median {pusd(quantile(values, 0.5), places)}   90% {pusd(quantile(values, 0.9), places)}"
+        f"   max {pusd(max(values), places)}"
     )
 
 
@@ -206,12 +226,12 @@ def report(markets, measurements, skipped, polls):
     total = len(markets) * polls
     states = {(m["market"]["condition"], m["state"]) for m in measurements}
     print(f"  pairs of books requested       {total:6d}")
-    print(f"  not returned                   {skipped['missing']:6d}")
+    print(f"  book or state ID missing       {skipped['missing']:6d}")
     print(f"  two views at different states  {skipped['different_state']:6d}")
-    print(f"  a side of the book was empty   {skipped['empty_side']:6d}")
+    print(f"  neither pair quote available   {skipped['empty_side']:6d}")
     print(
         f"  measured                       {len(measurements):6d}"
-        f"  ({len(states)} distinct book states)"
+        f"  ({len(states)} distinct pair states)"
     )
     print()
     if not measurements:
@@ -231,18 +251,21 @@ def report(markets, measurements, skipped, polls):
         )
     print()
 
-    below = [m for m in measurements if m["ask_sum"] < MICRO]
-    above = [m for m in measurements if m["bid_sum"] > MICRO]
+    asks = [m for m in measurements if m["ask_sum"] is not None]
+    bids = [m for m in measurements if m["bid_sum"] is not None]
+    both = [m for m in asks if m["bid_sum"] is not None]
+    below = [m for m in asks if m["ask_sum"] < MICRO]
+    above = [m for m in bids if m["bid_sum"] > MICRO]
     as_spread = sum(
-        1
-        for m in measurements
-        if m["ask_sum"] - MICRO == m["yes_spread"] == MICRO - m["bid_sum"]
+        m["ask_sum"] - MICRO == m["yes_spread"] == MICRO - m["bid_sum"]
+        for m in both
     )
     print("one YES + one NO against the 1 pUSD they merge into")
-    print(f"  bought at the best asks for less than 1 pUSD   {len(below)} of {count}")
-    print(f"  sold at the best bids for more than 1 pUSD     {len(above)} of {count}")
-    print(f"  both sums miss 1 by exactly the YES spread     {as_spread} of {count}")
-    print(f"  asks sum to 1 plus: {spread_line([m['ask_sum'] - MICRO for m in measurements])} pUSD")
+    print(f"  quoted at the best asks for less than 1 pUSD   {len(below)} of {len(asks)}")
+    print(f"  quoted at the best bids for more than 1 pUSD   {len(above)} of {len(bids)}")
+    print(f"  both sums miss 1 by exactly the YES spread     {as_spread} of {len(both)}")
+    if asks:
+        print(f"  asks sum to 1 plus: {spread_line([m['ask_sum'] - MICRO for m in asks])} pUSD")
     for m in below + above:
         print(
             f"  ! {m['market']['question'][:50]}: asks {pusd(m['ask_sum'])},"
@@ -250,24 +273,28 @@ def report(markets, measurements, skipped, polls):
         )
     print()
 
-    priced = [m for m in measurements if m["market"]["rate"] is not None]
-    over = [REFERENCE_PAIRS * (m["ask_sum"] - MICRO) // MICRO for m in priced]
-    fees = [
-        taker_fee(REFERENCE_PAIRS, m["yes_ask"], m["market"]["rate"])
-        + taker_fee(REFERENCE_PAIRS, m["no_ask"], m["market"]["rate"])
-        for m in priced
-    ]
-    loss = [a + b for a, b in zip(over, fees)]
+    deep = [m for m in asks if m["pair_size"] >= REFERENCE_PAIRS]
+    priced = [m for m in deep if m["market"]["rate"] is not None]
     pairs = REFERENCE_PAIRS // MICRO
-    print(f"buying {pairs} YES + {pairs} NO as a taker and merging them into {pairs} pUSD")
-    print(f"  paid above {pairs} pUSD   {spread_line(over)} pUSD")
-    print(f"  taker fees            {spread_line(fees)} pUSD")
-    print(f"  loss, before gas      {spread_line(loss)} pUSD")
-    print(f"  smallest loss         {pusd(min(loss))} pUSD")
-    deep = sum(1 for m in priced if m["pair_size"] >= REFERENCE_PAIRS)
-    print(f"  both best asks hold that many shares in {deep} of {len(priced)} pairs")
-    if len(priced) < count:
-        print(f"  ({count - len(priced)} pairs left out: fee schedule not covered by PF-16)")
+    print(f"quoted cost to buy {pairs} YES + {pairs} NO and merge into {pairs} pUSD")
+    print(f"  both best asks hold {pairs} shares in {len(deep)} of {len(asks)} ask pairs")
+    print(
+        f"  fee rate unknown or unsupported in {len(deep) - len(priced)}"
+        f" of {len(deep)} with enough depth"
+    )
+    print(f"  priced at both best asks with a known fee: {len(priced)} of {len(asks)} ask pairs")
+    if priced:
+        over = [REFERENCE_PAIRS * (m["ask_sum"] - MICRO) // MICRO for m in priced]
+        fees = [
+            taker_fee(REFERENCE_PAIRS, m["yes_ask"], m["market"]["rate"])
+            + taker_fee(REFERENCE_PAIRS, m["no_ask"], m["market"]["rate"])
+            for m in priced
+        ]
+        loss = [a + b for a, b in zip(over, fees)]
+        print(f"  paid above {pairs} pUSD   {spread_line(over, 5)} pUSD")
+        print(f"  taker fees            {spread_line(fees, 5)} pUSD")
+        print(f"  loss, before gas      {spread_line(loss, 5)} pUSD")
+        print(f"  smallest loss         {pusd(min(loss), 5)} pUSD")
     print()
 
     last = {}

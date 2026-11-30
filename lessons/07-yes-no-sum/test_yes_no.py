@@ -1,8 +1,9 @@
 """Offline checks for yes_no.py. Run: python3 -m unittest discover -s lessons/07-yes-no-sum"""
 
 import unittest
+from unittest.mock import patch
 
-from yes_no import MICRO, measure, mirror_differences, quantile, taker_fee, to_micro
+from yes_no import MICRO, measure, mirror_differences, observe, quantile, taker_fee, to_micro
 
 
 def book(bids, asks):
@@ -63,10 +64,61 @@ class MeasureTest(unittest.TestCase):
         result = measure(YES, cheap_no)
         self.assertEqual(result["ask_sum"], MICRO - 30_000)
 
-    def test_a_book_with_an_empty_side_is_not_measured(self):
+    def test_two_asks_are_measured_without_a_yes_bid(self):
+        yes = book(bids=[], asks=[("0.40", "80")])
+        no = book(bids=[("0.57", "20")], asks=[("0.58", "100")])
+        result = measure(yes, no)
+        self.assertEqual(result["ask_sum"], 980_000)
+        self.assertEqual(result["pair_size"], 80_000_000)
+        self.assertIsNone(result["bid_sum"])
+        self.assertIsNone(result["yes_spread"])
+
+    def test_two_bids_are_measured_without_a_no_ask(self):
+        yes = book(bids=[("0.42", "80")], asks=[("0.43", "20")])
+        no = book(bids=[("0.60", "100")], asks=[])
+        result = measure(yes, no)
+        self.assertEqual(result["bid_sum"], 1_020_000)
+        self.assertEqual(result["yes_spread"], 10_000)
+        self.assertIsNone(result["ask_sum"])
+        self.assertIsNone(result["pair_size"])
+
+    def test_books_with_neither_pair_quote_are_skipped(self):
         yes = book(bids=[("0.99", "5")], asks=[])
         no = book(bids=[], asks=[("0.01", "5")])
         self.assertIsNone(measure(yes, no))
+
+
+class ObserveTest(unittest.TestCase):
+    def test_only_a_change_to_no_still_counts_as_a_distinct_pair_state(self):
+        yes = dict(YES, asset_id="Y", timestamp="1000", hash="y")
+        no = dict(NO, asset_id="N", timestamp="1000", hash="n1")
+        changed_no = dict(no, hash="n2", asks=book([], [("0.62", "120"), ("0.63", "500")])["asks"])
+        markets = [{"yes": "Y", "no": "N"}]
+        with patch("yes_no.fetch_json", side_effect=[[yes, no], [yes, changed_no], [yes, no]]):
+            measurements, _ = observe(markets, polls=3, interval=0)
+        self.assertEqual(len(measurements), 3)
+        self.assertEqual(len({m["state"] for m in measurements}), 2)
+
+    def test_different_timestamps_and_missing_books_are_skipped(self):
+        yes = dict(YES, asset_id="Y", timestamp="1000", hash="y")
+        no = dict(NO, asset_id="N", timestamp="1001", hash="n")
+        with patch("yes_no.fetch_json", side_effect=[[yes, no], [yes]]):
+            measurements, skipped = observe([{"yes": "Y", "no": "N"}], polls=2, interval=0)
+        self.assertEqual(measurements, [])
+        self.assertEqual(skipped["different_state"], 1)
+        self.assertEqual(skipped["missing"], 1)
+
+    def test_missing_state_identifiers_are_skipped(self):
+        yes = dict(YES, asset_id="Y", timestamp="1000", hash="y")
+        no = dict(NO, asset_id="N", timestamp="1000", hash="n")
+        responses = [
+            [dict(yes, timestamp=None), dict(no, timestamp=None)],
+            [yes, dict(no, hash=None)],
+        ]
+        with patch("yes_no.fetch_json", side_effect=responses):
+            measurements, skipped = observe([{"yes": "Y", "no": "N"}], polls=2, interval=0)
+        self.assertEqual(measurements, [])
+        self.assertEqual(skipped["missing"], 2)
 
 
 class TakerFeeTest(unittest.TestCase):

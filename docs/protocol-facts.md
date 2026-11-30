@@ -335,8 +335,11 @@ Two public endpoints need no account or key.
 
 `GET https://gamma-api.polymarket.com/markets` lists markets. A market's two
 outcome identifiers are the JSON-encoded string `clobTokenIds` when `version`
-is `v1` and the array `positionIds` when it is `v2`; index 0 is YES and index
-1 is NO. `feesEnabled` and `feeSchedule` carry the fee parameters (PF-16).
+is `v1` and the array `positionIds` when it is `v2`. Both fields can be
+populated. Other versions are unsupported. The IDs follow the order of the
+outcome labels. The first outcome is called YES and the second NO in lesson 7,
+including markets whose labels are team names.
+`feesEnabled` and `feeSchedule` carry the fee parameters (PF-16).
 
 `POST https://clob.polymarket.com/books` with a body of
 `[{"token_id": "..."}, ...]` (at most 500) returns one book per identifier:
@@ -354,7 +357,7 @@ not accepting orders is left out of the response.
   in 15,000 pairs read by lesson 7, the two timestamps differed in 127. Only
   `v1` markets were observed; the `v2` identifier rule is from the
   documentation.
-- **Checked:** 2026-11-26
+- **Checked:** 2026-11-30 (clarified unsupported versions and outcome labels).
 
 ### PF-15
 
@@ -382,14 +385,17 @@ of shares and `p` the price. Makers pay nothing. `rate` is set per market
 and the fee is kept to 5 decimal places, with anything smaller than
 0.00001 pUSD charged as zero. `feeSchedule.exponent` is described as an
 exponent applied to the price component; the published formula has none, and
-every market observed had `exponent` 1.
+every fee schedule observed in lesson 7 on 2026-11-26 had `exponent` 1.
+When `feesEnabled` is false, the fee is zero. When it is true, a missing
+schedule or rate leaves the fee unknown.
 
 - **Source:** [Fees](https://docs.polymarket.com/trading/fees.md),
   [Market Details](https://docs.polymarket.com/market-data/market-details.md#trading-fees).
-  The documentation says "rounded to 5 decimal places" without a direction;
-  lesson 7 rounds down, which is the reading consistent with "anything smaller
-  rounds to zero". Not checked against a settled trade.
-- **Checked:** 2026-11-26
+  The documentation gives the precision and the minimum fee. It leaves the
+  rounding direction above that minimum unspecified. Lesson 7 rounds down
+  for its estimates. This convention has not been checked against a settled
+  trade.
+- **Checked:** 2026-11-30 (clarified disabled fees and missing fee parameters).
 
 ### PF-17
 

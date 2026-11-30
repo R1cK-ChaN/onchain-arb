@@ -1,14 +1,13 @@
 # Lesson 7: does YES + NO ever cost less than 1?
 
-On Polymarket one YES share and one NO share of the same market merge into
-1 pUSD (PF-13). If both could be bought for less than 1 pUSD in total, buying
-and merging would be a profit that does not depend on the outcome. This
-lesson polls the public order books and measures how often that happens, by
-how much, and what the trade costs when it does not.
+On Polymarket, one YES share and one NO share of the same binary market
+merge into 1 pUSD (PF-13). If their best asks sum to less than 1 pUSD,
+there is a quoted gain before fees and gas. This lesson measures how often
+that price appears and how much it would cost to buy 100 pairs when both
+best asks show enough shares.
 
-It is the first lesson that reads an order book instead of chain state. The
-book is kept off-chain by an operator; only the matched trades settle
-on-chain.
+The book is kept off-chain by an operator. Matched trades settle on-chain
+(PF-13).
 
 ## Run it
 
@@ -16,110 +15,109 @@ on-chain.
 python3 lessons/07-yes-no-sum/yes_no.py
 ```
 
+The default watches 20 markets for 30 polls, two seconds apart. The following
+command watches 50 markets for about ten minutes.
+
 ```bash
 python3 lessons/07-yes-no-sum/yes_no.py --markets 50 --polls 300
 ```
 
-The first form watches 20 markets for a minute. The second watches 50 for ten
-minutes.
-
 ## What it does
 
-1. Lists the most traded binary markets that accept orders (PF-14).
-2. Reads the YES book and the NO book of every market in one request, every
-   two seconds.
-3. Compares the two books of a market only when they carry the same
-   timestamp, which is the time that book last changed (PF-14). This is what
-   stands in for a block number here. Pairs with different timestamps are
-   counted and left out.
-4. For each pair it adds the two best asks and the two best bids and compares
-   both sums with 1 pUSD.
-5. It checks, level by level, whether the NO book is the YES book with every
-   price `p` turned into `1 - p` (PF-15).
-6. It prices the trade nobody should want: buy 100 YES and 100 NO as a taker,
-   merge them into 100 pUSD. The cost is the amount paid above 100 pUSD plus
-   the taker fee on both purchases (PF-16).
+1. Selects binary markets that accept orders, in descending order of
+   24-hour volume. It uses the outcome IDs for the listed market version
+   (PF-14). YES and NO here mean the first and second outcomes, including
+   markets that use team names.
+2. Reads all selected books in one batch per poll. It compares the two books
+   of a market only when both have a state hash and the same millisecond
+   timestamp (PF-14). Within each market, the timestamp and both hashes
+   identify a distinct pair state.
+3. Adds the two best asks whenever both exist, and does the same for bids.
+   It compares each sum with 1 pUSD. When both sums exist it also compares
+   their distance from 1 with the YES spread. Each poll counts once per
+   market, including repeated states.
+4. For pairs with at least one sum, it checks the mirror at every level.
+   A YES bid at price `p` implies a NO ask at `1 - p` for the same size.
+   The same check applies to a YES ask and a NO bid (PF-15).
+5. Estimates the cost of buying and merging 100 pairs only when each best
+   ask offers at least 100 shares and the market's fee rate is known.
+   The rate comes from the listing at the start of the window. Markets with
+   fees disabled use zero. A missing or unsupported fee schedule on a
+   fee-enabled market leaves its cost unknown. For eligible quotes, the
+   estimate adds the two taker fees (PF-16) to the amount paid above 100 pUSD.
+   Shallower quotes still count in the per-pair price statistics.
 
-Prices, sizes and fees are integers in millionths.
+Prices, sizes and fee rates are read in millionths. Amounts are calculated
+with integers. Protocol sources are in [docs/protocol-facts.md](../../docs/protocol-facts.md).
 
-Facts are in [docs/protocol-facts.md](../../docs/protocol-facts.md).
+## Observed on 2026-11-30
 
-## Observed on 2026-11-26
+From 09:45:27 to 09:46:26 UTC, we read 20 markets in 30 batches two seconds
+apart.
 
-50 markets, 300 reads two seconds apart, 12:28:44 to 12:38:43 UTC.
+| Book pairs in this window | Count |
+|---|---:|
+| Requested | 600 |
+| Missing book or state identifier | 0 |
+| Different timestamps | 2 |
+| Same timestamp, neither sum available | 30 |
+| At least one sum available | 568 |
+| Distinct pair states among those 568 observations | 316 |
+| Best asks summed to less than 1 pUSD | 0 of 568 with both asks |
+| Best bids summed to more than 1 pUSD | 0 of 568 with both bids |
+| Both sums differed from 1 by exactly the YES spread | 568 of 568 with both sums |
+| NO prices and sizes matched the flipped YES book at every level | 567 of 568 measured |
 
-| | |
-|---|---|
-| Pairs of books requested | 15,000 |
-| Left out: the two views carried different timestamps | 127 |
-| Left out: a side of the book was empty | 2,646 |
-| Measured | 12,227, in 5,518 distinct book states |
-| Best asks summed to less than 1 pUSD | 0 |
-| Best bids summed to more than 1 pUSD | 0 |
-| Both sums missed 1 by exactly the YES spread | 12,227 |
-| Best asks summed to 1 plus | median 0.010, 90% 0.010, max 0.170 pUSD |
-| NO book equal to the flipped YES book at every level | 12,218 |
+The YES spread was 0.004 pUSD at the median, 0.010 at the 90th percentile
+and 0.030 at its widest. One size differed away from the best price. At
+0.910 pUSD the NO ask showed 1,060 shares, where the YES book implied 560.
+The best NO ask in that observation was 0.750 pUSD.
 
-![In all 12,227 book pairs, the bid sum was one YES spread below 1 pUSD and the ask sum one spread above. The spread was 0.010 pUSD at both the median and the 90th percentile, and 0.170 pUSD at its widest.](figures/quote-spreads.svg)
+![Across 568 observations with both sums, the bid sum was one YES spread below 1 pUSD and the ask sum was one spread above. The median, 90th percentile and widest spreads were 0.004, 0.010 and 0.030 pUSD.](figures/quote-spreads.svg)
 
-Buying 100 YES and 100 NO as a taker and merging them into 100 pUSD:
+Of the 568 observations with both asks, 128 had fewer than 100 shares at
+one or both best asks. The other 440 had enough shares and a known rate.
+The table uses those 440 quotes. Each row gives amounts in pUSD for 100 pairs.
 
-| | median | 90% | max |
-|---|---|---|---|
-| Paid above 100 pUSD | 1.00 | 1.00 | 17.00 |
-| Taker fees | 0.49 | 2.48 | 2.50 |
-| Loss before gas | 1.23 | 3.48 | 19.42 |
+| Estimated cost at the two best asks | Median | 90th percentile | Maximum |
+|---|---:|---:|---:|
+| Paid above 100 pUSD | 0.20000 | 1.00000 | 3.00000 |
+| Taker fees | 0.08590 | 2.34350 | 2.49750 |
+| Loss after merging, before gas | 0.50693 | 3.34350 | 5.03550 |
 
-- The smallest loss seen was 0.10 pUSD, in a market priced near 0 with a
-  spread of one 0.001 tick, where the fee is close to nothing.
-- Both best asks held at least 100 shares in 9,075 of the 12,227 pairs.
-- A run over the ten minutes before (12:18:06 to 12:28:04) gave the same
-  zeros, with 11,970 of 11,974 pairs equal at every level.
-- **The nine exceptions.** In each, one price level showed a different size
-  in the two views; the prices agreed. One of them was returned unchanged by
-  two reads two seconds apart, so it is not just the two views being read a
-  moment apart. The cause was not established. Eight were away from the best
-  prices and one was the size at the best NO ask.
-- **Empty sides.** A book with no asks, or no bids, belongs to a market
-  priced at the edge: nobody offers YES at 0.999 or bids for NO at 0.001.
-  There is no pair to buy in such a book.
+The smallest estimated loss was 0.10298 pUSD. Each loss was computed from
+the prices and fees in the same observation before ranking the results.
 
 ## Reading the result
 
-- **There are not two books to compare.** A bid for YES at 0.38 and an ask
-  for NO at 0.62 are the same resting order, shown twice. Someone who will pay
-  0.38 for YES is, to a buyer of NO at 0.62, the other half of a new complete
-  set (PF-13). So the two asks cannot sum to less than 1 unless one book's bid
-  is above its own ask, and the operator matches such orders instead of
-  letting them rest.
-- **The sum misses 1 by exactly the spread.** Best YES ask plus best NO ask is
-  1 plus the YES spread; best YES bid plus best NO bid is 1 minus it. What
-  looked like a comparison of two prices is a measurement of one market's
-  spread.
-- **Buying both sides costs the spread and two fees.** The fee is charged on
-  each purchase and is largest at a price of 0.5 (PF-16). In the markets
-  watched it was often larger than the spread.
-- **Compare with lessons 1 and 2.** Two V2 pools are separate contracts with
-  separate reserves, so their prices can drift apart inside the fee band and a
-  transaction can trade one against the other. Here the venue itself does the
-  matching between YES and NO as part of every trade. There is no second pool
-  left to be out of line.
+In a mirrored book, the best NO ask is the complement of the best YES bid
+(PF-15). Buying one of each at the asks therefore costs 1 pUSD plus the
+YES spread. Selling one of each at the bids gives 1 pUSD minus that spread.
+This explains both sums in all 568 observations from the November 30 window.
+Two V2 pools in lessons 1 and 2 have separate reserves. Here the two prices
+reflect complementary orders in the same market.
+
+The November 26 window (12:28:44–12:38:43 UTC) also recorded no ask sum
+below 1 or bid sum above 1 among 12,227 four-sided observations. The 5,518
+distinct states reported then counted only the YES timestamp and hash. The
+100-pair cost table included 3,152 observations with insufficient depth at
+the best asks. Its median loss of 1.23 pUSD and the new median of 0.50693
+pUSD cover different windows and different sets of quotes. The old raw
+books were unavailable for a like-for-like comparison.
 
 ## What this lesson cannot tell
 
-- It samples every two seconds. A crossed book that the operator resolves
-  within milliseconds would not be seen, and would not be reachable by a
-  taker either.
-- A state of the book cannot be read again later. The numbers above are a
-  sample, not a reproducible result; a rerun measures a different window.
-- It looks at one market at a time. Several markets whose outcomes exclude
-  each other (one winner out of many candidates) are separate books, and the
-  operator does not match across them. Whether their YES prices sum to 1 is a
-  different question.
-- It reads quotes, not trades. It does not show what merges and splits
-  actually happen on-chain.
-- Merging is a transaction on Polygon and costs gas. That cost is not
-  measured here.
+- Two-second snapshots can miss quotes between polls. Displayed size
+  does not establish whether both purchases would fill at those prices.
+  The lesson checks neither trades nor on-chain merges.
+- If a best ask is too small, buying 100 pairs may take several price
+  levels. Those quotes have no 100-pair cost estimate in this lesson.
+- Fee estimates use the rounding convention in PF-16. The actual fee on a
+  settled trade and the gas cost of a merge were not measured.
+- A fresh run reads a new window. The raw responses for the November 30
+  sample are cached locally under `data/` and excluded from Git.
+- Each comparison concerns one binary market. It does not test whether
+  prices across several markets with mutually exclusive outcomes sum to 1.
 
 ## Offline checks
 
