@@ -40,14 +40,19 @@ BAD_LEVEL = {"side": "asks", "price": 600_000, "implied": 10_000_000, "shown": 9
              "best": True}
 
 
+def clock_window(start_ms, end_ms):
+    return {"start_ns": start_ms * 1_000_000, "end_ns": end_ms * 1_000_000}
+
+
 def sample(at, pair):
     differs = pair["no"]["asks"][0]["size"] == "9"
-    return dict(pair, start_ms=at, end_ms=at + 10, differences=[BAD_LEVEL] if differs else [])
+    return dict(pair, **clock_window(at, at + 10), differences=[BAD_LEVEL] if differs else [])
 
 
 def follow(at, batch, single=None):
     single = sample(at + 2, batch if single is None else single)
-    single["windows"] = {"yes": [at + 2, at + 10], "no": [at + 3, at + 12]}
+    single["responses"] = {"yes": clock_window(at + 2, at + 10),
+                           "no": clock_window(at + 3, at + 12)}
     return {"batch": sample(at, batch), "single": single}
 
 
@@ -73,7 +78,7 @@ def handmade_recording():
     cases = [
         ("a", a, [follow(500, a_clear), follow(1000, a_clear)]),
         ("b", b, [follow(500, b), follow(1000, b_clear)]),
-        ("c", c, [follow(500, c), follow(1250, c), follow(2500, c)]),
+        ("c", c, [follow(500, c), follow(1250, c), follow(2600, c)]),
         ("d", d, [follow(500, d, d_single), follow(1000, d, d_single)]),
     ]
     pairs = {}
@@ -82,13 +87,13 @@ def handmade_recording():
             side: [trigger[side]["timestamp"], trigger[side]["hash"]] for side in ("yes", "no")
         }
         pairs[market].update(empty=False, differences=[BAD_LEVEL])
-    yield {"type": "poll", "poll": 1, "start_ms": 0, "end_ms": 10, "pairs": pairs}
+    yield {"type": "poll", "poll": 1, **clock_window(0, 10), "pairs": pairs}
     for market, trigger, rounds in cases:
         yield {
             "type": "exception", "poll": 1, "condition": market,
             "trigger": sample(0, trigger), "rounds": rounds,
         }
-    yield {"type": "end", "ended_utc": "2000-01-01T00:00:03+00:00", "elapsed_ms": 3000}
+    yield {"type": "end", "ended_utc": "2000-01-01T00:00:03+00:00", "elapsed_ns": 3_000_000_000}
 
 
 class MirrorTest(unittest.TestCase):
@@ -113,6 +118,80 @@ class MirrorTest(unittest.TestCase):
 
 
 class EvidenceTest(unittest.TestCase):
+    def test_elapsed_bounds_round_outward_after_subtracting(self):
+        pair = books("m", 100, 100)
+        trigger = sample(0, pair)
+        first = follow(0, pair)
+        last = follow(2010, pair)
+        clear = follow(2100, books("m", 101, 101, "10"))
+        # Independently flooring 10,999,999 and 2,010,000,001 ns gives
+        # 2,000 ms, although the observed span is only 1,999.000002 ms.
+        timing = [
+            (trigger, 0, 2), (first["batch"], 3, 10_999_999),
+            (first["single"], 3, 10_999_999),
+            (last["batch"], 2_010_000_001, 2_012_000_000),
+            (last["single"], 2_010_000_001, 2_013_000_000),
+            (clear["batch"], 2_100_000_000, 2_110_000_000),
+            (clear["single"], 2_100_000_000, 2_112_000_001),
+        ]
+        for record, start, end in timing:
+            record.update(start_ns=start, end_ns=end)
+            record.pop("responses", None)
+        for old_recording in (False, True):
+            with self.subTest(old_recording=old_recording):
+                if old_recording:
+                    for record, _, _ in timing:
+                        record["start_ms"] = record.pop("start_ns") // 1_000_000
+                        record["end_ms"] = record.pop("end_ns") // 1_000_000
+                result = classify(trigger, [first, last, clear])
+                self.assertEqual(result["stable_span_ms"], 1999)
+                self.assertEqual(result["kind"], "unresolved")
+                self.assertEqual(result["last_seen_ms"], 2009)
+                self.assertEqual(result["first_clear_ms"], 2113)
+
+    def test_one_matching_followup_after_two_seconds_is_not_stable(self):
+        pair = books("m", 100, 100)
+        clear = books("m", 101, 101, "10")
+        rounds = [follow(2100, pair)] + [follow(2500 + 400 * i, clear) for i in range(6)]
+        result = classify(sample(0, pair), rounds)
+        self.assertEqual((result["kind"], result["stable_span_ms"]), ("unresolved", 0))
+
+    def test_same_timestamp_endpoint_conflict_across_followup_rounds(self):
+        trigger = sample(0, books("m", 90, 90))
+        rounds = [
+            follow(400, books("m", 100, 100), books("m", 101, 101, "10")),
+            follow(800, books("m", 102, 102), books("m", 100, 100, "10")),
+        ]
+        for index in range(5):
+            rounds.append(follow(1200 + 400 * index, books("m", 103 + index, 103 + index)))
+        result = classify(trigger, rounds)
+        self.assertEqual(result["kind"], "endpoints")
+        self.assertEqual(result["endpoint"], {
+            "outcome": "no", "side": "asks", "price": 600_000,
+            "first_timestamp": 100, "other_timestamp": 100, "method": "same timestamp",
+        })
+
+    def test_same_timestamp_conflict_with_trigger_after_clear_round(self):
+        trigger = sample(0, books("m", 100, 100))
+        clear = books("m", 101, 101, "10")
+        rounds = [follow(400, clear), follow(800, clear, books("m", 100, 100, "10"))]
+        result = classify(trigger, rounds)
+        self.assertEqual(result["kind"], "endpoints")
+        self.assertEqual(result["endpoint"]["method"], "same timestamp")
+
+    def test_unrelated_later_mismatch_preserves_observed_catch_up(self):
+        trigger = sample(0, books("m", 100, 95))
+        clear = books("m", 100, 100, "10")
+        rounds = [follow(400, clear)]
+        for index in range(6):
+            later = books("m", 101 + index, 101 + index, "10")
+            later["no"]["asks"].append(level(".7", "5"))
+            rounds.append(follow(800 + 400 * index, later))
+        result = classify(trigger, rounds)
+        self.assertEqual((result["kind"], result["lagging"]), ("lag", "no"))
+        self.assertTrue(result["reappeared"])
+        self.assertIsNone(result["first_clear_ms"])
+
     def test_four_outcomes_and_clear_time_in_the_recording(self):
         events = [r for r in handmade_recording() if r["type"] == "exception"]
         gone, lag, stable, endpoints = [
@@ -123,7 +202,8 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual(gone["first_clear_ms"], 512)
         self.assertEqual(lag["lagging"], "no")
         self.assertEqual(lag["first_clear_ms"], 1012)
-        self.assertGreaterEqual(stable["last_seen_ms"], 2490)
+        self.assertGreaterEqual(stable["last_seen_ms"], 2590)
+        self.assertEqual(stable["stable_span_ms"], 2088)
         self.assertIsNone(stable["first_clear_ms"])
         self.assertIsNone(endpoints["first_clear_ms"])
         self.assertTrue(all(x["best"] for x in (gone, lag, stable, endpoints)))
@@ -266,7 +346,7 @@ class CaptureTest(unittest.TestCase):
         sleep.assert_called_once_with(3)
         self.assertEqual(rows, [])
         self.assertEqual(meta["retry_errors"], ["HTTP 429"])
-        self.assertEqual((meta["start_ms"], meta["end_ms"]), (3001, 3009))
+        self.assertEqual((meta["start_ns"], meta["end_ns"]), (3001, 3009))
 
 
 if __name__ == "__main__":

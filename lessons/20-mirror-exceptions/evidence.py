@@ -7,6 +7,7 @@ from itertools import groupby
 
 
 MICRO = 10**6
+NS_PER_MS = 1_000_000
 OUTCOMES = ("yes", "no")
 PATHS = ("batch", "single")
 
@@ -65,11 +66,26 @@ class View:
     depth: dict
 
 
+def request_window_ns(record):
+    """Earliest possible start and latest possible end, including old recordings."""
+    if "start_ns" in record:
+        return record["start_ns"], record["end_ns"]
+    # The old recorder floored each reading independently to milliseconds.
+    return record["start_ms"] * NS_PER_MS, (record["end_ms"] + 1) * NS_PER_MS - 1
+
+
 class Sample:
     def __init__(self, sample):
-        self.start = sample["start_ms"]
-        self.end = sample["end_ms"]
-        self.windows = sample.get("windows", {})
+        self.start, self.end = request_window_ns(sample)
+        self.windows = {
+            outcome: request_window_ns(reply)
+            for outcome, reply in sample.get("responses", {}).items()
+        }
+        if not self.windows:
+            self.windows = {
+                outcome: request_window_ns({"start_ms": start, "end_ms": end})
+                for outcome, (start, end) in sample.get("windows", {}).items()
+            }
         self.views = {}
         for outcome in OUTCOMES:
             book = sample[outcome]
@@ -103,13 +119,22 @@ def _conflict(left, right, outcome, original_levels):
     return None
 
 
-def _endpoint_evidence(trigger, rounds):
+def _same_timestamp_evidence(trigger, rounds):
+    # A server timestamp can recur on the other route in a different round.
+    batches = [trigger] + [row["batch"] for row in rounds]
     for row in rounds:
-        for outcome in OUTCOMES:
-            conflict = _conflict(row["batch"], row["single"], outcome, trigger.diffs)
-            if conflict and conflict["first_timestamp"] == conflict["other_timestamp"]:
-                return dict(conflict, method="same timestamp")
+        single = row["single"]
+        for outcome, view in single.views.items():
+            for batch in batches:
+                other = batch.views.get(outcome)
+                if other is not None and other.timestamp == view.timestamp:
+                    conflict = _conflict(batch, single, outcome, trigger.diffs)
+                    if conflict:
+                        return dict(conflict, method="same timestamp")
+    return None
 
+
+def _bracket_evidence(trigger, rounds):
     # A-B-A: one path repeats a pinned token state on either side of a
     # different result from the other path. Overlapping requests cannot
     # establish that order. A changed or missing token breaks the run.
@@ -134,9 +159,9 @@ def _endpoint_evidence(trigger, rounds):
     return None
 
 
-def _stable_span(trigger, rounds):
-    """Longest observed span of one mismatched pair shared by both paths."""
-    previous, since = trigger.views, trigger.end
+def _stable_span_ms(rounds):
+    """Lower bound between follow-ups sharing the same mismatched pair on both routes."""
+    previous, since = None, 0
     span = 0
     for row in rounds:
         batch, single = row["batch"], row["single"]
@@ -146,7 +171,7 @@ def _stable_span(trigger, rounds):
             previous, since = batch.views, max(batch.end, single.end)
         else:
             span = max(span, min(batch.start, single.start) - since)
-    return span
+    return span // NS_PER_MS
 
 
 def _original_episode(trigger, rounds):
@@ -225,9 +250,9 @@ def classify(trigger, rounds):
             clear_round = index
 
     episode = list(_original_episode(trigger, rounds))
-    endpoint = _endpoint_evidence(trigger, episode)
-    stable_span = _stable_span(trigger, episode)
-    lagging = _catch_up(trigger, episode) if first_clear is not None and not reappeared else None
+    endpoint = _same_timestamp_evidence(trigger, rounds) or _bracket_evidence(trigger, episode)
+    stable_span = _stable_span_ms(episode)
+    lagging = _catch_up(trigger, episode)
     if endpoint:
         kind = "endpoints"
     elif stable_span >= 2000:
@@ -239,9 +264,10 @@ def classify(trigger, rounds):
     else:
         kind = "unresolved"
     return {
-        "kind": kind, "best": bool(best_levels), "last_seen_ms": last_seen,
+        "kind": kind, "best": bool(best_levels), "last_seen_ms": last_seen // NS_PER_MS,
         "best_price_differs": any(d["implied"] == 0 or d["shown"] == 0 for d in best_levels),
-        "first_clear_ms": first_clear, "lagging": lagging, "endpoint": endpoint,
+        "first_clear_ms": None if first_clear is None else (first_clear + NS_PER_MS - 1) // NS_PER_MS,
+        "lagging": lagging, "endpoint": endpoint,
         "stable_span_ms": stable_span, "reappeared": reappeared,
         "cross_depth_rounds": cross_depth_rounds, "reproduced_on_both": reproduced_on_both,
     }

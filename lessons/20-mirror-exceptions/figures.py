@@ -3,13 +3,13 @@ from pathlib import Path
 
 # README.md, "Observed on November 30, 2026", recording window and
 # "Class in this window" table. A market can trigger in more than one scan.
-WINDOW = "30 Nov 2026 · 09:12:20.910–09:42:23.672 UTC"
-DISTINCT_STATE_PAIRS = 120
+WINDOW = "30 Nov 2026 · 10:04:43.715–10:09:50.921 UTC"
+DISTINCT_STATE_PAIRS = 20
 CLASSES = (
-    ("Unresolved", 79),
-    ("Gone on the next read", 33),
-    ("Stable mismatch", 31),
-    ("One view caught up", 2),
+    ("Unresolved", 15),
+    ("Gone on the next read", 3),
+    ("Stable mismatch", 3),
+    ("One view caught up", 0),
     ("Endpoint conflict at affected level (timing tests)", 0),
 )
 
@@ -29,7 +29,7 @@ def follow_up_outcomes():
   <text x="12" y="70">{total} triggers · {DISTINCT_STATE_PAIRS} distinct pairs of book states</text>"""]
 
     left = 12
-    pixels_per_trigger = 4
+    pixels_per_trigger = 20
     for index, (label, count) in enumerate(CLASSES):
         top = 102 + 39 * index
         width = count * pixels_per_trigger
@@ -39,7 +39,7 @@ def follow_up_outcomes():
 
     axis_y = 279
     parts.append(f'  <path d="M{left} {axis_y}h320" stroke="currentColor"/>')
-    for tick in range(0, 81, 20):
+    for tick in range(0, 17, 4):
         x = left + tick * pixels_per_trigger
         parts.append(f'  <path d="M{x} {axis_y}v5" stroke="currentColor"/>')
         parts.append(f'  <text x="{x}" y="300" text-anchor="middle">{tick}</text>')

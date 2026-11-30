@@ -37,7 +37,7 @@ def retry_delay(header, attempt):
             return delay
 
 
-def fetch(url, payload, now_ms):
+def fetch(url, payload, now_ns):
     """Return JSON and the interval of the attempt that actually supplied it."""
     body = None if payload is None else json.dumps(payload).encode()
     request = urllib.request.Request(
@@ -49,13 +49,13 @@ def fetch(url, payload, now_ms):
     )
     failures = []
     for attempt in range(3):
-        meta = {"start_ms": now_ms()}
+        meta = {"start_ns": now_ns()}
         if failures:
             meta["retry_errors"] = failures.copy()
         try:
             with urllib.request.urlopen(request, timeout=15) as response:
                 data = response.read()
-                meta["end_ms"] = now_ms()
+                meta["end_ns"] = now_ns()
                 if response.headers.get("Content-Encoding", "").lower() == "gzip":
                     data = gzip.decompress(data)
                 meta["http"] = {
@@ -73,7 +73,7 @@ def fetch(url, payload, now_ms):
             message = str(error) or type(error).__name__
             retry = True
             delay = 2**attempt
-        meta.update(end_ms=now_ms(), error=message)
+        meta.update(end_ns=now_ns(), error=message)
         if not retry or attempt == 2:
             return None, meta
         failures.append(message)
@@ -106,13 +106,13 @@ def pick_markets(count):
     raise RuntimeError(f"Only {len(markets)} of {count} requested binary markets were listed")
 
 
-def read_books(tokens, batch, now_ms):
+def read_books(tokens, batch, now_ns):
     if batch:
         payload = [{"token_id": token} for token in tokens]
-        rows, meta = fetch(f"{CLOB}/books", payload, now_ms)
+        rows, meta = fetch(f"{CLOB}/books", payload, now_ns)
     else:
         query = urlencode({"token_id": tokens[0]})
-        book, meta = fetch(f"{CLOB}/book?{query}", None, now_ms)
+        book, meta = fetch(f"{CLOB}/book?{query}", None, now_ns)
         rows = [book]
     if "error" in meta:
         return {}, meta
@@ -152,15 +152,15 @@ def poll_summary(sample):
     return {**states, "empty": empty, "differences": sample["differences"]}
 
 
-def follow(markets, now_ms):
+def follow(markets, now_ns):
     """Share the follow-up POST across triggers. Each GET has its own clock."""
     tokens = tokens_for(markets)
     rounds = {market["condition"]: [] for market in markets}
     with ThreadPoolExecutor(max_workers=4) as pool:
         for number in range(FOLLOW_ROUNDS):
             start = time.monotonic()
-            batch = pool.submit(read_books, tokens, True, now_ms)
-            singles = {t: pool.submit(read_books, [t], False, now_ms) for t in tokens}
+            batch = pool.submit(read_books, tokens, True, now_ns)
+            singles = {t: pool.submit(read_books, [t], False, now_ns) for t in tokens}
             batch_books, batch_meta = batch.result()
             for market in markets:
                 books = {}
@@ -168,11 +168,9 @@ def follow(markets, now_ms):
                 for side in SIDES:
                     single_books, meta[side] = singles[market[side]].result()
                     books.update(single_books)
-                windows = {s: [meta[s]["start_ms"], meta[s]["end_ms"]] for s in SIDES}
                 combined = {
-                    "start_ms": min(window[0] for window in windows.values()),
-                    "end_ms": max(window[1] for window in windows.values()),
-                    "windows": windows,
+                    "start_ns": min(reply["start_ns"] for reply in meta.values()),
+                    "end_ns": max(reply["end_ns"] for reply in meta.values()),
                     "responses": meta,
                 }
                 rounds[market["condition"]].append({
@@ -190,8 +188,8 @@ def capture(duration, interval, emit, markets=50):
     tokens = tokens_for(cohort)
     origin = time.monotonic_ns()
 
-    def now_ms():
-        return (time.monotonic_ns() - origin) // 1_000_000
+    def now_ns():
+        return time.monotonic_ns() - origin
 
     emit({
         "type": "header", "started_utc": utc_now(), "markets": cohort,
@@ -203,9 +201,9 @@ def capture(duration, interval, emit, markets=50):
     while True:
         poll += 1
         start = time.monotonic()
-        books, meta = read_books(tokens, True, now_ms)
+        books, meta = read_books(tokens, True, now_ns)
         if first_end is None:
-            first_end = meta["end_ms"]
+            first_end = meta["end_ns"]
         samples = {
             market["condition"]: pair_sample(market, books, meta) for market in cohort
         }
@@ -213,14 +211,14 @@ def capture(duration, interval, emit, markets=50):
         emit({"type": "poll", "poll": poll, **meta, "pairs": pairs})
         triggered = [market for market in cohort if samples[market["condition"]]["differences"]]
         if triggered:
-            rounds = follow(triggered, now_ms)
+            rounds = follow(triggered, now_ns)
             for market in triggered:
                 condition = market["condition"]
                 emit({
                     "type": "exception", "poll": poll, "condition": condition,
                     "trigger": samples[condition], "rounds": rounds[condition],
                 })
-        if meta["start_ms"] - first_end >= duration * 1000:
+        if meta["start_ns"] - first_end >= duration * 1_000_000_000:
             break
         time.sleep(max(0, start + interval - time.monotonic()))
-    emit({"type": "end", "ended_utc": utc_now(), "elapsed_ms": now_ms()})
+    emit({"type": "end", "ended_utc": utc_now(), "elapsed_ns": now_ns()})

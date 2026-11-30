@@ -9,7 +9,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from evidence import classify, compare
+from evidence import NS_PER_MS, classify, compare, request_window_ns
 
 
 DATA = Path(__file__).resolve().parent / "data"
@@ -26,7 +26,7 @@ def summarize(records):
     stats = {
         "header": header, "end": None, "counts": Counter(),
         "kinds": dict.fromkeys(KINDS, 0), "events": [],
-        "first_poll_ms": None, "last_poll_ms": None,
+        "first_poll_ns": None, "last_poll_ns": None,
     }
     counts = stats["counts"]
     pending = {}
@@ -42,9 +42,10 @@ def summarize(records):
             if previous_poll is not None and poll <= previous_poll:
                 raise ValueError(f"out-of-order poll {poll}")
             previous_poll = poll
-            if stats["first_poll_ms"] is None:
-                stats["first_poll_ms"] = row["start_ms"]
-            stats["last_poll_ms"] = row["start_ms"]
+            start, end = request_window_ns(row)
+            if stats["first_poll_ns"] is None:
+                stats["first_poll_ns"] = start
+            stats["last_poll_ns"] = start
             counts["polls"] += 1
             counts["poll_errors"] += bool(row.get("error"))
             counts["requested"] += len(markets)
@@ -65,8 +66,8 @@ def summarize(records):
                     counts["price_at_trigger"] += any(0 in (d["implied"], d["shown"]) for d in at_best)
                     pending[poll, condition] = pair, comparable
                     key = condition, tuple(pair["yes"]), tuple(pair["no"])
-                    first_end = states.setdefault(key, row["end_ms"])
-                    counts["max_repeat_ms"] = max(counts["max_repeat_ms"], row["start_ms"] - first_end)
+                    first_end = states.setdefault(key, end)
+                    counts["max_repeat_ms"] = max(counts["max_repeat_ms"], (start - first_end) // NS_PER_MS)
         elif row["type"] == "exception":
             key = (row["poll"], row["condition"])
             if key not in pending:
@@ -118,7 +119,7 @@ def report(stats):
     print(f"{len(header['markets'])} markets | {header['started_utc']} .. "
           f"{end['ended_utc'] if end else 'no end marker (partial recording)'}")
     if counts["polls"]:
-        seconds = (stats["last_poll_ms"] - stats["first_poll_ms"]) / 1000
+        seconds = (stats["last_poll_ns"] - stats["first_poll_ns"]) / 1_000_000_000
         print(f"{counts['polls']} polls over {seconds:.3f} s from first to last poll start")
     print(f"{counts['requested']} pairs requested | {counts['missing']} missing | "
           f"{counts['poll_errors']} poll errors")
@@ -139,7 +140,7 @@ def report(stats):
         print(f"Longest span between scans returning the same mismatched state: "
               f"{counts['max_repeat_ms']} ms or more")
     print("kind          count   lesson 7   at best   price differs   "
-          "last seen, ms    first clear, ms   no clear seen")
+          "last seen, ms    next clear, ms   no clear after last mismatch")
     for kind, count in stats["kinds"].items():
         events = [e for e in stats["events"] if e["kind"] == kind]
         clears = [e["first_clear_ms"] for e in events if e["first_clear_ms"] is not None]
@@ -148,7 +149,8 @@ def report(stats):
               f"{sum(e['best'] for e in events):9} {sum(e['best_price_differs'] for e in events):15} "
               f"{limits(seen):>15} {limits(clears):>18} {count - len(clears):15}")
     if stats["events"]:
-        print("\npoll condition kind best_level best_price_differs last_seen_ms first_clear_ms evidence")
+        print("\npoll condition kind best_level best_price_differs last_seen_ms "
+              "clear_after_last_mismatch_ms evidence")
     for event in stats["events"]:
         clear = event["first_clear_ms"]
         detail = ""
