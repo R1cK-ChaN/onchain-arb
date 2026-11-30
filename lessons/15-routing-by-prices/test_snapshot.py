@@ -1,0 +1,82 @@
+import io
+import tempfile
+import unittest
+import urllib.error
+from pathlib import Path
+from unittest.mock import patch
+
+import snapshot
+from snapshot import MONTH, WETH, filter_pools, load_snapshot
+
+
+def pool(name, token0, token1, reserve0, reserve1, timestamp):
+    return dict(address=name, token0=token0, token1=token1, r0=reserve0, r1=reserve1, ts=timestamp)
+
+
+class FilterTests(unittest.TestCase):
+    def test_depth_uses_deepest_recent_weth_market_in_native_units(self):
+        now = 2 * MONTH
+        pools = [
+            pool("A/W", "A", WETH, 10**23, 10**18, now),
+            pool("W/A", WETH, "A", 2 * 10**18, 10**24, now),
+            pool("W/B", WETH, "B", 10**18, 10**6, now - MONTH),
+            pool("A/B", "A", "B", 5 * 10**23, 10**6, now),
+            pool("short A", "A", "B", 5 * 10**23 - 1, 10**6, now),
+            pool("short B", "A", "B", 5 * 10**23, 10**6 - 1, now),
+            pool("old", WETH, "B", 10**25, 1, now - MONTH - 1),
+            pool("empty", "C", WETH, 0, 10**20, now),
+            pool("short WETH", WETH, "C", 10**18 - 1, 1, now),
+            pool("no reference", "B", "C", 10**20, 10**20, now),
+        ]
+        kept, counts = filter_pools(pools, now)
+        self.assertEqual([p["address"] for p in kept], ["A/W", "W/A", "W/B", "A/B"])
+        self.assertEqual(counts, dict(empty=1, stale=1, shallow=3, unpriced=1))
+        self.assertEqual(len(kept) + sum(counts.values()), len(pools))
+
+    def test_timestamp_wrapping_and_future_time(self):
+        now = 2**32 + 3
+        p = pool("wrap", WETH, "A", 10**18, 1, 2**32 - 1)
+        future = dict(p, address="future", ts=4)
+        self.assertEqual(filter_pools([p, future], now)[0], [p])
+
+
+class SnapshotTests(unittest.TestCase):
+    def test_http_429_respects_retry_after(self):
+        error = urllib.error.HTTPError(snapshot.RPC_URL, 429, "rate limit", {"Retry-After": "7"}, None)
+        reply = io.BytesIO(b'{"jsonrpc":"2.0","id":1,"result":"0x17"}')
+        with patch("urllib.request.urlopen", side_effect=[error, reply]) as request, \
+                patch("time.sleep") as sleep:
+            self.assertEqual(snapshot.Rpc().call("eth_blockNumber", []), "0x17")
+        sleep.assert_called_once_with(7)
+        self.assertEqual(request.call_count, 2)
+
+    def test_load_verifies_header_and_reuses_cache_offline(self):
+        header = {"number": "0x17", "hash": "0xabc", "timestamp": "0x123"}
+        with tempfile.TemporaryDirectory() as directory:
+            data_dir = Path(directory)
+            with patch.object(snapshot.Rpc, "call", return_value=header) as rpc, \
+                    patch.object(snapshot, "read_pools", return_value=(0, [])) as read:
+                result = load_snapshot(None, data_dir)
+                self.assertEqual(read.call_args.args[1], 23)
+                self.assertEqual(result["timestamp"], 0x123)
+                self.assertEqual([c.args[1] for c in rpc.call_args_list],
+                                 [["finalized", False], ["0x17", False], ["0x17", False]])
+            with patch.object(snapshot.Rpc, "call", side_effect=AssertionError("unexpected RPC")):
+                self.assertEqual(load_snapshot(23, data_dir), result)
+
+    def test_reorganization_leaves_no_snapshot(self):
+        headers = [
+            {"number": "0x17", "hash": "0xabc", "timestamp": "0x123"},
+            {"number": "0x17", "hash": "0xdef", "timestamp": "0x125"},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            data_dir = Path(directory)
+            with patch.object(snapshot.Rpc, "call", side_effect=headers), \
+                    patch.object(snapshot, "read_pools", return_value=(0, [])):
+                with self.assertRaisesRegex(RuntimeError, "changed"):
+                    load_snapshot(23, data_dir)
+            self.assertEqual(list(data_dir.iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
