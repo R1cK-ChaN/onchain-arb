@@ -256,69 +256,209 @@ decimals. Uniswap V2 has a USDC/DAI pair at
   issuer's published list.
 - **Checked:** 2026-11-27
 
-### PF-109
+### PF-55
 
-On the WETH contract in PF-1, `withdraw(wad)` debits `wad` from the
-caller's WETH balance and sends the caller `wad` wei of ETH.
+The Uniswap V3 factory on Ethereum is
+`0x1F98431c8aD98523631AE4a59f267346ea31F984`. Its `getPool` takes two token
+addresses in either order and a fee in millionths. At block 19000000 the
+lookup for USDC, WETH and fee 500 returned `0x88e6A0c2dDD26FEEb64F039a2c41296FcB3f5640`.
+The pool reported USDC as token0, WETH as token1 and a tick spacing of 10.
+The mainnet QuoterV2 is `0x61fFE014bA17989E743c5F6cB21bF9697530B21e`.
 
-- **Source:** [WETH9.sol, `withdraw`](https://github.com/gnosis/canonical-weth/blob/master/contracts/WETH9.sol).
-  On a local fork of block 26499325, withdrawing 244384180092141387 units
-  reduced WETH's ETH balance by that many wei. The calling contract sent
-  the same amount on to the test fee recipient.
+- **Source:** Mainnet addresses in [Uniswap's Ethereum deployments](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments).
+  See [UniswapV3Factory.createPool](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Factory.sol)
+  for the two lookup orders. Lesson 16 read the factory and pool at block 19000000.
 - **Checked:** 2026-11-30
 
-### PF-113
+### PF-56
 
-Under Ethereum's Osaka rules, an ordinary call transaction with an empty
-access list pays a base of 21,000 gas. Let `t` be the number of zero bytes
-in the calldata plus four times the number of nonzero bytes. For the plain
-calls in lesson 28, receipt gas is `21,000 + max(4*t + net_execution, 10*t)`.
-Net execution is execution gas after subtracting the applied refund.
-PF-6 gives the price paid for that gas.
+In V3, `slot0.sqrtPriceX96` is the square root of the token1/token0 price
+in raw units, scaled by 2^96. Squaring it and dividing by 2^192 gives
+the price. The unrounded price at tick `t` is `1.0001^t`.
+`TickMath.getSqrtRatioAtTick` uses fixed integer factors and rounds up
+when converting the square root to Q64.96.
+`slot0.tick` records which side of a boundary is active. At a boundary,
+deriving the tick from the price alone can pick the wrong side.
 
-- **Source:** [EIP-7623](https://eips.ethereum.org/EIPS/eip-7623)
-  (regular calldata charge and floor).
+- **Source:** [IUniswapV3PoolState.slot0](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolState.sol)
+  and [TickMath](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/TickMath.sol).
 - **Checked:** 2026-11-30
 
-### PF-114
+### PF-57
 
-Warmth lasts for one transaction. The sender, destination, precompiles and
-block fee recipient start warm. For the calls and account probes in lesson
-28, a cold account costs 2,500 gas more than a warm one. An `SLOAD` on a
-cold slot costs 2,000 more than a warm read. An `SSTORE` to a cold slot pays
-2,100 in addition to the write charge. Storage warmth follows the account
-that owns the slot, including during a `DELEGATECALL`.
+For an exact-input step, V3 first rounds the spendable input after the fee
+down. With active liquidity `L` and scaled square root prices `a <= b`,
+the token0 delta is `L * 2^96 * (b-a) / (a*b)` and the token1 delta is
+`L * (b-a) / 2^96`. Input deltas round up and output deltas round down.
+If the net input reaches the target, the fee is
+`ceil(inputUsed * fee / (1000000 - fee))`. For a step that ends inside
+the range, let `s` be the starting scaled price, `n` the net input and
+`k = L * 2^96`. Token0 in gives `ceil(k*s / (k+n*s))`. If the denominator
+would overflow 256 bits, core uses `ceil(k / (floor(k/s)+n))`. Token1 in
+gives `s + floor(n*2^96/L)`. After the input delta for the actual price
+move is accounted for, the rest of that step's gross input is its fee.
 
-- **Source:** [EIP-2929](https://eips.ethereum.org/EIPS/eip-2929)
-  (accessed addresses and storage keys),
-  [EIP-3651](https://eips.ethereum.org/EIPS/eip-3651) (warm fee recipient).
+- **Source:** [SwapMath.computeSwapStep](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/SwapMath.sol)
+  and [SqrtPriceMath](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/SqrtPriceMath.sol).
+  Lesson 16 compared six exact-input outputs and ending prices with QuoterV2 at block 19000000.
 - **Checked:** 2026-11-30
 
-### PF-115
+### PF-58
 
-An `SSTORE` that restores an originally nonzero slot can earn a refund.
-The refund depends on the slot's original, current and new values.
-The applied refund is capped at one fifth of gas spent before refunds.
-On the lesson 28 fork of block 26,499,325, each pair restored its swap
-lock and contributed 2,800 gas to the applied refund.
+V3 searches one 256-bit bitmap word at a time. A bit indexes a tick divided
+by the pool's spacing. The lookup rounds negative ticks down. The pool's
+`liquidity()` is the liquidity active at the current tick. A step can end
+at an initialized tick or at the edge of a word with no eligible bit. Reaching
+an initialized tick adds its signed `liquidityNet` when moving up in price
+and subtracts it when moving down. The next search starts at the reached
+tick going up and one tick below it going down.
 
-- **Source:** [EIP-2200](https://eips.ethereum.org/EIPS/eip-2200)
-  (restoring the original value), [EIP-2929](https://eips.ethereum.org/EIPS/eip-2929)
-  (write and warm-read gas), [EIP-3529](https://eips.ethereum.org/EIPS/eip-3529)
-  (refund limit). The two lock writes were checked in the local baseline trace.
+- **Source:** [TickBitmap.nextInitializedTickWithinOneWord](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/TickBitmap.sol)
+  and [UniswapV3Pool.swap](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol).
 - **Checked:** 2026-11-30
 
-### PF-135
+### PF-59
 
-A type-2 transaction calling a contract pays intrinsic gas for its base
-charge and calldata. During execution, an account or storage access can
-cost less if it was already accessed in that transaction. Any gas refund
-is applied after execution. A pair of `gasleft()` readings inside a call
-therefore cannot give the transaction total on its own.
+QuoterV2's `quoteExactInputSingle` calls the pool's swap and uses a callback
+revert to carry the amount received and ending price back to the quoter.
+A zero price limit selects the protocol extreme one unit inside the boundary.
+The quoter also reports a tick count derived from the bitmap between the
+starting and ending tick indices. Its endpoint rounding can include a bit
+outside the prices traversed. At block 19000000, the count for 1,000,000 USDC
+in on the PF-55 pool included tick 197780 even though the swap ended at
+tick 197789.
 
-- **Source:** [EIP-1559, specification](https://eips.ethereum.org/EIPS/eip-1559#specification),
-  [EIP-2929, storage read changes](https://eips.ethereum.org/EIPS/eip-2929#storage-read-changes),
-  [EIP-3529, backwards compatibility](https://eips.ethereum.org/EIPS/eip-3529#backwards-compatibility).
+- **Source:** [QuoterV2](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/lens/QuoterV2.sol)
+  and [PoolTicksCounter](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/libraries/PoolTicksCounter.sol).
+  Lesson 16 compared the returned count with the initialized boundaries reached at block 19000000.
+- **Checked:** 2026-11-30
+
+### PF-60
+
+During a V3 swap the pool transfers the output to the chosen recipient and
+calls `uniswapV3SwapCallback` on the caller. A positive token delta is what
+the caller owes. The pool checks that its input-token balance grew by at
+least that amount. QuoterV2 instead ends the callback by reverting with the
+quote data. Its gas estimate times that attempted pool call. Paying the
+input and completing a two-hop route require a separate measurement.
+
+- **Source:** [UniswapV3Pool.swap](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol)
+  and [QuoterV2.quoteExactInputSingle](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/lens/QuoterV2.sol).
+  Lesson 16 paid the callback in each token on a local fork of block 19000000.
+- **Checked:** 2026-11-30
+
+### PF-74
+
+The Uniswap V2 pair emits `Swap(address,uint256,uint256,uint256,uint256,address)`.
+Its first log topic is
+`0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822`.
+The next two topics hold the caller (`sender`) and output recipient (`to`).
+The four unsigned words in the data are `amount0In`, `amount1In`,
+`amount0Out` and `amount1Out`. The subscripts refer to the pair's
+`token0()` and `token1()`. The inputs are the amounts the pair infers from
+its balances (PF-7). The outputs are the amounts it asked the tokens to
+transfer. The pair emits the event after any swap callback has returned.
+
+- **Source:** [UniswapV2Pair.sol, v1.0.1](https://github.com/Uniswap/v2-core/blob/v1.0.1/contracts/UniswapV2Pair.sol)
+  (`Swap`, `swap`, `token0`, `token1`). Topic computed with `cast keccak`.
+- **Checked:** 2026-11-30
+
+### PF-75
+
+The Uniswap V3 pool emits `Swap(address,address,int256,int256,uint160,uint128,int24)`.
+Its first log topic is
+`0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67`.
+The next two topics hold the caller (`sender`) and output recipient
+(`recipient`). The first two data words are signed amounts for the pool's
+`token0()` and `token1()`. A positive amount is owed to the pool. A
+negative amount gives the quantity the pool pays out, by absolute value.
+The remaining words are the price field `sqrtPriceX96`, active liquidity
+and tick after the swap. The pool emits the event after the swap callback.
+
+- **Source:** [IUniswapV3PoolEvents.sol, v1.0.0](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolEvents.sol),
+  [pool token getters](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolImmutables.sol)
+  and [UniswapV3Pool.swap](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol).
+  Topic computed with `cast keccak`.
+- **Checked:** 2026-11-30
+
+### PF-76
+
+Tether's Ethereum USD₮ contract is `0xdac17f958d2ee523a2206206994597c13d831ec7`.
+It reports the symbol `USDT` and uses 6 decimal places.
+
+- **Source:** [Tether supported protocols, Ethereum Network](https://tether.to/en/supported-protocols/)
+  lists the address. At block 26527180
+  (`0xdaf88386ab49598c79a7f4e263658493f2223abf4d1bba7fdb5672888de859e5`),
+  `symbol()` returned `USDT` and `decimals()` returned 6 in one
+  Multicall3 read (PF-22).
+- **Checked:** 2026-11-30
+
+### PF-80
+
+Uniswap V2 pairs emit `Swap` with four unsigned amounts in the data, in
+the order `amount0In`, `amount1In`, `amount0Out`, `amount1Out`. The taker
+receives output minus input on each side. In V3 the first two data words of
+`Swap` are signed changes in the pool's balances. Negating them gives the
+taker's two legs. V4 has a different `Swap` topic emitted by its PoolManager.
+ERC-20 transfers and approvals, WETH deposits and withdrawals, and a V2
+pair's `Sync` (PF-5) have separate event signatures.
+
+- **Source:** [V2 pair](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol),
+  [V3 pool events](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/pool/IUniswapV3PoolEvents.sol),
+  [V4 PoolManager](https://github.com/Uniswap/v4-core/blob/main/src/interfaces/IPoolManager.sol),
+  [ERC-20 events](https://eips.ethereum.org/EIPS/eip-20#events),
+  [WETH9](https://github.com/gnosis/canonical-weth/blob/master/contracts/WETH9.sol).
+  Lesson 22 matched the V2 and V3 pool logs to receipts on blocks
+  26526888..26527187. It used the V4 topic only to count additional swaps.
+- **Checked:** 2026-11-30
+
+### PF-81
+
+USDT is `0xdac17f958d2ee523a2206206994597c13d831ec7` and has 6 decimals.
+The Uniswap V3 factory at `0x1f98431c8ad98523631ae4a59f267346ea31f984`
+returns a pool by token pair and fee tier. Tier 500 means 0.05%. These
+factory results and token orders were read at block 26527187.
+
+| Pool | Address | token0 | token1 |
+|---|---|---|---|
+| Uniswap V2 USDC/WETH | `0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc` | USDC | WETH |
+| Uniswap V3 USDC/WETH 500 | `0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640` | USDC | WETH |
+| Uniswap V3 WETH/USDT 500 | `0x11b815efb8f581194ae79006d24e0d814b7697f6` | WETH | USDT |
+
+- **Source:** [Tether supported protocols](https://tether.to/en/supported-protocols/),
+  [Uniswap V3 deployments](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments),
+  [V3 factory interface](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/IUniswapV3Factory.sol).
+  Lesson 22 read `getPair` (PF-2), `getPool`, both token slots of each pool,
+  and `decimals()` for the three tokens together through PF-22.
+- **Checked:** 2026-11-30
+
+### PF-82
+
+In execution RPC results, `receipt.from` identifies the transaction sender.
+`receipt.logs` includes events emitted during the whole transaction.
+`logIndex` gives the log position in the block, and `transactionIndex` gives
+the zero-based transaction position. The block's `miner` is its execution
+fee recipient. Its `extraData` is arbitrary data and can include a label.
+
+- **Source:** [Execution API receipts](https://github.com/ethereum/execution-apis/blob/main/src/schemas/receipt.yaml),
+  [block schema](https://github.com/ethereum/execution-apis/blob/main/src/schemas/block.yaml),
+  [Ethereum JSON-RPC](https://ethereum.org/en/developers/apis/json-rpc/).
+  Lesson 22 checked receipt transaction hashes, indices and block hashes
+  against the selected pool logs on blocks 26526888..26527187.
+- **Checked:** 2026-11-30
+
+### PF-83
+
+For a Fulu block, the Beacon API's `GET /eth/v1/beacon/blinded_blocks/{slot}`
+returns the validator's `proposer_index` and the execution payload header's
+`block_hash` in the same block message. On mainnet in the lesson 22 window,
+`(timestamp - genesis_time) / SECONDS_PER_SLOT` gave the slot, with genesis
+time 1606824023 and 12 seconds per slot.
+
+- **Source:** [Beacon API blinded block](https://github.com/ethereum/beacon-APIs/blob/master/apis/beacon/blocks/blinded_block.yaml),
+  [consensus slot clock](https://github.com/ethereum/consensus-specs/blob/master/specs/bellatrix/beacon-chain.md#compute_timestamp_at_slot).
+  Lesson 22 read `/eth/v1/beacon/genesis` and `/eth/v1/config/spec` and
+  matched all 65 candidate-bearing execution hashes on blocks 26526888..26527187.
 - **Checked:** 2026-11-30
 
 ### PF-103
@@ -393,26 +533,56 @@ returned `0xce88686553686DA562CE7Cea497CE749DA109f9F` and that contract's
   Collector and rate read at block 26527187.
 - **Checked:** 2026-11-30
 
-### PF-123
+### PF-109
 
-Receipt status `0x0` means the top-level execution failed. Its ETH value
-transfer rolls back, and the sender pays the fees in PF-6. Status `0x1`
-means success. When sender and destination are the same address, the
-top-level value debits and credits the same balance.
+On the WETH contract in PF-1, `withdraw(wad)` debits `wad` from the
+caller's WETH balance and sends the caller `wad` wei of ETH.
 
-- **Source:** [EIP-658, receipt status](https://eips.ethereum.org/EIPS/eip-658),
-  [EIP-140, rollback](https://eips.ethereum.org/EIPS/eip-140),
-  [Geth, `Transfer`](https://github.com/ethereum/go-ethereum/blob/v1.15.11/core/evm.go).
+- **Source:** [WETH9.sol, `withdraw`](https://github.com/gnosis/canonical-weth/blob/master/contracts/WETH9.sol).
+  On a local fork of block 26499325, withdrawing 244384180092141387 units
+  reduced WETH's ETH balance by that many wei. The calling contract sent
+  the same amount on to the test fee recipient.
 - **Checked:** 2026-11-30
 
-### PF-137
+### PF-113
 
-Before an EIP-1559 transaction executes, the sender must have enough ETH for
-the value it sends plus `gas_limit * max_fee_per_gas`. ETH or tokens earned
-during execution cannot fund this upfront check.
+Under Ethereum's Osaka rules, an ordinary call transaction with an empty
+access list pays a base of 21,000 gas. Let `t` be the number of zero bytes
+in the calldata plus four times the number of nonzero bytes. For the plain
+calls in lesson 28, receipt gas is `21,000 + max(4*t + net_execution, 10*t)`.
+Net execution is execution gas after subtracting the applied refund.
+PF-6 gives the price paid for that gas.
 
-- **Source:** [EIP-1559 specification](https://eips.ethereum.org/EIPS/eip-1559#specification),
-  sender balance checks before `execute_transaction`.
+- **Source:** [EIP-7623](https://eips.ethereum.org/EIPS/eip-7623)
+  (regular calldata charge and floor).
+- **Checked:** 2026-11-30
+
+### PF-114
+
+Warmth lasts for one transaction. The sender, destination, precompiles and
+block fee recipient start warm. For the calls and account probes in lesson
+28, a cold account costs 2,500 gas more than a warm one. An `SLOAD` on a
+cold slot costs 2,000 more than a warm read. An `SSTORE` to a cold slot pays
+2,100 in addition to the write charge. Storage warmth follows the account
+that owns the slot, including during a `DELEGATECALL`.
+
+- **Source:** [EIP-2929](https://eips.ethereum.org/EIPS/eip-2929)
+  (accessed addresses and storage keys),
+  [EIP-3651](https://eips.ethereum.org/EIPS/eip-3651) (warm fee recipient).
+- **Checked:** 2026-11-30
+
+### PF-115
+
+An `SSTORE` that restores an originally nonzero slot can earn a refund.
+The refund depends on the slot's original, current and new values.
+The applied refund is capped at one fifth of gas spent before refunds.
+On the lesson 28 fork of block 26,499,325, each pair restored its swap
+lock and contributed 2,800 gas to the applied refund.
+
+- **Source:** [EIP-2200](https://eips.ethereum.org/EIPS/eip-2200)
+  (restoring the original value), [EIP-2929](https://eips.ethereum.org/EIPS/eip-2929)
+  (write and warm-read gas), [EIP-3529](https://eips.ethereum.org/EIPS/eip-3529)
+  (refund limit). The two lock writes were checked in the local baseline trace.
 - **Checked:** 2026-11-30
 
 ### PF-116
@@ -508,72 +678,16 @@ transaction in this lesson.
   [EIP-3529, refund cap](https://eips.ethereum.org/EIPS/eip-3529#specification).
 - **Checked:** 2026-11-30
 
-### PF-80
+### PF-123
 
-Uniswap V2 pairs emit `Swap` with four unsigned amounts in the data, in
-the order `amount0In`, `amount1In`, `amount0Out`, `amount1Out`. The taker
-receives output minus input on each side. In V3 the first two data words of
-`Swap` are signed changes in the pool's balances. Negating them gives the
-taker's two legs. V4 has a different `Swap` topic emitted by its PoolManager.
-ERC-20 transfers and approvals, WETH deposits and withdrawals, and a V2
-pair's `Sync` (PF-5) have separate event signatures.
+Receipt status `0x0` means the top-level execution failed. Its ETH value
+transfer rolls back, and the sender pays the fees in PF-6. Status `0x1`
+means success. When sender and destination are the same address, the
+top-level value debits and credits the same balance.
 
-- **Source:** [V2 pair](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol),
-  [V3 pool events](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/pool/IUniswapV3PoolEvents.sol),
-  [V4 PoolManager](https://github.com/Uniswap/v4-core/blob/main/src/interfaces/IPoolManager.sol),
-  [ERC-20 events](https://eips.ethereum.org/EIPS/eip-20#events),
-  [WETH9](https://github.com/gnosis/canonical-weth/blob/master/contracts/WETH9.sol).
-  Lesson 22 matched the V2 and V3 pool logs to receipts on blocks
-  26526888..26527187. It used the V4 topic only to count additional swaps.
-- **Checked:** 2026-11-30
-
-### PF-81
-
-USDT is `0xdac17f958d2ee523a2206206994597c13d831ec7` and has 6 decimals.
-The Uniswap V3 factory at `0x1f98431c8ad98523631ae4a59f267346ea31f984`
-returns a pool by token pair and fee tier. Tier 500 means 0.05%. These
-factory results and token orders were read at block 26527187.
-
-| Pool | Address | token0 | token1 |
-|---|---|---|---|
-| Uniswap V2 USDC/WETH | `0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc` | USDC | WETH |
-| Uniswap V3 USDC/WETH 500 | `0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640` | USDC | WETH |
-| Uniswap V3 WETH/USDT 500 | `0x11b815efb8f581194ae79006d24e0d814b7697f6` | WETH | USDT |
-
-- **Source:** [Tether supported protocols](https://tether.to/en/supported-protocols/),
-  [Uniswap V3 deployments](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments),
-  [V3 factory interface](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/IUniswapV3Factory.sol).
-  Lesson 22 read `getPair` (PF-2), `getPool`, both token slots of each pool,
-  and `decimals()` for the three tokens together through PF-22.
-- **Checked:** 2026-11-30
-
-### PF-82
-
-In execution RPC results, `receipt.from` identifies the transaction sender.
-`receipt.logs` includes events emitted during the whole transaction.
-`logIndex` gives the log position in the block, and `transactionIndex` gives
-the zero-based transaction position. The block's `miner` is its execution
-fee recipient. Its `extraData` is arbitrary data and can include a label.
-
-- **Source:** [Execution API receipts](https://github.com/ethereum/execution-apis/blob/main/src/schemas/receipt.yaml),
-  [block schema](https://github.com/ethereum/execution-apis/blob/main/src/schemas/block.yaml),
-  [Ethereum JSON-RPC](https://ethereum.org/en/developers/apis/json-rpc/).
-  Lesson 22 checked receipt transaction hashes, indices and block hashes
-  against the selected pool logs on blocks 26526888..26527187.
-- **Checked:** 2026-11-30
-
-### PF-83
-
-For a Fulu block, the Beacon API's `GET /eth/v1/beacon/blinded_blocks/{slot}`
-returns the validator's `proposer_index` and the execution payload header's
-`block_hash` in the same block message. On mainnet in the lesson 22 window,
-`(timestamp - genesis_time) / SECONDS_PER_SLOT` gave the slot, with genesis
-time 1606824023 and 12 seconds per slot.
-
-- **Source:** [Beacon API blinded block](https://github.com/ethereum/beacon-APIs/blob/master/apis/beacon/blocks/blinded_block.yaml),
-  [consensus slot clock](https://github.com/ethereum/consensus-specs/blob/master/specs/bellatrix/beacon-chain.md#compute_timestamp_at_slot).
-  Lesson 22 read `/eth/v1/beacon/genesis` and `/eth/v1/config/spec` and
-  matched all 65 candidate-bearing execution hashes on blocks 26526888..26527187.
+- **Source:** [EIP-658, receipt status](https://eips.ethereum.org/EIPS/eip-658),
+  [EIP-140, rollback](https://eips.ethereum.org/EIPS/eip-140),
+  [Geth, `Transfer`](https://github.com/ethereum/go-ethereum/blob/v1.15.11/core/evm.go).
 - **Checked:** 2026-11-30
 
 ### PF-125
@@ -603,6 +717,51 @@ reduces existing LPs' share of the pool. Allocating the pool's trading fees
   (`_mintFee`, `mint`, `burn`).
 - **Checked:** 2026-11-30
 
+### PF-133
+
+Let `r` be the SushiSwap USDC price per WETH divided by the Uniswap V2
+price. Before rounding and price impact, the two directions of a round trip
+return `(997/1000)² × r` and `(997/1000)² / r` per unit of input (PF-4).
+Neither exceeds one for `(997/1000)² ≤ r ≤ (1000/997)²`. Measured as
+`10,000 × (r − 1)`, this band runs from −59.91 to about +60.271084 bps.
+Outside it, an integer trade still has to cover both swaps' rounding and
+price impact to make a profit.
+
+- **Source:** Derived from [UniswapV2Library.getAmountOut](https://github.com/Uniswap/v2-periphery/blob/master/contracts/libraries/UniswapV2Library.sol) using the fee for both pairs in PF-4.
+- **Checked:** 2026-11-30
+
+### PF-134
+
+Ethereum executes a block's transactions in index order. Each transaction
+finishes and produces its logs before the next transaction runs. Another
+transaction cannot execute between two logs of the same transaction.
+
+- **Source:** [Ethereum execution specification](https://github.com/ethereum/execution-specs/blob/master/src/ethereum/forks/osaka/fork.py), `apply_body` and `process_transaction`.
+- **Checked:** 2026-11-30
+
+### PF-135
+
+A type-2 transaction calling a contract pays intrinsic gas for its base
+charge and calldata. During execution, an account or storage access can
+cost less if it was already accessed in that transaction. Any gas refund
+is applied after execution. A pair of `gasleft()` readings inside a call
+therefore cannot give the transaction total on its own.
+
+- **Source:** [EIP-1559, specification](https://eips.ethereum.org/EIPS/eip-1559#specification),
+  [EIP-2929, storage read changes](https://eips.ethereum.org/EIPS/eip-2929#storage-read-changes),
+  [EIP-3529, backwards compatibility](https://eips.ethereum.org/EIPS/eip-3529#backwards-compatibility).
+- **Checked:** 2026-11-30
+
+### PF-137
+
+Before an EIP-1559 transaction executes, the sender must have enough ETH for
+the value it sends plus `gas_limit * max_fee_per_gas`. ETH or tokens earned
+during execution cannot fund this upfront check.
+
+- **Source:** [EIP-1559 specification](https://eips.ethereum.org/EIPS/eip-1559#specification),
+  sender balance checks before `execute_transaction`.
+- **Checked:** 2026-11-30
+
 ### PF-149
 
 For Ethereum mainnet USDC and WETH (PF-1), the Uniswap V2 factory in PF-2
@@ -627,165 +786,6 @@ reserve can stay unchanged.
   and [swap accounting and event order](https://github.com/Uniswap/v2-core/blob/816075049f811f1b061bca81d5d040b96f4c07eb/contracts/UniswapV2Pair.sol#L159-L170).
 - **Checked:** 2026-11-30
 
-### PF-74
-
-The Uniswap V2 pair emits `Swap(address,uint256,uint256,uint256,uint256,address)`.
-Its first log topic is
-`0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822`.
-The next two topics hold the caller (`sender`) and output recipient (`to`).
-The four unsigned words in the data are `amount0In`, `amount1In`,
-`amount0Out` and `amount1Out`. The subscripts refer to the pair's
-`token0()` and `token1()`. The inputs are the amounts the pair infers from
-its balances (PF-7). The outputs are the amounts it asked the tokens to
-transfer. The pair emits the event after any swap callback has returned.
-
-- **Source:** [UniswapV2Pair.sol, v1.0.1](https://github.com/Uniswap/v2-core/blob/v1.0.1/contracts/UniswapV2Pair.sol)
-  (`Swap`, `swap`, `token0`, `token1`). Topic computed with `cast keccak`.
-- **Checked:** 2026-11-30
-
-### PF-75
-
-The Uniswap V3 pool emits `Swap(address,address,int256,int256,uint160,uint128,int24)`.
-Its first log topic is
-`0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67`.
-The next two topics hold the caller (`sender`) and output recipient
-(`recipient`). The first two data words are signed amounts for the pool's
-`token0()` and `token1()`. A positive amount is owed to the pool. A
-negative amount gives the quantity the pool pays out, by absolute value.
-The remaining words are the price field `sqrtPriceX96`, active liquidity
-and tick after the swap. The pool emits the event after the swap callback.
-
-- **Source:** [IUniswapV3PoolEvents.sol, v1.0.0](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolEvents.sol),
-  [pool token getters](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolImmutables.sol)
-  and [UniswapV3Pool.swap](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol).
-  Topic computed with `cast keccak`.
-- **Checked:** 2026-11-30
-
-### PF-76
-
-Tether's Ethereum USD₮ contract is `0xdac17f958d2ee523a2206206994597c13d831ec7`.
-It reports the symbol `USDT` and uses 6 decimal places.
-
-- **Source:** [Tether supported protocols, Ethereum Network](https://tether.to/en/supported-protocols/)
-  lists the address. At block 26527180
-  (`0xdaf88386ab49598c79a7f4e263658493f2223abf4d1bba7fdb5672888de859e5`),
-  `symbol()` returned `USDT` and `decimals()` returned 6 in one
-  Multicall3 read (PF-22).
-- **Checked:** 2026-11-30
-
-### PF-55
-
-The Uniswap V3 factory on Ethereum is
-`0x1F98431c8aD98523631AE4a59f267346ea31F984`. Its `getPool` takes two token
-addresses in either order and a fee in millionths. At block 19000000 the
-lookup for USDC, WETH and fee 500 returned `0x88e6A0c2dDD26FEEb64F039a2c41296FcB3f5640`.
-The pool reported USDC as token0, WETH as token1 and a tick spacing of 10.
-The mainnet QuoterV2 is `0x61fFE014bA17989E743c5F6cB21bF9697530B21e`.
-
-- **Source:** Mainnet addresses in [Uniswap's Ethereum deployments](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments).
-  See [UniswapV3Factory.createPool](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Factory.sol)
-  for the two lookup orders. Lesson 16 read the factory and pool at block 19000000.
-- **Checked:** 2026-11-30
-
-### PF-56
-
-In V3, `slot0.sqrtPriceX96` is the square root of the token1/token0 price
-in raw units, scaled by 2^96. Squaring it and dividing by 2^192 gives
-the price. The unrounded price at tick `t` is `1.0001^t`.
-`TickMath.getSqrtRatioAtTick` uses fixed integer factors and rounds up
-when converting the square root to Q64.96.
-`slot0.tick` records which side of a boundary is active. At a boundary,
-deriving the tick from the price alone can pick the wrong side.
-
-- **Source:** [IUniswapV3PoolState.slot0](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolState.sol)
-  and [TickMath](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/TickMath.sol).
-- **Checked:** 2026-11-30
-
-### PF-57
-
-For an exact-input step, V3 first rounds the spendable input after the fee
-down. With active liquidity `L` and scaled square root prices `a <= b`,
-the token0 delta is `L * 2^96 * (b-a) / (a*b)` and the token1 delta is
-`L * (b-a) / 2^96`. Input deltas round up and output deltas round down.
-If the net input reaches the target, the fee is
-`ceil(inputUsed * fee / (1000000 - fee))`. For a step that ends inside
-the range, let `s` be the starting scaled price, `n` the net input and
-`k = L * 2^96`. Token0 in gives `ceil(k*s / (k+n*s))`. If the denominator
-would overflow 256 bits, core uses `ceil(k / (floor(k/s)+n))`. Token1 in
-gives `s + floor(n*2^96/L)`. After the input delta for the actual price
-move is accounted for, the rest of that step's gross input is its fee.
-
-- **Source:** [SwapMath.computeSwapStep](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/SwapMath.sol)
-  and [SqrtPriceMath](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/SqrtPriceMath.sol).
-  Lesson 16 compared six exact-input outputs and ending prices with QuoterV2 at block 19000000.
-- **Checked:** 2026-11-30
-
-### PF-58
-
-V3 searches one 256-bit bitmap word at a time. A bit indexes a tick divided
-by the pool's spacing. The lookup rounds negative ticks down. The pool's
-`liquidity()` is the liquidity active at the current tick. A step can end
-at an initialized tick or at the edge of a word with no eligible bit. Reaching
-an initialized tick adds its signed `liquidityNet` when moving up in price
-and subtracts it when moving down. The next search starts at the reached
-tick going up and one tick below it going down.
-
-- **Source:** [TickBitmap.nextInitializedTickWithinOneWord](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/TickBitmap.sol)
-  and [UniswapV3Pool.swap](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol).
-- **Checked:** 2026-11-30
-
-### PF-59
-
-QuoterV2's `quoteExactInputSingle` calls the pool's swap and uses a callback
-revert to carry the amount received and ending price back to the quoter.
-A zero price limit selects the protocol extreme one unit inside the boundary.
-The quoter also reports a tick count derived from the bitmap between the
-starting and ending tick indices. Its endpoint rounding can include a bit
-outside the prices traversed. At block 19000000, the count for 1,000,000 USDC
-in on the PF-55 pool included tick 197780 even though the swap ended at
-tick 197789.
-
-- **Source:** [QuoterV2](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/lens/QuoterV2.sol)
-  and [PoolTicksCounter](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/libraries/PoolTicksCounter.sol).
-  Lesson 16 compared the returned count with the initialized boundaries reached at block 19000000.
-- **Checked:** 2026-11-30
-
-### PF-60
-
-During a V3 swap the pool transfers the output to the chosen recipient and
-calls `uniswapV3SwapCallback` on the caller. A positive token delta is what
-the caller owes. The pool checks that its input-token balance grew by at
-least that amount. QuoterV2 instead ends the callback by reverting with the
-quote data. Its gas estimate times that attempted pool call. Paying the
-input and completing a two-hop route require a separate measurement.
-
-- **Source:** [UniswapV3Pool.swap](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol)
-  and [QuoterV2.quoteExactInputSingle](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/lens/QuoterV2.sol).
-  Lesson 16 paid the callback in each token on a local fork of block 19000000.
-- **Checked:** 2026-11-30
-
-### PF-133
-
-Let `r` be the SushiSwap USDC price per WETH divided by the Uniswap V2
-price. Before rounding and price impact, the two directions of a round trip
-return `(997/1000)² × r` and `(997/1000)² / r` per unit of input (PF-4).
-Neither exceeds one for `(997/1000)² ≤ r ≤ (1000/997)²`. Measured as
-`10,000 × (r − 1)`, this band runs from −59.91 to about +60.271084 bps.
-Outside it, an integer trade still has to cover both swaps' rounding and
-price impact to make a profit.
-
-- **Source:** Derived from [UniswapV2Library.getAmountOut](https://github.com/Uniswap/v2-periphery/blob/master/contracts/libraries/UniswapV2Library.sol) using the fee for both pairs in PF-4.
-- **Checked:** 2026-11-30
-
-### PF-134
-
-Ethereum executes a block's transactions in index order. Each transaction
-finishes and produces its logs before the next transaction runs. Another
-transaction cannot execute between two logs of the same transaction.
-
-- **Source:** [Ethereum execution specification](https://github.com/ethereum/execution-specs/blob/master/src/ethereum/forks/osaka/fork.py), `apply_body` and `process_transaction`.
-- **Checked:** 2026-11-30
-
 ### PF-179
 
 Ethereum numbers logs from zero across all receipts in a block. A receipt's
@@ -796,6 +796,44 @@ the receipt blooms with bitwise OR. A receipt read by transaction hash
 includes the block hash, transaction index and logs.
 
 - **Source:** Geth v1.16.5 [log indexing](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/types/receipt.go#L353-L375) and [bloom construction](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/types/bloom9.go#L99-L125), and the Ethereum execution API [receipt schema](https://github.com/ethereum/execution-apis/blob/main/src/schemas/receipt.yaml).
+- **Checked:** 2026-11-30
+
+## Binance
+
+These entries are about Binance's public spot market data, which needs no
+account. They are not about a chain.
+
+### PF-19
+
+Binance serves spot candlesticks without an account at
+`GET /api/v3/klines`, with `symbol`, `interval` (the shortest is `1s`),
+`startTime`, `endTime` (both in milliseconds) and `limit`. Klines are identified by their open
+time. The host `data-api.binance.vision` serves public market data only. In
+each returned row, element 0 is the open time in milliseconds, element 4
+is the close price as a decimal string and element 6 is the close time in
+milliseconds. A second without trades still has a row.
+
+- **Source:** [Binance spot REST API](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#klinecandlestick-data)
+  for the endpoint, parameters, host and row layout. The ETHUSDC sample on
+  2026-11-26 covered 1,000 consecutive seconds with no gaps and included
+  495 rows with zero volume.
+- **Checked:** 2026-11-30 (added the end-time parameter and the close-time field).
+
+### PF-84
+
+For the spot REST klines in PF-19, column 6 is the inclusive close time and
+column 8 is the number of trades (zero-based columns, default timestamps
+in milliseconds). The one-second candle opening at Unix second `s` closes
+at `1000*s + 999` milliseconds. Its close can first be used at the next
+whole second. The spot `bookTicker` request takes symbols and returns the
+current best bid and ask. It has no historical-time parameter. Binance's
+documented public spot archive lists trades, aggregate trades and klines.
+
+- **Source:** [Binance spot market data](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#market-data-endpoints),
+  [Binance public archive](https://github.com/binance/binance-public-data#spot).
+  Lesson 22 checked both timestamps on 3,599 consecutive one-second candles
+  per symbol for ETHUSDC and ETHUSDT, opening 2026-11-30 08:26:58 through
+  09:26:56 UTC.
 - **Checked:** 2026-11-30
 
 ## Polymarket
@@ -942,22 +980,6 @@ none of the 12 was `active`. All 395 markets that were neither `active` nor
   PF-17, not a documented rule.
 - **Checked:** 2026-11-26
 
-### PF-19
-
-Binance serves spot candlesticks without an account at
-`GET /api/v3/klines`, with `symbol`, `interval` (the shortest is `1s`),
-`startTime`, `endTime` (both in milliseconds) and `limit`. Klines are identified by their open
-time. The host `data-api.binance.vision` serves public market data only. In
-each returned row, element 0 is the open time in milliseconds, element 4
-is the close price as a decimal string and element 6 is the close time in
-milliseconds. A second without trades still has a row.
-
-- **Source:** [Binance spot REST API](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#klinecandlestick-data)
-  for the endpoint, parameters, host and row layout. The ETHUSDC sample on
-  2026-11-26 covered 1,000 consecutive seconds with no gaps and included
-  495 rows with zero volume.
-- **Checked:** 2026-11-30 (added the end-time parameter and the close-time field).
-
 ### PF-38
 
 On Polygon (chain ID 137), a CTF negative-risk event can use pUSD through
@@ -1017,168 +1039,6 @@ positive, the vault receives the withheld shares and collateral.
   one full YES share in all five questions after the initial splits. The
   conversions returned zero and one pUSD respectively. A positive fee was
   checked in source only.
-- **Checked:** 2026-11-30
-
-## Base
-
-### PF-63
-
-Base mainnet has chain ID 8453 and uses ETH. Its public read endpoint,
-`https://mainnet.base.org`, is free and rate limited. It serves a whole
-block's receipts with `eth_getBlockReceipts`. Base removed the `debug`
-and `trace` namespaces from this endpoint on October 8, 2026. Multicall3
-is deployed on Base at the address in PF-22.
-
-On November 30, 2026, the endpoint answered `eth_chainId` with `0x2105`
-and returned 11 receipts for block 64190607 without an account or API key.
-Its request filter rejected `debug_traceTransaction` for transaction
-`0x6a309c14c04fd48757417f7cbdc88f7e82c9f8f449bd6f04fda3a7b5f502aace`
-in that block with JSON-RPC error `-32611`.
-
-- **Source:** [Base network details](https://docs.base.org/get-started/connect-to-base),
-  [block receipts RPC](https://docs.base.org/base-chain/api-reference/ethereum-json-rpc-api/eth_getBlockReceipts),
-  [Multicall3 deployment list](https://github.com/mds1/multicall3/blob/main/deployments.json).
-- **Checked:** 2026-11-30
-
-### PF-64
-
-For an ordinary transaction, the fee charged on Base in wei is
-`gasUsed * effectiveGasPrice + l1Fee + operatorFee`. The receipt's
-`effectiveGasPrice` includes the L2 base fee and priority fee. Its
-`l1Fee` is the charge for publishing data to Ethereum. From Isthmus until
-Jovian, the operator fee was `(gasUsed * operatorFeeScalar) // 1_000_000
-+ operatorFeeConstant`, with integer division. Jovian changed it to
-`gasUsed * operatorFeeScalar * 100 + operatorFeeConstant` and added the
-`daFootprintGasScalar` receipt field. The receipt includes both operator
-parameters when either is nonzero and omits both when they are zero.
-
-Deposits (type `0x7e`) consume block gas and pay zero fees on the L2
-side. A user who initiates a deposit on Ethereum pays for the L1 transaction
-there.
-
-- **Source:** [Base network fees](https://docs.base.org/specifications/transactions/network-fees),
-  [Jovian operator fee](https://docs.base.org/upgrades/jovian/exec-engine#operator-fee),
-  [Isthmus receipt fields and deposit exemption](https://docs.base.org/upgrades/isthmus/exec-engine#receipts),
-  [deposit execution](https://docs.base.org/specifications/base-protocol/bridging/deposits#execution).
-- **Checked:** 2026-11-30
-
-### PF-65
-
-Base mainnet enabled a minimum L2 base fee of 200,000 wei per gas on
-December 4, 2025. It raised the floor to 5,000,000 wei per gas
-(0.005 gwei) on February 19, 2026. Every unit of gas in an ordinary
-transaction incurs at least that floor while the setting is in force,
-including when the transaction emits no logs.
-
-- **Source:** [Base mainnet configuration changelog](https://docs.base.org/base-chain/network-information/configuration-changelog#base-mainnet),
-  [minimum base fee rule](https://docs.base.org/upgrades/jovian/exec-engine#minimum-base-fee).
-- **Checked:** 2026-11-30
-
-### PF-66
-
-In July 2025 Base introduced Flashblocks on mainnet. The builder streamed
-preconfirmations every 200 milliseconds within a two-second block. Denim
-replaced Flashblocks on November 5, 2026. Each 200-millisecond step is
-now a canonical L2 block with its own hash, receipts and state root.
-The ordinary block timestamp has whole-second resolution. The optional
-`timestampMs` gives milliseconds. In post-Denim blocks the first two
-transactions carry L1 information and the BaseTime update, respectively.
-Both are protocol deposits.
-
-- **Source:** [Base's Flashblocks launch retrospective](https://www.base.org/blog/flashblocks-deep-dive),
-  [Denim mainnet activation](https://docs.base.org/upgrades/denim/overview),
-  [Denim block format and RPC timestamps](https://docs.base.org/upgrades/denim/200ms-blocks).
-- **Checked:** 2026-11-30
-
-### PF-67
-
-An externally owned account on Base can delegate execution to a contract.
-Since Isthmus activated on May 9, 2025, the code of such an account can
-hold a 23-byte delegation indicator made up of `ef0100` followed by the
-20-byte address of the contract whose code will execute. A code lookup
-therefore also finds nonempty code at delegated accounts.
-
-- **Source:** [Base Isthmus activation](https://docs.base.org/upgrades/isthmus/overview),
-  [EIP-7702 delegation indicator](https://eips.ethereum.org/EIPS/eip-7702#delegation-indicator).
-- **Checked:** 2026-11-30
-
-### PF-68
-
-The projects list these pool factories on Base mainnet.
-
-| Deployment | Factory |
-|---|---|
-| Uniswap V2 | `0x8909Dc15e40173Ff4699343b6eB8132c65e18eC6` |
-| Uniswap V3 | `0x33128a8fC17869897dcE68Ed026d694621f6FDfD` |
-| PancakeSwap V3 | `0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865` |
-| Solidly V3 | `0x70Fe4a44EA505cFa3A57b95cF2862D4fd5F0f687` |
-| Aerodrome classic | `0x420DD381b31aEf6683db6B902084cB0FFECe40Da` |
-| Aerodrome Slipstream, initial | `0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A` |
-| Aerodrome Slipstream, Gauge Caps | `0xaDe65c38CD4849aDBA595a4323a8C7DdfE89716a` |
-| Aerodrome Slipstream, Gauges V3 | `0xf8f2eB4940CFE7d13603DDDD87f123820Fc061Ef` |
-
-Uniswap's V2 factory maps the two token addresses to a pool with
-`getPair`. Uniswap V3 and PancakeSwap V3 use the tokens and fee tier with
-`getPool`. Solidly V3 uses the two tokens and the pool's tick spacing
-with `getPool(address,address,int24)`.
-The two Aerodrome factory interfaces expose `isPool(address)` to check
-whether a pool came from that factory.
-
-Uniswap V4 uses a single PoolManager for its pools on Base,
-`0x498581ff718922c3f8e6a244956af099b2652b2b`. A pool ID identifies
-the individual pool in the manager's events.
-
-- **Source:** [Uniswap V2 deployments](https://developers.uniswap.org/docs/protocols/v2/deployments),
-  [Uniswap V3 Base deployments](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-base-deployments),
-  [Uniswap V4 Base deployments](https://developers.uniswap.org/docs/protocols/v4/deployments#base-8453),
-  [PancakeSwap V3 deployments](https://developer.pancakeswap.finance/contracts/v3/addresses),
-  [Solidly Base deployments](https://docs.solidly.com/resources/contract-addresses.html#base),
-  [Aerodrome classic deployments](https://github.com/aerodrome-finance/contracts#deployment),
-  [Slipstream deployments](https://github.com/aerodrome-finance/slipstream#deployments).
-  The factory interfaces specify the membership checks for
-  [Uniswap V2](https://github.com/Uniswap/v2-core/blob/master/contracts/interfaces/IUniswapV2Factory.sol),
-  [Uniswap V3](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/IUniswapV3Factory.sol),
-  [PancakeSwap V3](https://github.com/pancakeswap/pancake-v3-contracts/blob/main/projects/v3-core/contracts/interfaces/IPancakeV3Factory.sol),
-  [Solidly V3](https://sourcify.dev/server/v2/contract/8453/0x70Fe4a44EA505cFa3A57b95cF2862D4fd5F0f687?fields=abi),
-  [Aerodrome classic](https://github.com/aerodrome-finance/contracts/blob/main/contracts/interfaces/factories/IPoolFactory.sol)
-  and [Slipstream](https://github.com/aerodrome-finance/slipstream/blob/main/contracts/core/interfaces/ICLFactory.sol).
-- **Checked:** 2026-11-30
-
-### PF-69
-
-Uniswap V2 and Aerodrome classic pairs emit `Swap` with four unsigned
-amounts in the data, in the order token0 in, token1 in, token0 out,
-token1 out. The recipient appears last in the Uniswap event signature and
-second in Aerodrome's, so the first topics differ. On a simple swap,
-the nonzero input and output identify the direction.
-
-Uniswap V3, Solidly V3 and Aerodrome Slipstream use the same `Swap`
-event signature.
-The first two amounts are signed changes in the pool's balances of token0
-and token1. A positive change is input to the pool and a negative change
-is output from the pool. PancakeSwap V3 uses the same five data words
-followed by the protocol fees in token0 and token1, giving a distinct
-seven-word `Swap` event. The pool's `token0()` and `token1()` identify
-the assets on each leg.
-
-In V4 the manager emits `Swap` with an indexed pool ID and sender.
-Its two signed amounts are from the caller's perspective. For the swap,
-a negative amount is owed to the manager and a positive amount is due
-to the caller. The event precedes the `afterSwap` hook, which can change
-the caller's final settlement. The event omits the token addresses. An
-ERC-20 `Transfer` log identifies its token by the emitting address and
-records the sender, recipient and raw amount.
-
-- **Source:** [Uniswap V2 pair interface](https://github.com/Uniswap/v2-core/blob/master/contracts/interfaces/IUniswapV2Pair.sol),
-  [Aerodrome classic pool interface](https://github.com/aerodrome-finance/contracts/blob/main/contracts/interfaces/IPool.sol),
-  [Uniswap V3 pool events](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/pool/IUniswapV3PoolEvents.sol),
-  [PancakeSwap V3 pool events](https://github.com/pancakeswap/pancake-v3-contracts/blob/main/projects/v3-core/contracts/interfaces/pool/IPancakeV3PoolEvents.sol),
-  [verified Solidly V3 pool source on Base](https://sourcify.dev/server/v2/contract/8453/0x551a0e3d267bea87048f08cc94cc6035ad99221b?fields=abi,sources),
-  [Slipstream pool events](https://github.com/aerodrome-finance/slipstream/blob/main/contracts/core/interfaces/pool/ICLPoolEvents.sol),
-  [Uniswap V4 pool events](https://github.com/Uniswap/v4-core/blob/main/src/interfaces/IPoolManager.sol),
-  [PoolManager implementation](https://github.com/Uniswap/v4-core/blob/main/src/PoolManager.sol),
-  [V4 balance deltas](https://developers.uniswap.org/docs/protocols/v4/guides/flash-accounting),
-  [ERC-20 Transfer](https://eips.ethereum.org/EIPS/eip-20#transfer-1).
 - **Checked:** 2026-11-30
 
 ### PF-93
@@ -1352,6 +1212,168 @@ An amended result restarts the timer. Settlement pays positions and sets
   [Market Lifecycle](https://docs.kalshi.com/getting_started/market_lifecycle.md).
 - **Checked:** 2026-11-30
 
+## Base
+
+### PF-63
+
+Base mainnet has chain ID 8453 and uses ETH. Its public read endpoint,
+`https://mainnet.base.org`, is free and rate limited. It serves a whole
+block's receipts with `eth_getBlockReceipts`. Base removed the `debug`
+and `trace` namespaces from this endpoint on October 8, 2026. Multicall3
+is deployed on Base at the address in PF-22.
+
+On November 30, 2026, the endpoint answered `eth_chainId` with `0x2105`
+and returned 11 receipts for block 64190607 without an account or API key.
+Its request filter rejected `debug_traceTransaction` for transaction
+`0x6a309c14c04fd48757417f7cbdc88f7e82c9f8f449bd6f04fda3a7b5f502aace`
+in that block with JSON-RPC error `-32611`.
+
+- **Source:** [Base network details](https://docs.base.org/get-started/connect-to-base),
+  [block receipts RPC](https://docs.base.org/base-chain/api-reference/ethereum-json-rpc-api/eth_getBlockReceipts),
+  [Multicall3 deployment list](https://github.com/mds1/multicall3/blob/main/deployments.json).
+- **Checked:** 2026-11-30
+
+### PF-64
+
+For an ordinary transaction, the fee charged on Base in wei is
+`gasUsed * effectiveGasPrice + l1Fee + operatorFee`. The receipt's
+`effectiveGasPrice` includes the L2 base fee and priority fee. Its
+`l1Fee` is the charge for publishing data to Ethereum. From Isthmus until
+Jovian, the operator fee was `(gasUsed * operatorFeeScalar) // 1_000_000
++ operatorFeeConstant`, with integer division. Jovian changed it to
+`gasUsed * operatorFeeScalar * 100 + operatorFeeConstant` and added the
+`daFootprintGasScalar` receipt field. The receipt includes both operator
+parameters when either is nonzero and omits both when they are zero.
+
+Deposits (type `0x7e`) consume block gas and pay zero fees on the L2
+side. A user who initiates a deposit on Ethereum pays for the L1 transaction
+there.
+
+- **Source:** [Base network fees](https://docs.base.org/specifications/transactions/network-fees),
+  [Jovian operator fee](https://docs.base.org/upgrades/jovian/exec-engine#operator-fee),
+  [Isthmus receipt fields and deposit exemption](https://docs.base.org/upgrades/isthmus/exec-engine#receipts),
+  [deposit execution](https://docs.base.org/specifications/base-protocol/bridging/deposits#execution).
+- **Checked:** 2026-11-30
+
+### PF-65
+
+Base mainnet enabled a minimum L2 base fee of 200,000 wei per gas on
+December 4, 2025. It raised the floor to 5,000,000 wei per gas
+(0.005 gwei) on February 19, 2026. Every unit of gas in an ordinary
+transaction incurs at least that floor while the setting is in force,
+including when the transaction emits no logs.
+
+- **Source:** [Base mainnet configuration changelog](https://docs.base.org/base-chain/network-information/configuration-changelog#base-mainnet),
+  [minimum base fee rule](https://docs.base.org/upgrades/jovian/exec-engine#minimum-base-fee).
+- **Checked:** 2026-11-30
+
+### PF-66
+
+In July 2025 Base introduced Flashblocks on mainnet. The builder streamed
+preconfirmations every 200 milliseconds within a two-second block. Denim
+replaced Flashblocks on November 5, 2026. Each 200-millisecond step is
+now a canonical L2 block with its own hash, receipts and state root.
+The ordinary block timestamp has whole-second resolution. The optional
+`timestampMs` gives milliseconds. In post-Denim blocks the first two
+transactions carry L1 information and the BaseTime update, respectively.
+Both are protocol deposits.
+
+- **Source:** [Base's Flashblocks launch retrospective](https://www.base.org/blog/flashblocks-deep-dive),
+  [Denim mainnet activation](https://docs.base.org/upgrades/denim/overview),
+  [Denim block format and RPC timestamps](https://docs.base.org/upgrades/denim/200ms-blocks).
+- **Checked:** 2026-11-30
+
+### PF-67
+
+An externally owned account on Base can delegate execution to a contract.
+Since Isthmus activated on May 9, 2025, the code of such an account can
+hold a 23-byte delegation indicator made up of `ef0100` followed by the
+20-byte address of the contract whose code will execute. A code lookup
+therefore also finds nonempty code at delegated accounts.
+
+- **Source:** [Base Isthmus activation](https://docs.base.org/upgrades/isthmus/overview),
+  [EIP-7702 delegation indicator](https://eips.ethereum.org/EIPS/eip-7702#delegation-indicator).
+- **Checked:** 2026-11-30
+
+### PF-68
+
+The projects list these pool factories on Base mainnet.
+
+| Deployment | Factory |
+|---|---|
+| Uniswap V2 | `0x8909Dc15e40173Ff4699343b6eB8132c65e18eC6` |
+| Uniswap V3 | `0x33128a8fC17869897dcE68Ed026d694621f6FDfD` |
+| PancakeSwap V3 | `0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865` |
+| Solidly V3 | `0x70Fe4a44EA505cFa3A57b95cF2862D4fd5F0f687` |
+| Aerodrome classic | `0x420DD381b31aEf6683db6B902084cB0FFECe40Da` |
+| Aerodrome Slipstream, initial | `0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A` |
+| Aerodrome Slipstream, Gauge Caps | `0xaDe65c38CD4849aDBA595a4323a8C7DdfE89716a` |
+| Aerodrome Slipstream, Gauges V3 | `0xf8f2eB4940CFE7d13603DDDD87f123820Fc061Ef` |
+
+Uniswap's V2 factory maps the two token addresses to a pool with
+`getPair`. Uniswap V3 and PancakeSwap V3 use the tokens and fee tier with
+`getPool`. Solidly V3 uses the two tokens and the pool's tick spacing
+with `getPool(address,address,int24)`.
+The two Aerodrome factory interfaces expose `isPool(address)` to check
+whether a pool came from that factory.
+
+Uniswap V4 uses a single PoolManager for its pools on Base,
+`0x498581ff718922c3f8e6a244956af099b2652b2b`. A pool ID identifies
+the individual pool in the manager's events.
+
+- **Source:** [Uniswap V2 deployments](https://developers.uniswap.org/docs/protocols/v2/deployments),
+  [Uniswap V3 Base deployments](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-base-deployments),
+  [Uniswap V4 Base deployments](https://developers.uniswap.org/docs/protocols/v4/deployments#base-8453),
+  [PancakeSwap V3 deployments](https://developer.pancakeswap.finance/contracts/v3/addresses),
+  [Solidly Base deployments](https://docs.solidly.com/resources/contract-addresses.html#base),
+  [Aerodrome classic deployments](https://github.com/aerodrome-finance/contracts#deployment),
+  [Slipstream deployments](https://github.com/aerodrome-finance/slipstream#deployments).
+  The factory interfaces specify the membership checks for
+  [Uniswap V2](https://github.com/Uniswap/v2-core/blob/master/contracts/interfaces/IUniswapV2Factory.sol),
+  [Uniswap V3](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/IUniswapV3Factory.sol),
+  [PancakeSwap V3](https://github.com/pancakeswap/pancake-v3-contracts/blob/main/projects/v3-core/contracts/interfaces/IPancakeV3Factory.sol),
+  [Solidly V3](https://sourcify.dev/server/v2/contract/8453/0x70Fe4a44EA505cFa3A57b95cF2862D4fd5F0f687?fields=abi),
+  [Aerodrome classic](https://github.com/aerodrome-finance/contracts/blob/main/contracts/interfaces/factories/IPoolFactory.sol)
+  and [Slipstream](https://github.com/aerodrome-finance/slipstream/blob/main/contracts/core/interfaces/ICLFactory.sol).
+- **Checked:** 2026-11-30
+
+### PF-69
+
+Uniswap V2 and Aerodrome classic pairs emit `Swap` with four unsigned
+amounts in the data, in the order token0 in, token1 in, token0 out,
+token1 out. The recipient appears last in the Uniswap event signature and
+second in Aerodrome's, so the first topics differ. On a simple swap,
+the nonzero input and output identify the direction.
+
+Uniswap V3, Solidly V3 and Aerodrome Slipstream use the same `Swap`
+event signature.
+The first two amounts are signed changes in the pool's balances of token0
+and token1. A positive change is input to the pool and a negative change
+is output from the pool. PancakeSwap V3 uses the same five data words
+followed by the protocol fees in token0 and token1, giving a distinct
+seven-word `Swap` event. The pool's `token0()` and `token1()` identify
+the assets on each leg.
+
+In V4 the manager emits `Swap` with an indexed pool ID and sender.
+Its two signed amounts are from the caller's perspective. For the swap,
+a negative amount is owed to the manager and a positive amount is due
+to the caller. The event precedes the `afterSwap` hook, which can change
+the caller's final settlement. The event omits the token addresses. An
+ERC-20 `Transfer` log identifies its token by the emitting address and
+records the sender, recipient and raw amount.
+
+- **Source:** [Uniswap V2 pair interface](https://github.com/Uniswap/v2-core/blob/master/contracts/interfaces/IUniswapV2Pair.sol),
+  [Aerodrome classic pool interface](https://github.com/aerodrome-finance/contracts/blob/main/contracts/interfaces/IPool.sol),
+  [Uniswap V3 pool events](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/pool/IUniswapV3PoolEvents.sol),
+  [PancakeSwap V3 pool events](https://github.com/pancakeswap/pancake-v3-contracts/blob/main/projects/v3-core/contracts/interfaces/pool/IPancakeV3PoolEvents.sol),
+  [verified Solidly V3 pool source on Base](https://sourcify.dev/server/v2/contract/8453/0x551a0e3d267bea87048f08cc94cc6035ad99221b?fields=abi,sources),
+  [Slipstream pool events](https://github.com/aerodrome-finance/slipstream/blob/main/contracts/core/interfaces/pool/ICLPoolEvents.sol),
+  [Uniswap V4 pool events](https://github.com/Uniswap/v4-core/blob/main/src/interfaces/IPoolManager.sol),
+  [PoolManager implementation](https://github.com/Uniswap/v4-core/blob/main/src/PoolManager.sol),
+  [V4 balance deltas](https://developers.uniswap.org/docs/protocols/v4/guides/flash-accounting),
+  [ERC-20 Transfer](https://eips.ethereum.org/EIPS/eip-20#transfer-1).
+- **Checked:** 2026-11-30
+
 ## Arbitrum
 
 ### PF-86
@@ -1432,23 +1454,4 @@ price or customer transaction list.
 - **Source:** [Controller event](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol#L106-L121),
   [initial assignment](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L354-L371)
   and [transfer logic](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L522-L559).
-- **Checked:** 2026-11-30
-
-## Binance
-
-### PF-84
-
-For the spot REST klines in PF-19, column 6 is the inclusive close time and
-column 8 is the number of trades (zero-based columns, default timestamps
-in milliseconds). The one-second candle opening at Unix second `s` closes
-at `1000*s + 999` milliseconds. Its close can first be used at the next
-whole second. The spot `bookTicker` request takes symbols and returns the
-current best bid and ask. It has no historical-time parameter. Binance's
-documented public spot archive lists trades, aggregate trades and klines.
-
-- **Source:** [Binance spot market data](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#market-data-endpoints),
-  [Binance public archive](https://github.com/binance/binance-public-data#spot).
-  Lesson 22 checked both timestamps on 3,599 consecutive one-second candles
-  per symbol for ETHUSDC and ETHUSDT, opening 2026-11-30 08:26:58 through
-  09:26:56 UTC.
 - **Checked:** 2026-11-30
