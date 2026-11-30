@@ -116,6 +116,8 @@ The reverse order had a maximum profit of zero with zero input.
 | Gas cost (USDC) | 15.596872 | 15.051131 |
 | Net profit (USDC) | **−15.562594** | **−19.800815** |
 
+![At block 16805000, raising the input from 1 to 1,000,000 USDC lowered the average DAI per USDC by about 0.05% on Curve and 5.68% on V2. The best Curve-first gross profit was 0.034278 USDC, a loss of 15.562594 USDC after gas at that size.](figures/quotes-by-size.svg)
+
 The fork test starts with USDC and an existing Curve allowance. It measures
 each order in an isolated transaction, including calldata and the applied
 refund. The Curve-only measurement includes its call overhead. The tokens
@@ -154,6 +156,8 @@ a priority fee and competing for block position would change the cost.
 Other blocks, venues and USDT round trips were not tested.
 
 ## Offline checks
+
+Regenerate the figure with `python3 lessons/29-stableswap-against-v2/figures.py`.
 
 ```bash
 python3 -m unittest discover -s lessons/29-stableswap-against-v2
