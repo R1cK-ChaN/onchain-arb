@@ -19,8 +19,13 @@ def tx(tx_hash, sender, to, value=0):
     return {"hash": tx_hash, "from": sender, "to": to, "value": hex(value)}
 
 
-def receipt(tx_hash, gas_used, price):
-    return {"transactionHash": tx_hash, "gasUsed": hex(gas_used), "effectiveGasPrice": hex(price)}
+def receipt(tx_hash, gas_used, price, status=1):
+    return {
+        "transactionHash": tx_hash,
+        "gasUsed": hex(gas_used),
+        "effectiveGasPrice": hex(price),
+        "status": hex(status),
+    }
 
 
 def block(transactions, withdrawals=()):
@@ -35,7 +40,7 @@ def block(transactions, withdrawals=()):
 
 
 class AccountBlockTest(unittest.TestCase):
-    def test_direct_payment_is_what_priority_fees_do_not_explain(self):
+    def test_residual_equals_known_payment_when_all_outflows_are_accounted_for(self):
         # Alice pays a 2 gwei tip on 100,000 gas: 0.0002 ETH of priority fee.
         # A searcher pays no tip but its contract sends the builder 0.5 ETH.
         # The builder then sends 0.4 ETH on, at the base fee, using 21,000 gas.
@@ -58,7 +63,7 @@ class AccountBlockTest(unittest.TestCase):
         result = account_block(block(transactions), receipts, before, after)
 
         self.assertEqual(result["priority"], priority)
-        self.assertEqual(result["direct"], direct)
+        self.assertEqual(result["residual"], direct)
         self.assertEqual(result["passed_on"], 4 * ETH // 10)
         self.assertEqual(result["burned"], 421_000 * BASE_FEE)
         self.assertEqual(result["sent_to"][PROPOSER], 4 * ETH // 10)
@@ -68,7 +73,7 @@ class AccountBlockTest(unittest.TestCase):
         transactions = [tx("0x01", ALICE, PROPOSER)]
         receipts = [receipt("0x01", 50_000, BASE_FEE + GWEI)]
         result = account_block(block(transactions), receipts, 0, 50_000 * GWEI)
-        self.assertEqual(result["direct"], 0)
+        self.assertEqual(result["residual"], 0)
 
     def test_withdrawal_to_the_fee_recipient_is_not_a_payment(self):
         withdrawals = [
@@ -76,7 +81,54 @@ class AccountBlockTest(unittest.TestCase):
             {"address": ALICE, "amount": hex(7 * GWEI)},
         ]
         result = account_block(block([], withdrawals), [], 0, 3 * GWEI * GWEI)
-        self.assertEqual(result["direct"], 0)
+        self.assertEqual(result["residual"], 0)
+
+    def test_reverted_recipient_transfer_pays_only_fees(self):
+        transactions = [tx("0x01", BUILDER, PROPOSER, ETH)]
+        receipts = [receipt("0x01", 35_000, BASE_FEE, status=0)]
+        before = 10 * ETH
+        result = account_block(block(transactions), receipts, before, before - 35_000 * BASE_FEE)
+        self.assertEqual((result["residual"], result["passed_on"], result["sent_to"]), (0, 0, {}))
+
+    def test_successful_self_transfer_pays_only_fees(self):
+        transactions = [tx("0x01", BUILDER, "0x" + BUILDER[2:].upper(), ETH)]
+        receipts = [receipt("0x01", 21_000, BASE_FEE)]
+        before = 10 * ETH
+        result = account_block(block(transactions), receipts, before, before - 21_000 * BASE_FEE)
+        self.assertEqual((result["residual"], result["passed_on"], result["sent_to"]), (0, 0, {}))
+
+    def test_successful_contract_creation_records_endowment_at_created_address(self):
+        transactions = [tx("0x01", BUILDER, None, ETH)]
+        receipts = [dict(receipt("0x01", 80_000, BASE_FEE), contractAddress=PROPOSER)]
+        before = 10 * ETH
+        after = before - ETH - 80_000 * BASE_FEE
+        result = account_block(block(transactions), receipts, before, after)
+        self.assertEqual(result["residual"], 0)
+        self.assertEqual(result["sent_to"], {PROPOSER: ETH})
+        self.assertEqual(result["passed_on"], ETH)
+
+    def test_blob_fee_is_burned_and_debited_only_to_its_sender(self):
+        fees = 21_000 * BASE_FEE + 131_072 * 7
+        for sender in (BUILDER, ALICE):
+            with self.subTest(sender=sender):
+                transactions = [dict(tx("0x01", sender, PROPOSER), type="0x3")]
+                charged = receipt("0x01", 21_000, BASE_FEE)
+                charged.update(blobGasUsed=hex(131_072), blobGasPrice=hex(7))
+                before = 10 * ETH
+                after = before - fees if sender == BUILDER else before
+                result = account_block(block(transactions), [charged], before, after)
+                self.assertEqual((result["residual"], result["burned"]), (0, 210_000_000_917_504))
+                self.assertEqual(result["blob_burned"], 917_504)
+                self.assertEqual(result["priority"], 0)
+
+    def test_residual_nets_internal_inflow_and_outflow(self):
+        # A contract recipient receives 5 ETH and sends 3 ETH during Alice's call.
+        transactions = [tx("0x01", ALICE, BUILDER, 5 * ETH)]
+        receipts = [receipt("0x01", 60_000, BASE_FEE)]
+        result = account_block(block(transactions), receipts, 0, 2 * ETH)
+        self.assertEqual(result["residual"], 2 * ETH)
+        self.assertEqual(result["direct"], result["residual"])
+        self.assertEqual((result["passed_on"], result["sent_to"]), (0, {}))
 
 
 class PositionStatsTest(unittest.TestCase):

@@ -73,16 +73,18 @@ can emit more than one `Sync` in a block, and the last one equals
 
 ### PF-6
 
-A transaction pays `gasUsed * effectiveGasPrice`. The block's base fee per gas
-is burned. The remainder, `effectiveGasPrice - baseFeePerGas` per gas, is the
-priority fee and goes to the block's fee recipient. A receipt does not show
-any other payment a transaction makes to the fee recipient, such as a direct
-ETH transfer from a contract.
+The RPC receipt gives the execution gas used and the effective price. The
+sender pays `gasUsed * effectiveGasPrice` for execution. Of that,
+`gasUsed * baseFeePerGas` is burned at the block's base fee. The rest goes
+to the block's fee recipient as a priority fee. For a blob transaction the
+receipt also gives `blobGasUsed` and `blobGasPrice`. Their product in wei
+is burned at the sender's expense, even if execution fails. The receipt
+has no field listing internal ETH transfers.
 
-- **Source:** [EIP-1559](https://eips.ethereum.org/EIPS/eip-1559). The last
-  sentence follows from what a receipt contains and was not checked against a
-  trace.
-- **Checked:** 2026-11-26
+- **Source:** [EIP-1559](https://eips.ethereum.org/EIPS/eip-1559),
+  [EIP-4844, gas accounting](https://eips.ethereum.org/EIPS/eip-4844#gas-accounting),
+  [Ethereum Execution APIs, receipt fields](https://ethereum.github.io/execution-apis/api/methods/eth_getTransactionReceipt/).
+- **Checked:** 2026-11-30
 
 ### PF-7
 
@@ -378,6 +380,16 @@ returned `0xce88686553686DA562CE7Cea497CE749DA109f9F` and that contract's
   [fixed-point multiplication](https://github.com/balancer/balancer-v2-monorepo/blob/e91a2b643a49856f51a648d175667c1b48cf3377/pkg/solidity-utils/contracts/math/FixedPoint.sol)
   and [Balancer error codes](https://github.com/balancer/balancer-v2-monorepo/blob/e91a2b643a49856f51a648d175667c1b48cf3377/pkg/interfaces/contracts/solidity-utils/helpers/BalancerErrors.sol).
   Collector and rate read at block 26527187.
+### PF-123
+
+Receipt status `0x0` means the top-level execution failed. Its ETH value
+transfer rolls back, and the sender pays the fees in PF-6. Status `0x1`
+means success. When sender and destination are the same address, the
+top-level value debits and credits the same balance.
+
+- **Source:** [EIP-658, receipt status](https://eips.ethereum.org/EIPS/eip-658),
+  [EIP-140, rollback](https://eips.ethereum.org/EIPS/eip-140),
+  [Geth, `Transfer`](https://github.com/ethereum/go-ethereum/blob/v1.15.11/core/evm.go).
 - **Checked:** 2026-11-30
 
 ## Polymarket
