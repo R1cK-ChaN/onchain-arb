@@ -2,9 +2,10 @@
 
 Aave liquidators repay debt and receive collateral at a discount. How
 large were their payments to block fee recipients compared with that
-discount? In the 50 blocks below, tips and direct ETH payments together
-equaled **67.1%** of the oracle-marked bonus. Direct transfers accounted
-for most of that amount. The gas price alone misses them.
+discount? Across 52 liquidations in Ethereum blocks 20460000–20460199,
+fee recipients received **$27,462.16**, or **65.95%** of the oracle-marked
+bonus. Direct ETH transfers accounted for $27,132.12 of that total.
+The rest came from priority fees.
 
 ## Run it
 
@@ -77,50 +78,49 @@ millionths of a dollar.
 Addresses, event definitions and sources are in the
 [protocol facts](../../docs/protocol-facts.md).
 
-## Observed at blocks 20460150–20460199
+## Observed at blocks 20460000–20460199
 
-The 50 finalized Ethereum mainnet blocks span **2024-08-05 05:03:11
+The 200 finalized Ethereum mainnet blocks span **2024-08-05 04:33:11
 through 05:12:59 UTC**. The last block hash is
 `0x8268fff48648d5f8176fe016140f1965c6f42819bf6d00a73c40ecd9558b85c4`.
-This sample covers the last 50 blocks of the earlier 200-block window
-selected for liquidation activity. MEV Blocker and dRPC independently
-returned the same 31 events. They cover 31 borrowers in 29 transactions
-across 10 blocks. Two transactions each contain two liquidations. The
-other 27 each contain one. Fees and net flows are measured per transaction.
-All 31 events paid out the underlying collateral.
+The window was selected for liquidation activity. MEV Blocker and dRPC
+independently returned the same 52 events. They cover 52 borrowers in
+46 transactions across 27 blocks. Of those transactions, 41 had one
+liquidation each, 4 had two each and 1 had three. Fees and net flows are
+measured per transaction. All 52 events paid out the underlying collateral.
 
-At those 10 block ends, the debt repaid was worth **$787,438.482** at
-oracle prices. The collateral awarded was worth **$827,250.347**.
-Their difference, **$39,811.865**, is the marked bonus used as the
+At those 27 block ends, the debt repaid was worth **$820,114.84** at
+oracle prices. The collateral awarded was worth **$861,755.07**.
+Their difference, **$41,640.23**, is the marked bonus used as the
 denominator below.
 
 | Cost or remainder in this window | Oracle value | Percent of marked bonus |
 |---|---:|---:|
-| Gas burned | $2,109.141 | 5.3% |
-| Priority fees to the block fee recipient | $277.168 | 0.7% |
-| Direct ETH payments to the block fee recipient | $26,425.239 | 66.4% |
-| Marked bonus less gas and direct payments, before trading costs | $11,000.317 | 27.6% |
+| Gas burned | $2,759.69 | 6.63% |
+| Priority fees to the block fee recipient | $330.04 | 0.79% |
+| Direct ETH payments to the block fee recipient | $27,132.12 | 65.16% |
+| Marked bonus less gas and direct payments, before trading costs | $11,418.38 | 27.42% |
 
-The 29 transactions paid 1.039173595904618863 ETH in gas, including tips.
-Direct payments totaled 11.521312063802549188 ETH across 21 transactions.
-All 29 balance checks agreed with the call traces, including the 8
+The 46 transactions paid 1.339166011173570795 ETH in gas, including tips.
+Direct payments totaled 11.823515115434267580 ETH across 35 transactions.
+All 46 balance checks agreed with the call traces, including the 11
 transactions with no direct payment. Together, tips and direct payments
-to the fee recipients were worth **$26,702.407**.
+to the fee recipients were worth **$27,462.16**.
 
-![At blocks 20460150–20460199, direct ETH payments equaled 66.4% of the oracle-marked bonus and tips equaled 0.7%, for a combined 67.1%.](figures/bonus-split.svg)
+![At blocks 20460000–20460199, direct ETH payments equaled 65.16% of the oracle-marked bonus and tips equaled 0.79%, for a combined 65.95%.](figures/bonus-split.svg)
 
-All 29 receipts showed a swap. Ten also showed an explicit flash loan,
-nine from Balancer V2 and one from Morpho Blue. In 11 of the other 19,
+All 46 receipts showed a swap. Ten also showed an explicit flash loan,
+nine from Balancer V2 and one from Morpho Blue. In 27 of the other 36,
 the trace placed a liquidation inside a V3-style swap callback. For
 example, at block 20460185 the pool sent 1,534.633018 USDC to the liquidator
 before the callback used that amount to repay the debt. The receipt had no
 separate flash-loan event. [Transaction at index 14](https://etherscan.io/tx/0x57a17d1ac2ffed46135140a41e9bab4475b4d8485cfa8feb2149983815980e94)
 
-Ten Pool caller addresses executed the 31 liquidations. The busiest two
-handled 6 and 5, together **35.48%** of the events. Ranked by marked
-bonus, the top two accounted for **45.70%** before costs. Fifteen
-addresses sent the 29 transactions. Their zero-based positions ranged
-from 1 to 67, with 15 of 29 in the first ten positions of their blocks.
+Eleven Pool caller addresses executed the 52 liquidations. The busiest two
+handled 13 and 12, together **48.08%** of the events. Ranked by marked
+bonus, the top two accounted for **45.18%** before costs. Sixteen
+addresses sent the 46 transactions. Their zero-based positions ranged
+from 1 to 155, with 19 of 46 in the first ten positions of their blocks.
 
 ### How long had the borrower been below the threshold?
 
@@ -134,18 +134,20 @@ observed run of unhealthy block ends (PF-279).
 
 | Blocks from the observed crossing to liquidation | Events in the window |
 |---|---:|
-| 0 | 20 |
+| 0 | 23 |
 | 1 | 8 |
 | 2 | 1 |
 | 3 | 1 |
-| At least 32 prior unhealthy block ends | 1 |
+| 20 | 1 |
+| 23 | 1 |
+| At least 32 prior unhealthy block ends | 17 |
 
 ## Reading the result
 
-The earlier 200-block sample (20460000–20460199) gave a ratio of 65.95%,
-compared with 67.1% in these 50 blocks. Both compare payment size with
-the marked bonus. The traces identify who paid. They do not establish
-how much of a payment the collateral discount financed.
+Across these 200 blocks, priority fees alone equaled 0.79% of the
+marked bonus. Including direct ETH transfers raises the share to 65.95%.
+The traces identify who paid. How much of each payment came from the
+collateral discount remains unknown.
 
 At block 20460189, the transaction at index 61 repaid **43,617.037165 USDT**
 and received **19.938320912915144165 WETH**. The marked bonus was
@@ -155,8 +157,8 @@ After $71.08638226 in gas, the marked remainder was −$90.97061645. The
 sender and Pool caller's combined net flow was positive, worth $6.32693763
 at that block. [Transaction at index 61](https://etherscan.io/tx/0x2394605eeb923b4c988cb2ab913498775861430ee6fb642e9a1063fd5c1d5f8a)
 
-Over the 50 blocks, the sender and Pool caller addresses had **−$5,357.05**
-in combined marked net flows. The $11,000.317 remainder uses oracle
+Over the 200 blocks, the sender and Pool caller addresses had **−$5,316.07**
+in combined marked net flows. The $11,418.38 remainder uses oracle
 prices. What stays at the measured addresses also depends on exchange
 rates, funding costs and where a contract sends the proceeds. At block
 20460155, one liquidator sent **4,025.523140 USDC** to a third address
@@ -170,8 +172,8 @@ destination but gives no evidence of who owns it.
 - The first block at which a particular pair could actually be liquidated
   is unresolved. End-of-block health factors miss crossings and recoveries
   inside a block. Earlier unhealthy episodes, pair eligibility and
-  reserve restrictions were not reconstructed. For one event the account
-  was already below one at the oldest checked close.
+  reserve restrictions were not reconstructed. For 17 of the 52 events,
+  the account was below one at every one of the 32 prior closes checked.
 - The oracle mark uses each asset's block-end price. An intrablock update
   or an eMode price source can make it differ from the execution mark.
   A swap log establishes that the transaction swapped. It does not trace
@@ -181,7 +183,9 @@ destination but gives no evidence of who owns it.
   ownership, third-party payout wallets, silent token balance changes and
   off-chain settlements remain unknown. A block fee recipient can pass
   revenue to a proposer. The builder's final profit was not observed.
-- The scan finds successful Pool events. It excludes reverted attempts,
+- The 200 blocks were chosen for liquidation activity. They cannot
+  establish the typical payment share. The scan finds successful Pool
+  events. It excludes reverted attempts,
   losing transactions that were never included, and their costs. A place
   near the front of the block does not reveal the competing bids.
 
@@ -196,8 +200,12 @@ a network connection.
 python3 -B -m unittest discover -s lessons/34-liquidations
 ```
 
-After an online run has cached all the reads, replay the full observation
-from both endpoints' caches.
+After an online run has cached all the reads, replay the 200 blocks from
+both endpoints' caches. The command rebuilds `data/report.json`. Its
+`summary` gives the totals used for the percentages. The transaction
+records give the event counts, positions and individual amounts. The cached
+boundary headers provide the UTC times, and the receipts show the token
+transfers in the examples.
 
 ```bash
 python3 lessons/34-liquidations/measure.py --offline

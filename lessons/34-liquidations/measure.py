@@ -12,10 +12,10 @@ from state import (
     LIQUIDATION_TOPIC, POOL, WETH, decode_event, format_units, health_history, read_market, value,
 )
 
-FIRST = 20_460_150
+FIRST = 20_460_000
 LAST = 20_460_199
 ANCHORS = {
-    FIRST: "0x7e9c1b91c40c5171cc05a32a68378769b579cc273add364c5bbfe45cb52d94ae",
+    FIRST: "0x3d4159da8b72271ab64ab68cc16886033aee99169daa82ba375d024b7628b03b",
     LAST: "0x8268fff48648d5f8176fe016140f1965c6f42819bf6d00a73c40ecd9558b85c4",
 }
 TRACE_RPC = "https://eth.drpc.org"
