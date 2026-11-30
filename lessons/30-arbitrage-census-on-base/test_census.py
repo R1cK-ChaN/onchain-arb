@@ -1,6 +1,8 @@
 """Check the accounting and the report on small, hand-made Base receipts."""
 
+import re
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import census
@@ -27,6 +29,20 @@ def receipt(index, token, amount, gain):
 
 
 class ReportTests(unittest.TestCase):
+    def test_ethereum_comparison_uses_archived_window(self):
+        archived_rows = (
+            "https://github.com/R1cK-ChaN/onchain-arb/blob/"
+            "272b8b7f225ab57963e237c9da44d30bfd1b3662/"
+            "lessons/21-atomic-arbitrage-census/transactions.md"
+        )
+        for name in ("README.md", "README.zh.md"):
+            with self.subTest(name=name):
+                report = Path(__file__).with_name(name).read_text(encoding="utf-8")
+                row_links = re.findall(r"\]\(([^)\s]*transactions\.md)\)", report)
+                self.assertEqual(set(row_links), {archived_rows})
+                introduction = report.partition("\n## ")[0]
+                self.assertIn("26,527,425–26,527,474", introduction)
+
     def test_run_with_deposits_usdc_and_a_subsecond_window(self):
         parent = {"number": 12, "timestampMs": 1000, "hash": "parent"}
         tx, known = receipt(2, census.USDC, 5_000_000, 11_123)

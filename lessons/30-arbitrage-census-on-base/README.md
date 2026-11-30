@@ -3,7 +3,8 @@
 In one finalized minute on Base, 12 transactions met the swap-loop rule.
 Eight left a surplus in WETH and four in USDC. Each WETH loop gained more
 than its transaction fee. Together their fees consumed 53.42% of their
-gross WETH gain.
+gross WETH gain. For comparison, lesson 21 recorded 12 matches in an earlier
+ten-minute window on Ethereum, blocks 26,527,425–26,527,474.
 
 ## Run it
 
@@ -147,6 +148,10 @@ matches. Its only WETH loop spent 97.87% of its gain on fees. In the new
 minute the eight WETH loops together spent 53.42%, and the median share
 per loop was 86.16%. The earlier minute has not been rescanned with the
 corrected checks, so the difference cannot be attributed to those changes.
+The published Base transaction tables list only matches. Checking for a
+missing final log requires the original bulk and individual receipts.
+Checking whether an unrelated NFT transfer caused a V4 rejection requires
+that receipt's logs.
 The four USDC gains on Base and the one USDT gain in the Ethereum rows
 have no ETH price in this comparison.
 
