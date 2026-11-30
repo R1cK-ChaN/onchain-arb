@@ -10,6 +10,7 @@ import urllib.request
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -94,7 +95,8 @@ def decode_settings(encoded):
 
 
 def rpc(method, params, url=RPC_URL):
-    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+    request_id = 1
+    body = json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}).encode()
     request = urllib.request.Request(
         url, body, {"Content-Type": "application/json", "User-Agent": "onchain-arb-lesson-23"}
     )
@@ -103,6 +105,9 @@ def rpc(method, params, url=RPC_URL):
         try:
             with urllib.request.urlopen(request, timeout=45) as response:
                 reply = json.load(response)
+            reply_id = reply.get("id") if isinstance(reply, dict) else None
+            if type(reply_id) is not int or reply_id != request_id:
+                raise ValueError(f"{method}: response ID does not match request")
             if "error" not in reply:
                 return reply["result"]
             error = reply["error"]
@@ -115,8 +120,15 @@ def rpc(method, params, url=RPC_URL):
             if error.code not in (429, 502, 503, 504):
                 raise
             retry_after = error.headers.get("Retry-After", "")
-            if retry_after.isdigit():
+            if retry_after.isdecimal():
                 delay = max(delay, int(retry_after))
+            elif retry_after:
+                try:
+                    retry_at = parsedate_to_datetime(retry_after).timestamp()
+                except (ValueError, TypeError, OverflowError):
+                    pass
+                else:
+                    delay = max(delay, retry_at - time.time())
             reason = f"HTTP {error.code}"
         except (urllib.error.URLError, TimeoutError) as error:
             reason = str(error)

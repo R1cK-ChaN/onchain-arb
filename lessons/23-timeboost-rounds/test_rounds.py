@@ -212,13 +212,29 @@ class CacheTest(unittest.TestCase):
                 cache.header(91)
             request.assert_not_called()
 
+    def test_rpc_rejects_wrong_response_id(self):
+        reply = io.BytesIO(b'{"jsonrpc":"2.0","id":999,"result":"0x1"}')
+        with patch("rounds.urllib.request.urlopen", return_value=reply):
+            with self.assertRaisesRegex(ValueError, "response ID"):
+                rounds.rpc("eth_chainId", [])
+
     def test_http_429_honors_retry_after_then_returns_the_read(self):
-        error = urllib.error.HTTPError(rounds.RPC_URL, 429, "busy", {"Retry-After": "7"}, None)
-        reply = io.BytesIO(b'{"jsonrpc":"2.0","id":1,"result":"0xa4b1"}')
-        with patch("rounds.urllib.request.urlopen", side_effect=[error, reply]), \
-             patch("rounds.time.sleep") as sleep, redirect_stderr(io.StringIO()):
-            self.assertEqual(rounds.rpc("eth_chainId", []), "0xa4b1")
-            sleep.assert_called_once_with(7)
+        retry_at = "Thu, 01 Jan 1970 00:02:00 GMT"
+        for header, now, delay in (
+            ("120", 0, 120),
+            (retry_at, 0, 120),
+            (retry_at, 90, 30),
+            (retry_at, 130, 2),
+            ("invalid", 0, 2),
+        ):
+            with self.subTest(header=header, now=now):
+                error = urllib.error.HTTPError(rounds.RPC_URL, 429, "busy", {"Retry-After": header}, None)
+                reply = io.BytesIO(b'{"jsonrpc":"2.0","id":1,"result":"0xa4b1"}')
+                with patch("rounds.urllib.request.urlopen", side_effect=[error, reply]), \
+                     patch("rounds.time.time", return_value=now), patch("rounds.time.sleep") as sleep, \
+                     redirect_stderr(io.StringIO()):
+                    self.assertEqual(rounds.rpc("eth_chainId", []), "0xa4b1")
+                    sleep.assert_called_once_with(delay)
 
     def test_failed_batch_leaves_a_cache_miss(self):
         with TemporaryDirectory() as directory, patch("rounds.rpc", return_value="0xa4b1"):

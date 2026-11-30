@@ -149,6 +149,12 @@ The getter covers only the two most recent settlements at the ending block.
 If both RPCs omit an older round's settlement and its initial controller
 assignment, the reader can still miss that win.
 
+Event identities and payloads matched across both endpoints for all four published windows.
+The saved results contain no RPC response IDs or HTTP headers, so they cannot
+show whether a reply had the wrong ID or a 429 specified a retry date. A retry
+reads the same pinned blocks, so its timing does not change the counts or
+payments in a completed scan.
+
 The auction logs identify who paid and who held control. They do not list
 which transactions used the lane, who paid for resale, or how much any
 winner earned. Even a transfer to another address would establish a change
