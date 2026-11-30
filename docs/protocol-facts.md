@@ -11,6 +11,7 @@ USDC is the ERC-20 at `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` with 6
 decimals. WETH is the ERC-20 at `0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2`
 with 18 decimals.
 
+See also PF-103, PF-117.
 - **Source:** `symbol()` and `decimals()` read from both contracts at block
   26499215. The addresses themselves were not compared with the issuers'
   published lists.
@@ -23,6 +24,7 @@ SushiSwap V2 factory is `0xC0AEe478e3658e2610c5F7A4A2E1777cE9e4f2Ac`. Each
 factory's `getPair(tokenA, tokenB)` returns the address of the pool for that
 token pair, or the zero address if none exists.
 
+See also PF-25, PF-68, PF-81, PF-149.
 - **Source:** [Uniswap V2 deployments](https://docs.uniswap.org/contracts/v2/reference/smart-contracts/v2-deployments),
   [Sushi CPAMM contracts](https://docs.sushi.com/contracts/cpamm); `getPair`
   for USDC/WETH read at block 26499213.
@@ -34,6 +36,7 @@ A V2 pair exposes `token0()` and `getReserves()`. `getReserves()` returns
 `reserve0` and `reserve1` in the smallest units of `token0` and `token1`. For
 the USDC/WETH pairs of both factories in PF-2, `token0` is USDC.
 
+See also PF-5, PF-20, PF-24, PF-81, PF-149.
 - **Source:** `token0()` and `getReserves()` read from both pairs at block
   26499213.
 - **Checked:** 2026-11-26
@@ -49,6 +52,7 @@ amountOut = (amountIn * 997 * reserveOut) / (reserveIn * 1000 + amountIn * 997)
 in integer arithmetic, rounded down. The pool keeps 0.3% of the input.
 SushiSwap V2 pools use the same formula and the same fee.
 
+See also PF-7, PF-9, PF-103, PF-126, PF-133.
 - **Source:** [UniswapV2Library.getAmountOut](https://github.com/Uniswap/v2-periphery/blob/master/contracts/libraries/UniswapV2Library.sol);
   three inputs compared with `getAmountOut` on the Uniswap V2 router
   (`0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D`) and on the SushiSwap router
@@ -65,6 +69,7 @@ event carries the reserves after the change. Its log topic is
 can emit more than one `Sync` in a block, and the last one equals
 `getReserves()` at that block.
 
+See also PF-3, PF-20, PF-80, PF-125, PF-150.
 - **Source:** [UniswapV2Pair.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol)
   (`_update` emits `Sync` and is called from `mint`, `burn`, `swap` and
   `sync`); for both pairs in PF-3, the data of the last `Sync` at block
@@ -81,6 +86,7 @@ receipt also gives `blobGasUsed` and `blobGasPrice`. Their product in wei
 is burned at the sender's expense, even if execution fails. The receipt
 has no field listing internal ETH transfers.
 
+See also PF-12, PF-64, PF-123.
 - **Source:** [EIP-1559](https://eips.ethereum.org/EIPS/eip-1559),
   [EIP-4844, gas accounting](https://eips.ethereum.org/EIPS/eip-4844#gas-accounting),
   [Ethereum Execution APIs, receipt fields](https://ethereum.github.io/execution-apis/api/methods/eth_getTransactionReceipt/).
@@ -100,6 +106,7 @@ At least one input must be positive. For each token the pair computes
 product of the two adjusted balances is less than
 `1000 * 1000 * oldReserve0 * oldReserve1`.
 
+See also PF-4, PF-9, PF-23, PF-74, PF-103, PF-125, PF-150.
 - **Source:** [UniswapV2Pair.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol)
   (`swap`). The input calculation now accounts for output paid in the same
   token. On a local fork of block 26499325, swaps against both pairs in PF-3
@@ -111,6 +118,7 @@ product of the two adjusted balances is less than
 Sending ETH to `deposit()` on the WETH contract in PF-1 credits the caller
 with the same amount of WETH.
 
+See also PF-103, PF-109.
 - **Source:** observed on a local fork of block 26499325: after `deposit()`
   the full amount could be transferred as WETH. The contract source was not
   read.
@@ -127,6 +135,7 @@ as the pair is paid by the end of the callback. Payment may be in either
 token. If the check fails, the whole call reverts, including the output
 transfer. Uniswap calls this a flash swap.
 
+See also PF-4, PF-7, PF-23, PF-74, PF-103, PF-125, PF-150.
 - **Source:** [UniswapV2Pair.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol)
   (`swap`), [Flash swaps guide](https://docs.uniswap.org/contracts/v2/guides/smart-contract-integration/using-flash-swaps);
   on a local fork of block 26499359, USDC taken from the Uniswap pair in
@@ -163,6 +172,7 @@ listed as allowed to revert. The Flashbots builder counts ETH that a
 transaction transfers to the block's fee recipient (`block.coinbase`) the
 same as ETH paid in transaction fees. Other builders' rules were not read.
 
+See also PF-6.
 - **Source:** [Understanding bundles](https://docs.flashbots.net/flashbots-auction/advanced/understanding-bundles),
   [Coinbase payments](https://docs.flashbots.net/flashbots-auction/advanced/coinbase-payment)
 - **Checked:** 2026-11-26
@@ -174,6 +184,7 @@ is the timestamp of the last block in which the pair stored new reserves,
 modulo 2^32. It is set by the same `_update` that emits `Sync` (PF-5), so a
 pair whose `blockTimestampLast` is `t` has had the same reserves since `t`.
 
+See also PF-3, PF-5.
 - **Source:** [UniswapV2Pair.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol)
   (`_update`, `getReserves`); for both pairs in PF-3 at block 26499575, the
   value compared with the timestamp of the block of the pair's last `Sync`
@@ -187,6 +198,7 @@ index, and `allPairsLength()` returns their number. A pair is added once, when
 it is created, and is never removed. At block 26499575 the SushiSwap factory
 in PF-2 had 4,843 pairs and the Uniswap V2 factory 528,717.
 
+See also PF-24.
 - **Source:** [UniswapV2Factory.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Factory.sol)
   (`createPair`); `allPairsLength()` read from both factories. That the
   SushiSwap factory is the same code was not checked, only that it answers
@@ -201,6 +213,7 @@ the given calls in order and returns `(bool success, bytes returnData)` for
 each. Used through `eth_call` at a block, it reads many contracts at that one
 block in a single request.
 
+See also PF-63.
 - **Source:** [mds1/multicall3 README](https://github.com/mds1/multicall3/blob/main/README.md)
   for the address and the interface; at block 26499575, `getReserves()` of
   both pairs in PF-3 read directly and through `aggregate3`, equal.
@@ -218,6 +231,7 @@ balances are zero (PF-7). If the fee-adjusted product falls below the
 required value in PF-7, the error is `UniswapV2: K`. Storing a balance
 above 2^112 - 1 reverts with `UniswapV2: OVERFLOW`.
 
+See also PF-7, PF-9.
 - **Source:** [UniswapV2Pair.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol)
   (`_safeTransfer`, `_update`, `swap`). On a local fork of block 26499575,
   lesson 10 saw three of these errors (`TRANSFER_FAILED`, `OVERFLOW` and
@@ -236,6 +250,7 @@ At block 26503367, lesson 11 read `token0()` and `token1()` from all
 from its `getPair` query. It used the SushiSwap order for matching pairs
 and sorted the addresses for additional WETH pairs.
 
+See also PF-3, PF-21, PF-81, PF-149.
 - **Source:** `createPair` in the [Uniswap factory](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Factory.sol)
   and the [SushiSwap factory](https://github.com/sushiswap/v2-core/blob/master/contracts/UniswapV2Factory.sol).
   The search covered 6,778 pools, but [lesson 11's fork comparison](../lessons/11-three-hop-cycles/README.md)
@@ -250,6 +265,7 @@ DAI is the ERC-20 at `0x6B175474E89094C44Da98b954EedeAC495271d0F` with 18
 decimals. Uniswap V2 has a USDC/DAI pair at
 `0xAE461cA67B15dc8dc81CE7615e0320dA1A9aB8D5`.
 
+See also PF-2, PF-117.
 - **Source:** `decimals()` and `symbol()` ("DAI") read from the contract, and
   `getPair(DAI, USDC)` read from the Uniswap V2 factory in PF-2, all at block
   26503367. The address was not compared with the
@@ -265,6 +281,7 @@ lookup for USDC, WETH and fee 500 returned `0x88e6A0c2dDD26FEEb64F039a2c41296FcB
 The pool reported USDC as token0, WETH as token1 and a tick spacing of 10.
 The mainnet QuoterV2 is `0x61fFE014bA17989E743c5F6cB21bF9697530B21e`.
 
+See also PF-57, PF-68, PF-81.
 - **Source:** Mainnet addresses in [Uniswap's Ethereum deployments](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments).
   See [UniswapV3Factory.createPool](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Factory.sol)
   for the two lookup orders. Lesson 16 read the factory and pool at block 19000000.
@@ -280,6 +297,7 @@ when converting the square root to Q64.96.
 `slot0.tick` records which side of a boundary is active. At a boundary,
 deriving the tick from the price alone can pick the wrong side.
 
+See also PF-57, PF-58, PF-75.
 - **Source:** [IUniswapV3PoolState.slot0](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolState.sol)
   and [TickMath](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/TickMath.sol).
 - **Checked:** 2026-11-30
@@ -298,6 +316,7 @@ would overflow 256 bits, core uses `ceil(k / (floor(k/s)+n))`. Token1 in
 gives `s + floor(n*2^96/L)`. After the input delta for the actual price
 move is accounted for, the rest of that step's gross input is its fee.
 
+See also PF-55, PF-56.
 - **Source:** [SwapMath.computeSwapStep](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/SwapMath.sol)
   and [SqrtPriceMath](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/SqrtPriceMath.sol).
   Lesson 16 compared six exact-input outputs and ending prices with QuoterV2 at block 19000000.
@@ -313,6 +332,7 @@ an initialized tick adds its signed `liquidityNet` when moving up in price
 and subtracts it when moving down. The next search starts at the reached
 tick going up and one tick below it going down.
 
+See also PF-56, PF-59, PF-75.
 - **Source:** [TickBitmap.nextInitializedTickWithinOneWord](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/TickBitmap.sol)
   and [UniswapV3Pool.swap](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol).
 - **Checked:** 2026-11-30
@@ -328,6 +348,7 @@ outside the prices traversed. At block 19000000, the count for 1,000,000 USDC
 in on the PF-55 pool included tick 197780 even though the swap ended at
 tick 197789.
 
+See also PF-58, PF-60.
 - **Source:** [QuoterV2](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/lens/QuoterV2.sol)
   and [PoolTicksCounter](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/libraries/PoolTicksCounter.sol).
   Lesson 16 compared the returned count with the initialized boundaries reached at block 19000000.
@@ -342,6 +363,7 @@ least that amount. QuoterV2 instead ends the callback by reverting with the
 quote data. Its gas estimate times that attempted pool call. Paying the
 input and completing a two-hop route require a separate measurement.
 
+See also PF-59, PF-69, PF-75, PF-80.
 - **Source:** [UniswapV3Pool.swap](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol)
   and [QuoterV2.quoteExactInputSingle](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/lens/QuoterV2.sol).
   Lesson 16 paid the callback in each token on a local fork of block 19000000.
@@ -359,6 +381,7 @@ The four unsigned words in the data are `amount0In`, `amount1In`,
 its balances (PF-7). The outputs are the amounts it asked the tokens to
 transfer. The pair emits the event after any swap callback has returned.
 
+See also PF-7, PF-9, PF-69, PF-80, PF-125, PF-150.
 - **Source:** [UniswapV2Pair.sol, v1.0.1](https://github.com/Uniswap/v2-core/blob/v1.0.1/contracts/UniswapV2Pair.sol)
   (`Swap`, `swap`, `token0`, `token1`). Topic computed with `cast keccak`.
 - **Checked:** 2026-11-30
@@ -375,6 +398,7 @@ negative amount gives the quantity the pool pays out, by absolute value.
 The remaining words are the price field `sqrtPriceX96`, active liquidity
 and tick after the swap. The pool emits the event after the swap callback.
 
+See also PF-56, PF-58, PF-60, PF-69, PF-80.
 - **Source:** [IUniswapV3PoolEvents.sol, v1.0.0](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolEvents.sol),
   [pool token getters](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolImmutables.sol)
   and [UniswapV3Pool.swap](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol).
@@ -386,6 +410,7 @@ and tick after the swap. The pool emits the event after the swap callback.
 Tether's Ethereum USD₮ contract is `0xdac17f958d2ee523a2206206994597c13d831ec7`.
 It reports the symbol `USDT` and uses 6 decimal places.
 
+See also PF-81, PF-116, PF-117.
 - **Source:** [Tether supported protocols, Ethereum Network](https://tether.to/en/supported-protocols/)
   lists the address. At block 26527180
   (`0xdaf88386ab49598c79a7f4e263658493f2223abf4d1bba7fdb5672888de859e5`),
@@ -403,6 +428,7 @@ taker's two legs. V4 has a different `Swap` topic emitted by its PoolManager.
 ERC-20 transfers and approvals, WETH deposits and withdrawals, and a V2
 pair's `Sync` (PF-5) have separate event signatures.
 
+See also PF-5, PF-60, PF-68, PF-69, PF-74, PF-75, PF-125, PF-150.
 - **Source:** [V2 pair](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol),
   [V3 pool events](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/pool/IUniswapV3PoolEvents.sol),
   [V4 PoolManager](https://github.com/Uniswap/v4-core/blob/main/src/interfaces/IPoolManager.sol),
@@ -425,6 +451,7 @@ factory results and token orders were read at block 26527187.
 | Uniswap V3 USDC/WETH 500 | `0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640` | USDC | WETH |
 | Uniswap V3 WETH/USDT 500 | `0x11b815efb8f581194ae79006d24e0d814b7697f6` | WETH | USDT |
 
+See also PF-2, PF-3, PF-24, PF-55, PF-68, PF-76, PF-103, PF-116, PF-117, PF-149.
 - **Source:** [Tether supported protocols](https://tether.to/en/supported-protocols/),
   [Uniswap V3 deployments](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments),
   [V3 factory interface](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/IUniswapV3Factory.sol).
@@ -440,6 +467,7 @@ In execution RPC results, `receipt.from` identifies the transaction sender.
 the zero-based transaction position. The block's `miner` is its execution
 fee recipient. Its `extraData` is arbitrary data and can include a label.
 
+See also PF-134, PF-179.
 - **Source:** [Execution API receipts](https://github.com/ethereum/execution-apis/blob/main/src/schemas/receipt.yaml),
   [block schema](https://github.com/ethereum/execution-apis/blob/main/src/schemas/block.yaml),
   [Ethereum JSON-RPC](https://ethereum.org/en/developers/apis/json-rpc/).
@@ -470,6 +498,7 @@ USDC from the Uniswap pair and paying it back in WETH during the callback
 (PF-9) costs the ordinary swap price (PF-4). The input already covers the
 pair's fee. The pair adds no separate borrowing charge.
 
+See also PF-1, PF-4, PF-7, PF-8, PF-9, PF-81, PF-149.
 - **Source:** [Circle's mainnet USDC addresses](https://developers.circle.com/stablecoins/usdc-contract-addresses)
   and the [verified WETH9 deployment](https://eth.blockscout.com/address/0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2?tab=contract)
   confirm the tokens in PF-1. WETH9's `deposit` shows the wrapping operation
@@ -498,6 +527,7 @@ points. For a WETH amount in wei, the premium in wei is
 `amount * premiumBps / 10000`, rounded up. `getReserveAToken(asset)`
 returns the repayment destination.
 
+See also PF-105.
 - **Source:** [Aave Ethereum address book](https://github.com/aave-dao/aave-address-book/blob/638316332f5dbf5ac7ad16383bcd9b6d7ff6c4bf/src/AaveV3Ethereum.sol),
   [Aave flash loan guide](https://aave.com/docs/aave-v3/guides/flash-loans),
   [verified Pool implementation](https://eth.blockscout.com/address/0x4295Fe69b3e978Eb511e4558B4407AD871612fCb?tab=contract),
@@ -525,6 +555,7 @@ At block 26527187, the Vault's `getProtocolFeesCollector()`
 returned `0xce88686553686DA562CE7Cea497CE749DA109f9F` and that contract's
 `getFlashLoanFeePercentage()` returned zero.
 
+See also PF-104.
 - **Source:** [Balancer V2 Ethereum deployment](https://github.com/balancer/balancer-deployments/blob/b55dc2b8a46bce8f27aed5a3b03f719f662f860a/v2/tasks/20210418-vault/output/mainnet.json),
   [Vault repayment checks](https://github.com/balancer/balancer-v2-monorepo/blob/e91a2b643a49856f51a648d175667c1b48cf3377/pkg/vault/contracts/FlashLoans.sol#L47-L82),
   [Vault fee calculation](https://github.com/balancer/balancer-v2-monorepo/blob/e91a2b643a49856f51a648d175667c1b48cf3377/pkg/vault/contracts/Fees.sol#L55-L61),
@@ -538,6 +569,7 @@ returned `0xce88686553686DA562CE7Cea497CE749DA109f9F` and that contract's
 On the WETH contract in PF-1, `withdraw(wad)` debits `wad` from the
 caller's WETH balance and sends the caller `wad` wei of ETH.
 
+See also PF-8.
 - **Source:** [WETH9.sol, `withdraw`](https://github.com/gnosis/canonical-weth/blob/master/contracts/WETH9.sol).
   On a local fork of block 26499325, withdrawing 244384180092141387 units
   reduced WETH's ETH balance by that many wei. The calling contract sent
@@ -553,6 +585,7 @@ calls in lesson 28, receipt gas is `21,000 + max(4*t + net_execution, 10*t)`.
 Net execution is execution gas after subtracting the applied refund.
 PF-6 gives the price paid for that gas.
 
+See also PF-115, PF-121, PF-135.
 - **Source:** [EIP-7623](https://eips.ethereum.org/EIPS/eip-7623)
   (regular calldata charge and floor).
 - **Checked:** 2026-11-30
@@ -566,6 +599,7 @@ cold slot costs 2,000 more than a warm read. An `SSTORE` to a cold slot pays
 2,100 in addition to the write charge. Storage warmth follows the account
 that owns the slot, including during a `DELEGATECALL`.
 
+See also PF-135.
 - **Source:** [EIP-2929](https://eips.ethereum.org/EIPS/eip-2929)
   (accessed addresses and storage keys),
   [EIP-3651](https://eips.ethereum.org/EIPS/eip-3651) (warm fee recipient).
@@ -579,6 +613,7 @@ The applied refund is capped at one fifth of gas spent before refunds.
 On the lesson 28 fork of block 26,499,325, each pair restored its swap
 lock and contributed 2,800 gas to the applied refund.
 
+See also PF-113, PF-121, PF-135.
 - **Source:** [EIP-2200](https://eips.ethereum.org/EIPS/eip-2200)
   (restoring the original value), [EIP-2929](https://eips.ethereum.org/EIPS/eip-2929)
   (write and warm-read gas), [EIP-3529](https://eips.ethereum.org/EIPS/eip-3529)
@@ -597,6 +632,7 @@ quotes raw units of the second coin for raw units of the first.
 `exchange(int128,int128,uint256,uint256)` takes the same inputs and a
 minimum output, transfers the tokens and has no return value.
 
+See also PF-76, PF-81, PF-117, PF-119.
 - **Source:** [Curve deployment list, Base Pools](https://curve.readthedocs.io/ref-addresses.html#base-pools),
   [verified 3pool contract and ABI](https://etherscan.io/address/0xbEbc44782C7dB0a1A60Cb6fe97d0b483032FF1C7#code).
   Coin addresses, token decimals, stored balances, A and fee read at block
@@ -610,6 +646,7 @@ This 3pool puts balances and swap inputs on an 18-decimal scale. Its
 `A()` includes any ramp in force at the block timestamp. The invariant
 uses `Ann = 3 * A()`. The fee fraction is `fee() / 10^10`.
 
+See also PF-1, PF-25, PF-76, PF-81, PF-116, PF-118, PF-119.
 - **Source:** [Verified 3pool contract](https://etherscan.io/address/0xbEbc44782C7dB0a1A60Cb6fe97d0b483032FF1C7#code)
   (`RATES`, `_xp`, `_A`, `get_D`, `FEE_DENOMINATOR`). At block 16805000
   the three ERC-20 `decimals()` calls returned 18, 6 and 6.
@@ -631,6 +668,7 @@ Starting at `y = D`, update `y = (y*y + c) // (2*y + b - D)`.
 Both loops stop when consecutive values differ by at most one or after
 255 iterations. Each division in the updates rounds down.
 
+See also PF-117, PF-119, PF-120.
 - **Source:** [Verified 3pool contract](https://etherscan.io/address/0xbEbc44782C7dB0a1A60Cb6fe97d0b483032FF1C7#code)
   (`get_D`, `get_y`), [Curve's derivation of the invariant](https://docs.curve.finance/assets/pdf/whitepaper_stableswap.pdf).
   The resulting quotes matched all 18 sampled calls at block 16805000.
@@ -645,6 +683,7 @@ fee in scaled units, then converts the remainder to raw units. The two
 orders can differ for a six-decimal output. The admin share comes from
 the fee already charged.
 
+See also PF-116, PF-117, PF-118.
 - **Source:** [Verified 3pool contract](https://etherscan.io/address/0xbEbc44782C7dB0a1A60Cb6fe97d0b483032FF1C7#code)
   (`get_dy`, `exchange`). At block 16805000 the view returned 1020683101
   raw USDC for 1000 DAI plus 37 raw DAI units. The exchange arithmetic
@@ -661,6 +700,7 @@ invariant in PF-118 while holding D and the third balance fixed.
 Writing `P = D^4/(27*product(x))` gives
 `-dx[j]/dx[i] = (Ann + P/x[i]) / (Ann + P/x[j])` in scaled units.
 
+See also PF-118.
 - **Source:** [Curve StableSwap paper, figures 1–2 and invariant](https://docs.curve.finance/assets/pdf/whitepaper_stableswap.pdf).
   The derivative follows from the invariant. It describes the limit
   before integer rounding and fees.
@@ -674,6 +714,7 @@ can reduce total gas charged by at most one fifth. Even applying that
 cap to the base alone gives a lower bound of 16,800 charged gas for a
 transaction in this lesson.
 
+See also PF-113, PF-115, PF-135.
 - **Source:** [EIP-1559, specification](https://eips.ethereum.org/EIPS/eip-1559#specification),
   [EIP-3529, refund cap](https://eips.ethereum.org/EIPS/eip-3529#specification).
 - **Checked:** 2026-11-30
@@ -685,6 +726,7 @@ transfer rolls back, and the sender pays the fees in PF-6. Status `0x1`
 means success. When sender and destination are the same address, the
 top-level value debits and credits the same balance.
 
+See also PF-6.
 - **Source:** [EIP-658, receipt status](https://eips.ethereum.org/EIPS/eip-658),
   [EIP-140, rollback](https://eips.ethereum.org/EIPS/eip-140),
   [Geth, `Transfer`](https://github.com/ethereum/go-ethereum/blob/v1.15.11/core/evm.go).
@@ -699,6 +741,7 @@ pair is its input minus its output. A flash swap can repay the same token
 it withdrew, leaving the other reserve unchanged. The `Swap` topic is
 `0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822`.
 
+See also PF-5, PF-7, PF-9, PF-69, PF-74, PF-80, PF-150.
 - **Source:** [UniswapV2Pair.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol)
   (`Swap`, `_update`, `swap`) and [Uniswap's single-token flash swap example](https://developers.uniswap.org/docs/protocols/v2/guides/flash-swaps#single-token).
   The topic was computed from the event signature.
@@ -713,6 +756,7 @@ saved reserve products. Sufficient growth mints LP tokens to `feeTo` and
 reduces existing LPs' share of the pool. Allocating the pool's trading fees
 (PF-4) to LPs requires accounting for those new tokens.
 
+See also PF-4.
 - **Source:** [UniswapV2Pair.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol)
   (`_mintFee`, `mint`, `burn`).
 - **Checked:** 2026-11-30
@@ -727,6 +771,7 @@ Neither exceeds one for `(997/1000)² ≤ r ≤ (1000/997)²`. Measured as
 Outside it, an integer trade still has to cover both swaps' rounding and
 price impact to make a profit.
 
+See also PF-4.
 - **Source:** Derived from [UniswapV2Library.getAmountOut](https://github.com/Uniswap/v2-periphery/blob/master/contracts/libraries/UniswapV2Library.sol) using the fee for both pairs in PF-4.
 - **Checked:** 2026-11-30
 
@@ -736,6 +781,7 @@ Ethereum executes a block's transactions in index order. Each transaction
 finishes and produces its logs before the next transaction runs. Another
 transaction cannot execute between two logs of the same transaction.
 
+See also PF-82, PF-179.
 - **Source:** [Ethereum execution specification](https://github.com/ethereum/execution-specs/blob/master/src/ethereum/forks/osaka/fork.py), `apply_body` and `process_transaction`.
 - **Checked:** 2026-11-30
 
@@ -747,6 +793,7 @@ cost less if it was already accessed in that transaction. Any gas refund
 is applied after execution. A pair of `gasleft()` readings inside a call
 therefore cannot give the transaction total on its own.
 
+See also PF-113, PF-114, PF-115, PF-121.
 - **Source:** [EIP-1559, specification](https://eips.ethereum.org/EIPS/eip-1559#specification),
   [EIP-2929, storage read changes](https://eips.ethereum.org/EIPS/eip-2929#storage-read-changes),
   [EIP-3529, backwards compatibility](https://eips.ethereum.org/EIPS/eip-3529#backwards-compatibility).
@@ -769,6 +816,7 @@ returned `0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc` from `getPair(USDC,WETH)`
 at block 26527347. At that block the pair returned USDC from `token0()`
 and WETH from `token1()`.
 
+See also PF-2, PF-3, PF-24, PF-68, PF-81, PF-103.
 - **Source:** The three contract reads above in one pinned Multicall3
   `eth_call` (PF-22) through MEV Blocker at block 26527347.
 - **Checked:** 2026-11-30
@@ -781,6 +829,7 @@ and `amount1Out`, in that order. The fee check uses each token's gross
 input. When output and repayment use the same token (PF-9), the opposite
 reserve can stay unchanged.
 
+See also PF-5, PF-7, PF-9, PF-69, PF-74, PF-80, PF-125.
 - **Source:** [UniswapV2Pair events](https://github.com/Uniswap/v2-core/blob/816075049f811f1b061bca81d5d040b96f4c07eb/contracts/UniswapV2Pair.sol#L44-L54),
   [reserve update](https://github.com/Uniswap/v2-core/blob/816075049f811f1b061bca81d5d040b96f4c07eb/contracts/UniswapV2Pair.sol#L73-L79)
   and [swap accounting and event order](https://github.com/Uniswap/v2-core/blob/816075049f811f1b061bca81d5d040b96f4c07eb/contracts/UniswapV2Pair.sol#L159-L170).
@@ -795,6 +844,7 @@ bits, so the bloom cannot give the log count. The header's bloom combines
 the receipt blooms with bitwise OR. A receipt read by transaction hash
 includes the block hash, transaction index and logs.
 
+See also PF-82, PF-134.
 - **Source:** Geth v1.16.5 [log indexing](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/types/receipt.go#L353-L375) and [bloom construction](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/types/bloom9.go#L99-L125), and the Ethereum execution API [receipt schema](https://github.com/ethereum/execution-apis/blob/main/src/schemas/receipt.yaml).
 - **Checked:** 2026-11-30
 
@@ -813,6 +863,7 @@ each returned row, element 0 is the open time in milliseconds, element 4
 is the close price as a decimal string and element 6 is the close time in
 milliseconds. A second without trades still has a row.
 
+See also PF-84.
 - **Source:** [Binance spot REST API](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#klinecandlestick-data)
   for the endpoint, parameters, host and row layout. The ETHUSDC sample on
   2026-11-26 covered 1,000 consecutive seconds with no gaps and included
@@ -829,6 +880,7 @@ whole second. The spot `bookTicker` request takes symbols and returns the
 current best bid and ask. It has no historical-time parameter. Binance's
 documented public spot archive lists trades, aggregate trades and klines.
 
+See also PF-19.
 - **Source:** [Binance spot market data](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#market-data-endpoints),
   [Binance public archive](https://github.com/binance/binance-public-data#spot).
   Lesson 22 checked both timestamps on 3,599 consecutive one-second candles
@@ -851,6 +903,7 @@ on-chain. Settlement can transfer existing tokens, split pUSD into complete
 sets, or merge complete sets into pUSD, so a buy of YES at `p` and a buy of NO
 at `1 - p` match each other: their `1 pUSD` becomes a new complete set.
 
+See also PF-15, PF-17, PF-38.
 - **Source:** [Positions & Tokens](https://docs.polymarket.com/concepts/positions-tokens.md),
   [Prices & Orderbook](https://docs.polymarket.com/concepts/prices-orderbook.md),
   [Order Lifecycle](https://docs.polymarket.com/concepts/order-lifecycle.md).
@@ -880,6 +933,7 @@ The timestamp is the time the book last changed, not the time of the read. The
 two outcomes of a market normally carry the same timestamp. A market that is
 not accepting orders is left out of the response.
 
+See also PF-15, PF-16, PF-93, PF-94.
 - **Source:** [Market Details](https://docs.polymarket.com/market-data/market-details.md),
   [Get order book](https://docs.polymarket.com/api-reference/market-data/get-order-book.md),
   [Prices and Order Books](https://docs.polymarket.com/market-data/prices-order-books.md).
@@ -903,6 +957,7 @@ asks therefore summed to 1 plus the YES spread, and the two best bids to
 Sizes matched at every mirrored price in 12,218 pairs. Each of the other
 nine differed in size at one price.
 
+See also PF-13, PF-14.
 - **Source:** [Lesson 7](../lessons/07-yes-no-sum/README.md) reports the
   50-market window. Its earlier 20-market run from 12:18:05 to 12:19:04 UTC
   that day recorded matching sizes in all 443 pairs. [Lesson 20](../lessons/20-mirror-exceptions/README.md)
@@ -926,6 +981,7 @@ Fees are rounded to five decimal places. The minimum charge is 0.00001
 USDC and a fee below that is zero. Above the minimum, the documentation
 does not specify a rounding direction.
 
+See also PF-14, PF-93.
 - **Source:** [Fees](https://docs.polymarket.com/trading/fees.md),
   [Market Details](https://docs.polymarket.com/market-data/market-details.md#trading-fees).
   The fee unit is USDC, as the source states; an earlier version of this
@@ -949,6 +1005,7 @@ has named outcomes, placeholder outcomes that may be named later, and one
 each time a placeholder is named. The documentation says to trade named
 outcomes only.
 
+See also PF-13, PF-18, PF-38, PF-40.
 - **Source:** [Negative Risk Markets](https://docs.polymarket.com/concepts/negative-risk.md),
   [Markets & Events](https://docs.polymarket.com/concepts/markets-events.md),
   [Positions & Tokens](https://docs.polymarket.com/concepts/positions-tokens.md),
@@ -972,6 +1029,7 @@ none of the 12 was `active`. All 395 markets that were neither `active` nor
 `closed` belonged to augmented events. All 17 `closed` markets had
 `outcomePrices` of `["0", "1"]`, which is a market resolved NO.
 
+See also PF-17.
 - **Source:** [List events](https://docs.polymarket.com/api-reference/events/list-events.md)
   for the endpoint. The compression rule is the endpoint's own error message
   (`gzip_required`) on a request for 100 events. The second paragraph is one
@@ -1001,6 +1059,7 @@ reports USDC.e as `col()` (`0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174`)
 and its wrapped collateral as `wcol()`
 (`0x3A3BD7bb9528E159577F7C2e685CC81A765002E2`).
 
+See also PF-13, PF-17, PF-39, PF-40, PF-96.
 - **Source:** [Polymarket contract deployments](https://docs.polymarket.com/resources/contracts.md)
   for the table and the two position systems. The underlying tokens also
   match the [adapter's Polygon deployment file](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/addresses.json).
@@ -1019,6 +1078,7 @@ selects the NO of question `i`. The Neg Risk Adapter derives the binary
 condition ID using its own address as the oracle. It derives the YES and
 NO token IDs using its wrapped collateral.
 
+See also PF-38, PF-40.
 - **Source:** [NegRiskIdLib](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/src/libraries/NegRiskIdLib.sol),
   [NegRiskAdapter ID functions](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/src/NegRiskAdapter.sol#L70-L92).
   For Gamma event 770450 at block 98215913, the question count, all five
@@ -1033,6 +1093,7 @@ The adapter delivers `a - fee` YES units of each remaining question. It
 also releases `(k - 1) * (a - fee)` collateral units. When the fee is
 positive, the vault receives the withheld shares and collateral.
 
+See also PF-17, PF-38, PF-39.
 - **Source:** [NegRiskAdapter.convertPositions](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/src/NegRiskAdapter.sol#L212-L322).
   At Polygon block 98215913 the adapter returned zero fee bps for Gamma
   event 770450. Fork conversions with one and two NO positions each left
@@ -1051,6 +1112,7 @@ equalled the scheduled kickoff at 19:45 UTC on 2026-11-24. Gamma recorded
 the close at 22:05:13 UTC. Lesson 24 uses the outcome labels in their array
 order with the identifiers in PF-14, including team names and Up/Down.
 
+See also PF-14, PF-16.
 - **Source:** [Gamma market list](https://docs.polymarket.com/api-reference/markets/list-markets-keyset-pagination.md).
   The times and labels are observations from the response. For 4518081,
   Gamma's fee schedule also agreed with the CLOB market's `fd` parameters
@@ -1079,6 +1141,7 @@ on a spread over 0.10 would give a different price in that second example.
 For resolved market 4518081, 20:00–21:00 UTC on 2026-11-23 contained
 12 five-minute observations per token and zero trades in the public trade feed.
 
+See also PF-14.
 - **Source:** [Single history](https://docs.polymarket.com/api-reference/markets/get-prices-history.md),
   [batch history](https://docs.polymarket.com/api-reference/markets/get-batch-prices-history.md),
   [displayed price](https://docs.polymarket.com/concepts/prices-orderbook.md)
@@ -1102,6 +1165,7 @@ the 2026-11-24 to 2026-11-30 UTC window, 13 had `disputed` in that array
 while the Data API returned `false` for the same conditions. A single
 `proposed` entry or a repeated proposal does not establish a dispute.
 
+See also PF-96, PF-101.
 - **Source:** [Resolution state](https://docs.polymarket.com/api-reference/markets/get-resolution-state.md),
   [Data API field definitions](https://data-api.polymarket.com/v2/openapi.json)
   and the [Gamma response schema](https://docs.polymarket.com/api-reference/markets/list-markets-keyset-pagination.md).
@@ -1118,6 +1182,7 @@ Each outcome gets its numerator divided by their sum. The log's block dates
 the availability of that payout. Earlier oracle or condition-preparation
 events need not be in that block.
 
+See also PF-38, PF-95, PF-101.
 - **Source:** [Polymarket contracts](https://docs.polymarket.com/resources/contracts.md)
   and [ConditionalTokens.reportPayouts](https://github.com/gnosis/conditional-tokens-contracts/blob/master/contracts/ConditionalTokens.sol).
   A public Polygon `eth_getLogs` read for market 7295971 returned `[0, 1]`
@@ -1134,6 +1199,7 @@ A request can use a custom liveness interval. Gamma also publishes rule
 clarifications at `GET /market-clarifications`, filterable by market or
 event ID. A clarification has its own text and publication timestamp.
 
+See also PF-95, PF-96.
 - **Source:** [Resolution](https://docs.polymarket.com/concepts/resolution.md),
   [Market details](https://docs.polymarket.com/market-data/market-details.md#market-clarifications),
   [UMA custom liveness in seconds](https://github.com/UMAprotocol/uma-docs/blob/master/developers/optimistic-oracle/solidity-examples.md).
@@ -1228,6 +1294,7 @@ Its request filter rejected `debug_traceTransaction` for transaction
 `0x6a309c14c04fd48757417f7cbdc88f7e82c9f8f449bd6f04fda3a7b5f502aace`
 in that block with JSON-RPC error `-32611`.
 
+See also PF-22.
 - **Source:** [Base network details](https://docs.base.org/get-started/connect-to-base),
   [block receipts RPC](https://docs.base.org/base-chain/api-reference/ethereum-json-rpc-api/eth_getBlockReceipts),
   [Multicall3 deployment list](https://github.com/mds1/multicall3/blob/main/deployments.json).
@@ -1249,6 +1316,7 @@ Deposits (type `0x7e`) consume block gas and pay zero fees on the L2
 side. A user who initiates a deposit on Ethereum pays for the L1 transaction
 there.
 
+See also PF-6, PF-65.
 - **Source:** [Base network fees](https://docs.base.org/specifications/transactions/network-fees),
   [Jovian operator fee](https://docs.base.org/upgrades/jovian/exec-engine#operator-fee),
   [Isthmus receipt fields and deposit exemption](https://docs.base.org/upgrades/isthmus/exec-engine#receipts),
@@ -1263,6 +1331,7 @@ December 4, 2025. It raised the floor to 5,000,000 wei per gas
 transaction incurs at least that floor while the setting is in force,
 including when the transaction emits no logs.
 
+See also PF-64.
 - **Source:** [Base mainnet configuration changelog](https://docs.base.org/base-chain/network-information/configuration-changelog#base-mainnet),
   [minimum base fee rule](https://docs.base.org/upgrades/jovian/exec-engine#minimum-base-fee).
 - **Checked:** 2026-11-30
@@ -1321,6 +1390,7 @@ Uniswap V4 uses a single PoolManager for its pools on Base,
 `0x498581ff718922c3f8e6a244956af099b2652b2b`. A pool ID identifies
 the individual pool in the manager's events.
 
+See also PF-2, PF-55, PF-69, PF-80, PF-81, PF-149.
 - **Source:** [Uniswap V2 deployments](https://developers.uniswap.org/docs/protocols/v2/deployments),
   [Uniswap V3 Base deployments](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-base-deployments),
   [Uniswap V4 Base deployments](https://developers.uniswap.org/docs/protocols/v4/deployments#base-8453),
@@ -1362,6 +1432,7 @@ the caller's final settlement. The event omits the token addresses. An
 ERC-20 `Transfer` log identifies its token by the emitting address and
 records the sender, recipient and raw amount.
 
+See also PF-60, PF-68, PF-74, PF-75, PF-80, PF-125, PF-150.
 - **Source:** [Uniswap V2 pair interface](https://github.com/Uniswap/v2-core/blob/master/contracts/interfaces/IUniswapV2Pair.sol),
   [Aerodrome classic pool interface](https://github.com/aerodrome-finance/contracts/blob/main/contracts/interfaces/IPool.sol),
   [Uniswap V3 pool events](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/pool/IUniswapV3PoolEvents.sol),
@@ -1386,6 +1457,7 @@ that delay. On September 23, 2026,
 Arbitrum One switched to Priority Gas Auctions (PGA). The old auction
 contract and its logs remain readable.
 
+See also PF-88.
 - **Source:** Offchain Labs' archived [deployment table](https://github.com/OffchainLabs/arbitrum-docs/blob/7e3b438a0b3c36c66af407ec5255986ff3cb696d/arbitrum-docs/how-arbitrum-works/timeboost/how-to-use-timeboost.mdx)
   and [Timeboost introduction](https://github.com/OffchainLabs/arbitrum-docs/blob/7e3b438a0b3c36c66af407ec5255986ff3cb696d/arbitrum-docs/how-arbitrum-works/timeboost/gentle-introduction.mdx),
   the [sequencer ordering policies](https://developer.arbitrum.io/how-arbitrum-works/deep-dives/sequencer-transaction-flow)
@@ -1404,6 +1476,7 @@ at second 51 of each UTC minute. A change of clock emits
 returned by `resolvedRounds()` holds the controller and round number of the
 most recent settlement.
 
+See also PF-89, PF-90.
 - **Source:** [Round time calculation](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/RoundTimingInfo.sol),
   [settlement for the next round](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol)
   [timing event and getter](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol)
@@ -1421,6 +1494,7 @@ returned `0x82af49447d8a07e3bd95bd0d56f35241523fbab1`, whose `decimals()` was
 18. The November block still holds these settings after retirement.
 Reserve updates emit `SetReservePrice(uint256,uint256)` (old and new values).
 
+See also PF-86, PF-89.
 - **Source:** [Auction interface and getters](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol)
   and [reserve setter](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol).
   Lesson 23 read the four getters together at each block using PF-22.
@@ -1436,6 +1510,7 @@ and `roundEndTimestamp`. The contract debits the winning bidder by `price`.
 A single valid bid pays the reserve. With two valid bids the winner pays
 the second bid. `firstPriceAmount` is the winner's offered amount.
 
+See also PF-87, PF-88, PF-90.
 - **Source:** [Event declaration](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol#L83-L104)
   and [charge to the winning bidder and settlement paths](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L349-L503).
 - **Checked:** 2026-11-30
@@ -1451,6 +1526,7 @@ controller. A later transfer emits another controller event with the previous
 controller and the caller that transferred control. The event has no sale
 price or customer transaction list.
 
+See also PF-87, PF-89.
 - **Source:** [Controller event](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol#L106-L121),
   [initial assignment](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L354-L371)
   and [transfer logic](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L522-L559).
