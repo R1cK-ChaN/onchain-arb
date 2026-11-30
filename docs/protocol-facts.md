@@ -625,6 +625,8 @@ reserve can stay unchanged.
 - **Source:** [UniswapV2Pair events](https://github.com/Uniswap/v2-core/blob/816075049f811f1b061bca81d5d040b96f4c07eb/contracts/UniswapV2Pair.sol#L44-L54),
   [reserve update](https://github.com/Uniswap/v2-core/blob/816075049f811f1b061bca81d5d040b96f4c07eb/contracts/UniswapV2Pair.sol#L73-L79)
   and [swap accounting and event order](https://github.com/Uniswap/v2-core/blob/816075049f811f1b061bca81d5d040b96f4c07eb/contracts/UniswapV2Pair.sol#L159-L170).
+- **Checked:** 2026-11-30
+
 ### PF-74
 
 The Uniswap V2 pair emits `Swap(address,uint256,uint256,uint256,uint256,address)`.
