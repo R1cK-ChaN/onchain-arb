@@ -20,6 +20,26 @@ def response(message):
 class RpcTests(unittest.TestCase):
     @patch("chain.time.sleep")
     @patch("chain.urllib.request.urlopen")
+    def test_http_429_retry_after(self, open_url, sleep):
+        deadline = "Thu, 01 Jan 1970 00:02:00 GMT"
+        for header, now, wait in (
+            ("120", 0, 120),
+            (deadline, 0, 120),
+            (deadline, 30, 90),
+            (deadline, 125, 2),
+            ("invalid", 0, 2),
+        ):
+            with self.subTest(header=header, now=now), patch("chain.time.time", return_value=now):
+                sleep.reset_mock()
+                open_url.side_effect = [
+                    HTTPError(chain.RPC_URL, 429, "Too many requests", {"Retry-After": header}, None),
+                    response({"id": 1, "result": "0x7"}),
+                ]
+                self.assertEqual(chain.rpc_batch([("eth_chainId", [])]), ["0x7"])
+                self.assertEqual(sleep.call_args_list, [call(0.3), call(wait), call(0.3)])
+
+    @patch("chain.time.sleep")
+    @patch("chain.urllib.request.urlopen")
     def test_http_and_rpc_rate_limits_wait_and_retry(self, open_url, sleep):
         open_url.side_effect = [
             HTTPError(chain.RPC_URL, 429, "Too many requests", {"Retry-After": "8"}, None),

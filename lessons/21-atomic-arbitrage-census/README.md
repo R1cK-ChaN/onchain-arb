@@ -25,7 +25,12 @@ python3 lessons/21-atomic-arbitrage-census/census.py --recent 50 --summary
 ```
 
 PublicNode supplies headers and receipts. The public dRPC endpoint supplies
-pool reads. Both are free and require no account. The script backs off on rate limits.
+pool reads. Both are free and require no account. After HTTP 429, the script
+retries the same request. It extends its usual wait if `Retry-After` asks for
+more time, in seconds or as an HTTP date. If retries run out, the scan stops
+before reporting any counts. The saved results for blocks 26,527,839–26,527,888
+contain no HTTP headers, so we cannot tell whether either endpoint sent a date.
+
 The lesson caches the checked receipts and pool reads in its ignored `data/`
 directory. An online run checks each cached block against the current header
 at that height and fetches fresh receipts if the hash has changed. Older

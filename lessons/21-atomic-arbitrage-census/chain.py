@@ -8,6 +8,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from detect import SWAP_TOPICS
@@ -18,6 +19,20 @@ DATA = Path(__file__).resolve().parent / "data"
 MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11"  # PF-22
 TOKEN_SELECTORS = ("0dfe1681", "d21220a7")  # token0(), token1()
 POOLS_PER_CALL = 64
+
+
+def retry_delay(header, attempt):
+    delay = 2 ** (attempt + 1)
+    if not header:
+        return delay
+    try:
+        seconds = int(header)
+    except ValueError:
+        try:
+            seconds = parsedate_to_datetime(header).timestamp() - time.time()
+        except (ValueError, TypeError, OverflowError):
+            return delay
+    return max(delay, seconds)
 
 
 def rpc_batch(calls, url=RPC_URL):
@@ -37,7 +52,7 @@ def rpc_batch(calls, url=RPC_URL):
     )
     for attempt in range(5):
         time.sleep(0.3)
-        wait = 2 ** (attempt + 1)
+        retry_after = None
         try:
             with urllib.request.urlopen(request, timeout=45) as response:
                 body = response.read()
@@ -61,15 +76,13 @@ def rpc_batch(calls, url=RPC_URL):
         except urllib.error.HTTPError as error:
             if error.code not in (408, 429, 500, 502, 503, 504):
                 raise RuntimeError(f"RPC returned HTTP {error.code}") from error
-            retry_after = error.headers.get("Retry-After", "")
-            if retry_after.isdecimal():
-                wait = max(wait, int(retry_after))
+            retry_after = error.headers.get("Retry-After")
             reason = f"HTTP {error.code}"
         except (OSError, http.client.IncompleteRead, EOFError, json.JSONDecodeError) as error:
             reason = str(error)
         if attempt == 4:
             raise RuntimeError(f"RPC retries exhausted: {reason}")
-        time.sleep(wait)
+        time.sleep(retry_delay(retry_after, attempt))
 
 
 def save_cache(path, value):
