@@ -44,6 +44,8 @@ For the 96 round trips with individually attributable costs, 34 remainders were 
 
 The other six positions shared transactions in pairs. After charging each distinct receipt once, the paired remainders were **+0.014621706 WETH** in block 20,000,171, **+0.007678211 WETH** in block 20,000,864 and **−0.177096971 WETH** in block 20,001,680. An individual split would require a rule for allocating the shared gas and payments.
 
+![In blocks 20,000,000–20,002,047, 101 of 102 positions supplied liquidity during a fill. Of the 96 with individual costs, 62 ended below break-even and 34 above. The other 6 shared transaction costs in pairs.](figures/position-outcomes.svg)
+
 There were **124 position–swap comparisons** because one swap passed between the mint and burn of two positions. Removing each mint separately answers a different question about that swap. The opening share exceeded half of active liquidity in 105 comparisons. In 18 comparisons the share changed between paid steps.
 
 | Comparison for the original pool call | Result with the position present |
@@ -78,6 +80,8 @@ In 81 of the 102 round trips, an LP transaction also swapped in the same pool. T
 The replay fixes the pool calls that actually occurred. A router could change the amount on another hop, hit a minimum output or revert. Whole-route execution, different transaction orderings and alternative builder bids were not tested.
 
 ## Offline checks
+
+Regenerate the figure with `python3 lessons/33-jit-liquidity/figures.py`.
 
 From the repository root:
 
