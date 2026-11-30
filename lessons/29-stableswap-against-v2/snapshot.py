@@ -6,6 +6,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 BLOCK = 16_805_001
@@ -28,10 +29,25 @@ COINS = (DAI, USDC, USDT)
 DECIMALS = (18, 6, 6)
 
 
+def retry_delay(header, attempt):
+    backoff = 2 ** (attempt + 1)
+    if not header:
+        return backoff
+    try:
+        seconds = int(header)
+    except ValueError:
+        try:
+            seconds = parsedate_to_datetime(header).timestamp() - time.time()
+        except (TypeError, ValueError, OverflowError):
+            return backoff
+    return max(backoff, seconds)
+
+
 def rpc(url, method, params):
+    request_id = 1
     request = urllib.request.Request(
         url,
-        data=json.dumps(dict(jsonrpc="2.0", id=1, method=method, params=params)).encode(),
+        data=json.dumps(dict(jsonrpc="2.0", id=request_id, method=method, params=params)).encode(),
         headers={"Content-Type": "application/json", "User-Agent": "onchain-arb-lesson-29"},
     )
     for attempt in range(5):
@@ -41,10 +57,11 @@ def rpc(url, method, params):
         except urllib.error.HTTPError as error:
             if error.code != 429 or attempt == 4:
                 raise
-            seconds = error.headers.get("Retry-After", "")
-            delay = int(seconds) if seconds.isdecimal() else 0
-            time.sleep(max(2 ** (attempt + 1), delay))
+            time.sleep(retry_delay(error.headers.get("Retry-After"), attempt))
             continue
+        response_id = reply.get("id") if isinstance(reply, dict) else None
+        if type(response_id) is not int or response_id != request_id:
+            raise RuntimeError(f"{method}: unexpected JSON-RPC response ID {response_id!r}")
         if "error" not in reply:
             return reply["result"]
         error = reply["error"]

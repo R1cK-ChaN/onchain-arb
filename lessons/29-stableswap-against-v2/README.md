@@ -177,6 +177,11 @@ positive V2-first inputs. The size search used integer arithmetic. All round
 trips followed USDC → DAI → USDC through these two venues. The comparisons
 involving USDT covered individual swaps.
 
+The saved results for blocks 16805000 and 16805001 contain no HTTP headers
+or JSON-RPC reply IDs. A retry delay affects when a pinned read finishes.
+The saved balances and reserves reproduce the reported route results, but
+they cannot show whether the endpoint sent a reply with the wrong ID.
+
 ## Offline checks
 
 Regenerate the figure with `python3 lessons/29-stableswap-against-v2/figures.py`.

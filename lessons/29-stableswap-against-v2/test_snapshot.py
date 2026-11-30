@@ -95,11 +95,26 @@ class SnapshotTest(unittest.TestCase):
                 self.assertEqual((state["dai_usdc"], state["usdc_weth"]), ([11, 17], [29, 31]))
 
     def test_http_429_honours_retry_after(self):
-        limited = HTTPError(RPC, 429, "rate limited", {"Retry-After": "9"}, None)
-        reply = BytesIO(b'{"jsonrpc":"2.0","id":1,"result":"ok"}')
-        with patch("snapshot.urllib.request.urlopen", side_effect=[limited, reply]), patch("snapshot.time.sleep") as wait:
-            self.assertEqual(rpc(RPC, "eth_getBlockByNumber", [hex(BLOCK), False]), "ok")
-        wait.assert_called_once_with(9)
+        date = "Thu, 01 Jan 1970 00:02:00 GMT"
+        for header, now, delay in (("120", 0, 120), (date, 0, 120), (date, 30, 90),
+                                   (date, 125, 2), ("invalid", 0, 2)):
+            limited = HTTPError(RPC, 429, "rate limited", {"Retry-After": header}, None)
+            reply = BytesIO(b'{"jsonrpc":"2.0","id":1,"result":"ok"}')
+            with (
+                self.subTest(header=header, now=now),
+                patch("snapshot.urllib.request.urlopen", side_effect=[limited, reply]),
+                patch("snapshot.time.time", return_value=now),
+                patch("snapshot.time.sleep") as wait,
+            ):
+                self.assertEqual(rpc(RPC, "eth_getBlockByNumber", [hex(BLOCK), False]), "ok")
+                wait.assert_called_once_with(delay)
+
+    def test_rpc_rejects_wrong_response_id(self):
+        reply = BytesIO(b'{"jsonrpc":"2.0","id":999,"result":"0x1"}')
+        with patch("snapshot.urllib.request.urlopen", return_value=reply) as open_url:
+            with self.assertRaisesRegex(RuntimeError, "response ID"):
+                rpc(RPC, "eth_chainId", [])
+        self.assertEqual(json.loads(open_url.call_args.args[0].data)["id"], 1)
 
     def test_cache_replay_and_wrong_block(self):
         with tempfile.TemporaryDirectory() as directory, patch("snapshot.read_snapshot") as read:
