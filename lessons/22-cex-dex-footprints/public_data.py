@@ -5,6 +5,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -73,6 +74,13 @@ def request_json(url, body=None):
             retry_after = error.headers.get("Retry-After", "")
             if retry_after.isdigit():
                 delay = max(delay, int(retry_after))
+            elif retry_after:
+                try:
+                    remaining = parsedate_to_datetime(retry_after).timestamp() - time.time()
+                except (ValueError, TypeError, OverflowError):
+                    pass
+                else:
+                    delay = max(delay, remaining)
         except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
             reason = str(error)
         if attempt == 4:
@@ -89,7 +97,8 @@ def rpc_batch(method, params, endpoint=RPC):
     if isinstance(replies, dict):
         replies = [replies]
     ordered = {reply["id"]: reply["result"] for reply in replies}
-    if set(ordered) != set(range(len(calls))) or any(value is None for value in ordered.values()):
+    if (len(replies) != len(calls) or set(ordered) != set(range(len(calls)))
+            or any(value is None for value in ordered.values())):
         raise Unavailable(f"incomplete {method} response")
     return [ordered[index] for index in range(len(calls))]
 

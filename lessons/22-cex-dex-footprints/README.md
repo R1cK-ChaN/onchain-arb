@@ -15,10 +15,12 @@ python3 lessons/22-cex-dex-footprints/footprints.py
 python3 lessons/22-cex-dex-footprints/footprints.py --to-block 26527857 --blocks 120
 ```
 
-The first command ends at the latest finalized block. The second requests
-the published window. Both use public Ethereum, Beacon and Binance endpoints
-without an account. The script batches contract reads with Multicall3 (PF-22),
-paces receipt and header requests, and backs off on rate limits. It checks
+The first command selects the latest finalized block and checks its hash
+against the last header in the window, including on a cache hit. The second
+requests the published window by height. Both use public Ethereum, Beacon
+and Binance endpoints without an account. The script batches contract reads
+with Multicall3 (PF-22), paces receipt and header requests, and backs off
+on rate limits. It checks
 every parent link up to the end block (PF-82) and matches the swap logs and
 receipts to those headers. Old caches missing parent hashes need one online
 run to fill the gaps. If PublicNode cannot serve the pool state, the script
@@ -153,11 +155,12 @@ were first in their pool and direction, and all three failed a later test.
 | Passing all retained tests | 19 | 19 | 0 | 0 |
 | V2 WETH/USDC swaps the pool lost on, lesson 6 clock | 0 | 0 | 0 | 0 |
 
-The last row uses the latest ETHUSDC close available at the block timestamp,
-looking back at most 60 seconds. Lesson 6 values the price in micro-USDC and
-rounds the pool's result down to a whole micro-USDC. All three V2 swaps had
-prices, and none gave the pool a loss. The candidate screen uses ordering
-and payment. It accepts a negative taker mark. [Lesson 6](../06-pool-vs-exchange/)
+The last row uses the latest ETHUSDC close in the 60 seconds before the block
+timestamp (PF-84). In blocks 26527738..26527857, each of the three V2 swaps
+had a close one millisecond before its block timestamp. Lesson 6 values the
+price in micro-USDC and rounds the pool's result down to a whole micro-USDC.
+None of the three swaps gave the pool a loss. The candidate screen uses
+ordering and payment. It accepts a negative taker mark. [Lesson 6](../06-pool-vs-exchange/)
 
 Replaying the 15 V2 swaps in the previous window, blocks 26527291..26527410,
 gives eight pool losses. Seven were first in their direction, and none were
@@ -233,6 +236,13 @@ python3 lessons/22-cex-dex-footprints/footprints.py --to-block 26527857 --blocks
 ```
 
 The tests use hand-made blocks, receipts, token amounts and prices. The
-second command replays the measured window from the local cache.
+second command requires the saved inputs for that window under `data/`.
+
+For blocks 26527738..26527857, the smallest reported pool volume share was
+2.4%. None of the published shares fell below the 0.1% display threshold.
+Lesson 15 records the same hash for block 26527857. The published report
+contains no copy of the original `finalized` reply, RPC response IDs or
+HTTP headers. It cannot show whether the cache matched that reply, a batch
+contained a duplicate ID, or a 429 specified a retry date. [Lesson 15](../15-routing-by-prices/)
 
 Regenerate the figures with `python3 lessons/22-cex-dex-footprints/figures.py`.

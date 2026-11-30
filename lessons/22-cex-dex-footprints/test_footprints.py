@@ -51,7 +51,21 @@ def candle(second, price, trades=1):
     return [second * 1000, price, price, price, price, "1", second * 1000 + 999, "1", trades]
 
 
+def cache_pool_state(directory):
+    state = [18, 6, 6]
+    for pool in public.POOLS:
+        addresses = [int(public.WETH, 16), int(public.QUOTES[pool.quote], 16)]
+        state.extend([int(pool.address, 16), *sorted(addresses), 1000 * fp.WEI])
+    public.write_json(directory / f"pool-state-{HASH}.json", state)
+
+
 class FilterTest(unittest.TestCase):
+    def test_small_positive_share_differs_from_zero(self):
+        for part, expected in ((0, "0.0%"), (1, "<0.1%"), (9, "<0.1%"), (10, "0.1%")):
+            with self.subTest(part=part):
+                self.assertEqual(fp.percent(part, 10_000), expected)
+        self.assertEqual(fp.percent(0, 0), "n/a")
+
     def test_swap_signs_and_token_order(self):
         expected = (fp.WEI, -200 * fp.MICRO)
         cases = ((V2, (200 * fp.MICRO, 0, 0, fp.WEI)),
@@ -274,6 +288,14 @@ class MarkoutTest(unittest.TestCase):
 
 
 class Lesson6ComparisonTest(unittest.TestCase):
+    def test_lookback_uses_candle_close_time(self):
+        swap = fp.decode_swap(swap_log())
+        window = public.Window(7, 7, True)
+        for opened, expected in ((39, None), (40, fp.MICRO)):
+            with self.subTest(opened=opened), patch.object(window, "cached", return_value=[candle(opened, "199")]):
+                prices, _ = window.prices("ETHUSDC", 40, 100, 0)
+                self.assertEqual(fp.lesson6_pool_result(swap, prices, 100), expected)
+
     def test_historical_swap_uses_the_close_available_at_the_block(self):
         swap = fp.decode_swap(swap_log(V2, (0, 539_430_518_073_168_510, 888_963_584, 0),
                                        block=26527332, tx_index=171))
@@ -290,13 +312,37 @@ class Lesson6ComparisonTest(unittest.TestCase):
 
     def test_price_precision_signed_floor_and_sixty_second_lookback(self):
         swap = fp.decode_swap(swap_log(V2, (200 * fp.MICRO, 0, 0, fp.WEI + 1)))
-        market = {40: public.price_ticks("200.00000099"), 101: public.price_ticks("199")}
+        market = {41: public.price_ticks("200.00000099"), 101: public.price_ticks("199")}
         self.assertEqual(fp.lesson6_pool_result(swap, market, 100), -1)
         self.assertEqual(fp.lesson6_pool_result(replace(swap, weth=fp.WEI), market, 100), 0)
-        self.assertIsNone(fp.lesson6_pool_result(swap, {39: market[40], 101: market[101]}, 100))
+        self.assertIsNone(fp.lesson6_pool_result(swap, {101: market[101]}, 100))
 
 
 class InputsTest(unittest.TestCase):
+    def test_default_window_requires_finalized_end_hash(self):
+        finalized = dict(HEADER, hash="0x" + "bb" * 32)
+        with tempfile.TemporaryDirectory() as temp, patch.object(public, "DATA", Path(temp)), \
+             patch("sys.argv", ["footprints.py", "--blocks", "1"]), \
+             patch.object(fp, "rpc_batch", return_value=[finalized]) as head, \
+             patch("urllib.request.urlopen", side_effect=AssertionError), redirect_stdout(io.StringIO()) as output:
+            directory = Path(temp) / "7-7"
+            public.write_json(directory / "eth_getBlockByNumber/7.json", HEADER)
+            public.write_json(directory / "swaps-7-7.json", [])
+            cache_pool_state(directory)
+            for symbol in ("ETHUSDC", "ETHUSDT"):
+                public.write_json(directory / f"{symbol}-99-109.json", [])
+
+            with self.assertRaisesRegex(ValueError, "end hash"):
+                fp.main()
+            head.assert_called_once_with("eth_getBlockByNumber", [["finalized", False]])
+            self.assertNotIn("End hash", output.getvalue())
+            self.assertFalse((directory / "candidates.json").exists())
+
+            head.return_value = [HEADER]
+            fp.main()
+            self.assertIn(f"End hash {HASH}", output.getvalue())
+            self.assertEqual(json.loads((directory / "candidates.json").read_text()), [])
+
     def test_legacy_header_cache_fetches_missing_parent_hash_once(self):
         window = public.Window(7, 8, True)
         legacy = dict(HEADER, number="0x8", hash="0x" + "88" * 32)
@@ -353,11 +399,18 @@ class InputsTest(unittest.TestCase):
         self.assertEqual(primary[1]["params"][1], {"blockHash": HASH, "requireCanonical": True})
 
     def test_http_429_backoff_honors_retry_after(self):
-        error = urllib.error.HTTPError(public.RPC, 429, "rate limit", {"Retry-After": "9"}, None)
-        with patch("urllib.request.urlopen", side_effect=[error, io.BytesIO(b"[42]")]), \
-             patch("time.sleep") as sleep:
-            self.assertEqual(public.request_json(public.KLINES), [42])
-        sleep.assert_called_once_with(9)
+        for header, wait in (("120", 120), ("Thu, 01 Jan 1970 00:02:00 GMT", 120),
+                             ("Thu, 01 Jan 1970 00:00:01 GMT", 2), ("invalid", 2)):
+            error = urllib.error.HTTPError(public.RPC, 429, "rate limit", {"Retry-After": header}, None)
+            with self.subTest(header=header), patch("time.time", return_value=0), patch("time.sleep") as sleep, \
+                 patch("urllib.request.urlopen", side_effect=[error, io.BytesIO(b"[42]")]):
+                self.assertEqual(public.request_json(public.KLINES), [42])
+                sleep.assert_called_once_with(wait)
+
+    def test_batch_rejects_extra_reply_with_duplicate_id(self):
+        replies = [{"id": index, "result": value} for index, value in ((0, "A"), (1, "B"), (0, "C"))]
+        with patch.object(public, "request_json", return_value=replies), self.assertRaises(public.Unavailable):
+            public.rpc_batch("eth_getBlockByNumber", [["0x7", False], ["0x8", False]])
 
     def test_batch_response_order_is_not_request_order(self):
         replies = [{"id": 1, "result": "second"}, {"id": 0, "result": "first"}]
@@ -398,11 +451,7 @@ class InputsTest(unittest.TestCase):
             for log, rate in ((buy, 0), (sell, 3)):
                 name = f"eth_getTransactionReceipt/{log['transactionHash']}.json"
                 public.write_json(window.directory / name, receipt(log, rate))
-            state = [18, 6, 6]
-            for pool in public.POOLS:
-                addresses = [int(public.WETH, 16), int(public.QUOTES[pool.quote], 16)]
-                state.extend([int(pool.address, 16), *sorted(addresses), 1000 * fp.WEI])
-            public.write_json(window.directory / f"pool-state-{HASH}.json", state)
+            cache_pool_state(window.directory)
             for symbol in ("ETHUSDC", "ETHUSDT"):
                 rows = [candle(second, "201") for second in range(99, 110)]
                 public.write_json(window.directory / f"{symbol}-99-109.json",

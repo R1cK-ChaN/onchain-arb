@@ -181,7 +181,11 @@ def combined_curve(priced, marks, prices, headers):
 
 
 def percent(part, whole):
-    return f"{part / whole:.1%}" if whole else "n/a"
+    if not whole:
+        return "n/a"
+    if 0 < part * 1000 < whole:
+        return "<0.1%"
+    return f"{part / whole:.1%}"
 
 
 def label(header):
@@ -242,7 +246,8 @@ def report_pools(swaps, candidates, balances, marks, listed, prices, headers):
 
 def lesson6_pool_result(swap, market, second):
     """Pool-side micro-USDC at the latest close within lesson 6's lookback."""
-    for back in range(LESSON6_LOOKBACK + 1):
+    # The close indexed at second - 60 is already 60.001 seconds old (PF-84).
+    for back in range(LESSON6_LOOKBACK):
         if second - back in market:
             price_micro = market[second - back] // (PRICE_UNIT // MICRO)
             return -swap.quote + (-swap.weth * price_micro) // WEI
@@ -322,8 +327,10 @@ def save_candidates(window, candidates, headers, marks, proposers, prices):
     write_json(window.directory / "candidates.json", rows)
 
 
-def run(window):
+def run(window, end_hash=None):
     headers = window.headers()
+    if end_hash is not None and headers[window.last]["hash"] != end_hash:
+        raise ValueError(f"block {window.last} does not match the finalized end hash {end_hash}")
     low, high = timestamp(headers[window.first]), timestamp(headers[window.last])
     print(f"Blocks {window.first}..{window.last}, {utc(low)} to {utc(high)}", flush=True)
     print(f"End hash {headers[window.last]['hash']}", flush=True)
@@ -380,11 +387,14 @@ def main():
     if args.blocks < 1:
         parser.error("--blocks must be positive")
     last = args.to_block
+    end_hash = None
     if last is None:
-        last = int(rpc_batch("eth_getBlockByNumber", [["finalized", False]])[0]["number"], 16)
+        head = rpc_batch("eth_getBlockByNumber", [["finalized", False]])[0]
+        last = int(head["number"], 16)
+        end_hash = head["hash"]
     if last < args.blocks - 1:
         parser.error("window begins before block zero")
-    run(Window(last - args.blocks + 1, last, args.offline))
+    run(Window(last - args.blocks + 1, last, args.offline), end_hash)
 
 
 if __name__ == "__main__":
