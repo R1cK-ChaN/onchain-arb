@@ -44,6 +44,7 @@
 | 30 | [Base 上已成交的原子套利普查](lessons/30-arbitrage-census-on-base/) | Python 3 | 可运行 |
 | 31 | [跨链的价差](lessons/31-gaps-across-chains/) | Python 3 | 可运行 |
 | 32 | [Polymarket 上的挂单](lessons/32-resting-orders-on-polymarket/) | Python 3 | 可运行 |
+| 34 | [清算奖励流向哪里](lessons/34-liquidations/) | Python 3 | 可运行 |
 
 各课用到的协议事实见 [docs/protocol-facts.md](docs/protocol-facts.md)。术语见[术语表](docs/glossary.zh.md)，[docs/literature.zh.md](docs/literature.zh.md) 综述了研究文献如何测量同样的对象。
 
