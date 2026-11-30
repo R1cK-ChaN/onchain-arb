@@ -277,6 +277,9 @@ results in the tables use actual receipts and WETH repayments at each size.
   29 after-gas candidates at block 26527825, two venues and one buy direction
   were tested. Actual gas, ordering, other callers and later blocks were
   not checked.
+- At block 26527825, the fork checked the tokens in all 58 pools and
+  reproduced the saved quote for each of the 29 candidates. The published
+  results omit the raw factory replies needed to check the address padding.
 
 ## Offline checks
 

@@ -25,6 +25,8 @@ def resolve_pairs(tokens, block, rpc):
     results = rpc.eth_calls(calls, block)
     if len(results) != len(calls) or any(not result or len(result) != 66 for result in results):
         raise ValueError("incomplete factory response")
+    if any(not result.startswith("0x" + "00" * 12) for result in results):
+        raise ValueError("invalid padding in factory address")
     pairs = [decode_address(result) for result in results]
     if ZERO_ADDRESS in pairs:
         raise ValueError("missing candidate pool")

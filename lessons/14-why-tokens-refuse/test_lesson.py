@@ -147,6 +147,17 @@ class PrepareTest(unittest.TestCase):
             prepare(dict(self.sample, inputs=["2"]), self.path, self.rpc)
         self.assertEqual(self.path.read_bytes(), before)
 
+    def test_nonzero_pool_address_padding_is_rejected(self):
+        bad = "0x" + "ff" * 12 + "11" * 20
+        good = "0x" + "00" * 12 + "ef" * 20
+        for venue, results in (("sushi", [bad, good]), ("uni", [good, bad])):
+            with self.subTest(venue=venue):
+                self.rpc.eth_calls.return_value = results
+                output = self.path.with_name(f"{venue}.json")
+                with self.assertRaises(ValueError):
+                    prepare(self.sample, output, self.rpc)
+                self.assertFalse(output.exists())
+
     def test_candidate_arrays_are_checked_before_fetch(self):
         with self.assertRaises(ValueError):
             prepare(dict(self.sample, inputs=[]), self.path, self.rpc)
