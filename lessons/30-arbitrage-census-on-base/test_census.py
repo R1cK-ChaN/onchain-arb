@@ -1,0 +1,98 @@
+"""Check the accounting and the report on small, hand-made Base receipts."""
+
+import unittest
+from unittest.mock import patch
+
+import census
+import pools
+
+
+TOKEN = '0x' + 'f' * 40
+SENDER = '0x' + '1' * 40
+TARGET = '0x' + '2' * 40
+POOL_A = '0x' + 'a' * 40
+POOL_B = '0x' + 'b' * 40
+
+
+def receipt(index, token, amount, gain):
+    def swap(addr, values):
+        return {"address": addr, "topics": [pools.AERO_SWAP, '0x' + '0' * 64, '0x' + '0' * 64],
+                "data": '0x' + ''.join(f'{n:064x}' for n in values)}
+
+    tx = {"type": "0x2", "gasUsed": "0x2", "effectiveGasPrice": "0x3", "l1Fee": "0x7",
+          "transactionHash": f"0x{index:064x}", "transactionIndex": hex(index),
+          "status": "0x1", "from": SENDER, "to": TARGET,
+          "logs": [swap(POOL_A, (amount, 0, 0, 25)), swap(POOL_B, (0, 25, amount + gain, 0))]}
+    return tx, dict.fromkeys([POOL_A, POOL_B], pools.Pool(pools.AERODROME, token, TOKEN))
+
+
+class ReportTests(unittest.TestCase):
+    def test_run_with_deposits_usdc_and_a_subsecond_window(self):
+        parent = {"number": 12, "timestampMs": 1000, "hash": "parent"}
+        tx, known = receipt(2, census.USDC, 5_000_000, 11_123)
+        deposit = dict(tx, type="0x7e", logs=[])
+        block = {"number": 13, "timestampMs": 1200, "hash": "first",
+                 "receipts": [dict(deposit, transactionIndex="0x0"),
+                              dict(deposit, transactionIndex="0x1"), tx]}
+        with patch.object(census.chain, 'load_window', return_value=(parent, [block])), \
+             patch.object(pools, 'get_pools', return_value=known) as read:
+            report = census.scan(13, 13, offline=True)
+        read.assert_called_once_with(block, set(known), offline=True)
+        self.assertEqual(report['receipts_by_result'], {'fewer_than_two_swaps': 2, 'arbitrage': 1})
+        self.assertEqual(report['elapsed_ms'], 200)
+        self.assertEqual(report['arbitrages_per_minute'], '300')
+        self.assertEqual(report['arbitrages_per_block'], '1')
+        self.assertEqual(report['transactions_by_target'], {TARGET: 1})
+        self.assertEqual(report['transactions_by_sender'], {SENDER: 1})
+        self.assertEqual(report['transactions_by_pool_count'], {2: 1})
+        row, = report['transactions']
+        self.assertEqual((row['position'], row['transactions_in_block']), (3, 3))
+        self.assertEqual(report['position_counts'], {'first': 0, 'first_three': 1, 'first_tenth': 0})
+        self.assertEqual((row['gross_usdc'], row['gross_weth']), ('0.011123', None))
+        self.assertEqual((row['l2_execution_wei'], row['l1_data_wei'], row['operator_wei'], row['total_fee_wei']),
+                         (6, 7, 0, 13))
+        self.assertIsNone(report['weth_routes']['fees_as_pct_of_total_gain'])
+
+    def test_operator_regimes_and_missing_fee_fields(self):
+        tx, _ = receipt(0, census.WETH, 100, 20)
+        tx.update(operatorFeeScalar=hex(750_000), operatorFeeConstant='0xa')
+        self.assertEqual(census.fee_parts(tx), (6, 7, 11))
+        self.assertEqual(census.fee_parts(dict(tx, daFootprintGasScalar='0x0')), (6, 7, 150_000_010))
+        self.assertEqual(census.fee_parts({'type': '0x7e'}), (0, 0, 0))
+        del tx['operatorFeeConstant']
+        with self.assertRaises(ValueError):
+            census.fee_parts(tx)
+        del tx['l1Fee']
+        with self.assertRaises(KeyError):
+            census.fee_parts(tx)
+
+    def test_fees_as_share_of_weth_gain_and_exact_medians(self):
+        tx, known = receipt(10, census.WETH, 100, 20)
+        _, cycle = census.detect.receipt_cycle(tx, known)
+        row = census.transaction({'number': 12, 'receipts': [None] * 101}, tx, cycle)
+        self.assertEqual(row['gross_weth'], '0.00000000000000002')
+        other = dict(row, gross_raw=80, position=12, total_fee_wei=21, l1_data_wei=15)
+        usdc = dict(row, start_token=census.USDC, gross_raw=10**6, block=13)
+        report = census.summarize([row, other, usdc], 3, 900)
+        self.assertEqual(report['weth_routes'], {'count': 2, 'total_fee_wei': 34,
+                         'gross_above_own_fee': 2, 'fees_as_pct_of_total_gain': '34',
+                         'median_fee_as_pct_of_own_gain': '45.625'})
+        self.assertEqual(report['gains_by_start_token'][census.WETH]['median_raw'], '50')
+        self.assertEqual(report['gains_by_start_token'][census.WETH]['median'], '0.00000000000000005')
+        self.assertEqual(census.token_gains(census.USDC, [1, 2])['median'], '0.0000015')
+        self.assertNotIn('symbol', census.token_gains(TOKEN, [1]))
+        self.assertEqual(report['blocks_by_arbitrage_count'], {0: 1, 1: 1, 2: 1})
+        self.assertEqual(report['position_counts']['first_tenth'], 2)
+        self.assertEqual(census.median_text([2**80, 2**80 + 1]), f'{2**80}.5')
+
+    def test_empty_window_of_matches_has_counts_but_no_medians(self):
+        report = census.summarize([], 2, 400)
+        self.assertEqual(report['arbitrages_per_minute'], '0')
+        self.assertEqual(report['blocks_by_arbitrage_count'], {0: 2})
+        self.assertEqual(report['fee_totals_wei']['total_fee_wei'], 0)
+        self.assertIsNone(report['median_fee_wei'])
+        self.assertIsNone(report['weth_routes']['median_fee_as_pct_of_own_gain'])
+
+
+if __name__ == '__main__':
+    unittest.main()

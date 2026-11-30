@@ -1445,6 +1445,21 @@ See also PF-60, PF-68, PF-74, PF-75, PF-80, PF-125, PF-150.
   [ERC-20 Transfer](https://eips.ethereum.org/EIPS/eip-20#transfer-1).
 - **Checked:** 2026-11-30
 
+### PF-181
+
+On Base mainnet, the wrapped native ETH contract is
+`0x4200000000000000000000000000000000000006`. WETH9 credits one raw
+WETH unit per wei deposited and redeems each raw unit for one wei.
+Circle lists `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` as native
+USDC on Base. At Base block 64,234,672, the two contracts' `decimals()`
+getters returned 18 and 6 respectively.
+
+- **Source:** [Base wrapped native token](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-base-deployments#wrapped-native-token-addresses),
+  [WETH9 predeploy](https://specs.optimism.io/protocol/predeploys.html#weth9),
+  [WETH9 implementation](https://github.com/ethereum-optimism/optimism/blob/2b1c99b39744579cc226077d356ae9e5f162db4a/packages/contracts-bedrock/src/vendor/WETH9.sol#L18-L52),
+  [Circle's Base USDC address](https://developers.circle.com/stablecoins/usdc-contract-addresses#mainnet).
+- **Checked:** 2026-11-30
+
 ## Arbitrum
 
 ### PF-86
