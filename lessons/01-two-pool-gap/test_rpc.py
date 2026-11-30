@@ -1,6 +1,7 @@
 """Offline checks for the lesson's pinned public reads."""
 
 import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -24,17 +25,65 @@ def batch_reply(*word_lists):
     return "0x" + abi_words(32, len(word_lists), *offsets, *items)
 
 
+def rpc_reply(**fields):
+    return io.BytesIO(json.dumps({"jsonrpc": "2.0", **fields}).encode())
+
+
 class RpcTest(unittest.TestCase):
     def test_http_429_backs_off_and_retries_same_request(self):
         url = "https://rpc.example"
-        limited = HTTPError(url, 429, "Too Many Requests", {}, None)
-        success = io.BytesIO(b'{"result":"0x2a"}')
-        with patch("urllib.request.urlopen", side_effect=[limited, success]) as send:
-            with patch("time.sleep") as sleep:
+        for headers, delay in (
+            ({"Retry-After": "120"}, 120),
+            ({"Retry-After": "Thu, 01 Jan 1970 00:02:00 GMT"}, 120),
+            ({"Retry-After": "invalid"}, 1),
+            ({}, 1),
+        ):
+            limited = HTTPError(url, 429, "Too Many Requests", headers, None)
+            success = rpc_reply(id=1, result="0x2a")
+            with (
+                self.subTest(headers=headers),
+                patch("urllib.request.urlopen", side_effect=[limited, success]) as send,
+                patch("time.time", return_value=0),
+                patch("time.sleep") as sleep,
+            ):
                 self.assertEqual(Rpc(url).call("eth_blockNumber", []), "0x2a")
-        self.assertEqual(send.call_args_list[0], send.call_args_list[1])
-        sleep.assert_called_once()
-        self.assertGreater(sleep.call_args.args[0], 0)
+                sleep.assert_called_once_with(delay)
+                self.assertEqual(send.call_args_list[0], send.call_args_list[1])
+
+    def test_rejects_wrong_response_id(self):
+        for fields in ({"id": 999}, {"id": True}, {}):
+            with (
+                self.subTest(fields=fields),
+                patch("urllib.request.urlopen", return_value=rpc_reply(**fields, result="0x1")),
+                self.assertRaisesRegex(RuntimeError, "ID"),
+            ):
+                Rpc("https://rpc.example").call("eth_chainId", [])
+
+    def test_rpc_rate_limit_retries_same_request(self):
+        for error in ({"code": 429, "message": "Busy"}, {"code": -32005, "message": "Rate limit"}):
+            replies = [rpc_reply(id=1, error=error), rpc_reply(id=1, result="0x1")]
+            with (
+                self.subTest(error=error),
+                patch("urllib.request.urlopen", side_effect=replies) as send,
+                patch("time.sleep") as sleep,
+            ):
+                self.assertEqual(Rpc("https://rpc.example").call("eth_chainId", []), "0x1")
+                sleep.assert_called_once_with(1)
+                self.assertEqual(send.call_args_list[0], send.call_args_list[1])
+
+    def test_rpc_errors_stop_when_permanent_or_out_of_retries(self):
+        for code, attempts in ((-32602, 1), (429, 5)):
+            replies = [rpc_reply(id=1, error={"code": code, "message": "RPC error"})
+                       for _ in range(attempts)]
+            with (
+                self.subTest(code=code),
+                patch("urllib.request.urlopen", side_effect=replies) as send,
+                patch("time.sleep") as sleep,
+            ):
+                with self.assertRaisesRegex(RuntimeError, str(code)):
+                    Rpc("https://rpc.example").call("eth_chainId", [])
+                self.assertEqual(send.call_count, attempts)
+                self.assertEqual(sleep.call_count, attempts - 1)
 
     def test_two_batches_at_one_hash_then_replay_without_rpc(self):
         block_hash = "0x" + "ab" * 32

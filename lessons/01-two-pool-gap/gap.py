@@ -19,6 +19,7 @@ import time
 import urllib.error
 import urllib.request
 from decimal import Decimal
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 DEFAULT_RPC_URL = "https://ethereum-rpc.publicnode.com"
@@ -51,33 +52,63 @@ FEE_NUM = 997
 FEE_DEN = 1000
 
 
+def retry_delay(header, attempt):
+    delay = 2**attempt
+    if header:
+        try:
+            seconds = int(header)
+        except ValueError:
+            try:
+                seconds = parsedate_to_datetime(header).timestamp() - time.time()
+            except (TypeError, ValueError, OverflowError):
+                return delay
+        return max(delay, seconds)
+    return delay
+
+
+def rate_limited(error):
+    if not isinstance(error, dict):
+        return False
+    message = str(error.get("message", "")).lower()
+    return error.get("code") == 429 or any(
+        hint in message for hint in ("rate limit", "too many requests", "http 429")
+    )
+
+
 class Rpc:
     def __init__(self, url):
         self.url = url
         self.next_id = 1
 
     def call(self, method, params):
-        body = json.dumps(
-            {"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params}
-        ).encode()
+        request_id = self.next_id
         self.next_id += 1
+        body = json.dumps(
+            {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+        ).encode()
         request = urllib.request.Request(
             self.url,
             data=body,
             headers={"Content-Type": "application/json", "User-Agent": "onchain-arb-lesson"},
         )
         for attempt in range(5):
+            retry_after = None
             try:
                 with urllib.request.urlopen(request, timeout=20) as response:
                     reply = json.load(response)
-                break
             except urllib.error.HTTPError as error:
                 if error.code != 429 or attempt == 4:
                     raise
-                time.sleep(2**attempt)
-        if "error" in reply:
-            raise RuntimeError(f"{method} failed: {reply['error']}")
-        return reply["result"]
+                retry_after = error.headers.get("Retry-After") if error.headers else None
+            else:
+                reply_id = reply.get("id") if isinstance(reply, dict) else None
+                if type(reply_id) is not int or reply_id != request_id:
+                    raise RuntimeError(f"{method}: expected response ID {request_id}, got {reply_id!r}")
+                if "error" not in reply:
+                    return reply["result"]
+                if attempt == 4 or not rate_limited(reply["error"]):
+                    raise RuntimeError(f"{method} failed: {reply['error']}")
+            time.sleep(retry_delay(retry_after, attempt))
 
     def eth_calls(self, calls, block_hash):
         """Require every call to succeed at this canonical block hash (PF-200)."""

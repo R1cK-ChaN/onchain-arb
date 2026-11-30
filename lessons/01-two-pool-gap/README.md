@@ -77,6 +77,13 @@ quotes the swaps without executing them. It does not measure gas used, a
 priority fee or the price a transaction would have received. Lesson 3 tests
 both swaps in one transaction on a local fork.
 
+The saved reserves reproduce the quoted gaps and swap amounts at blocks
+26527491 and 26527856. The published record contains no HTTP headers or
+JSON-RPC reply IDs. We cannot tell whether a retry started before the
+endpoint's requested time or whether a reply belonged to another request.
+A JSON-RPC rate-limit error would have stopped the original run before it
+printed a quote.
+
 ## Offline checks
 
 ```bash
