@@ -54,34 +54,36 @@ contract GasTest {
     }
 
     function test_V3Hop() public {
-        _testV3Hop(INPUT);
+        _testV3Hop(INPUT, 3_897_453_410_145_418_127);
     }
 
     function test_V3HopCrossing() public {
-        _testV3Hop(CROSSING_INPUT);
+        _testV3Hop(CROSSING_INPUT, 389_052_783_850_653_038_326);
     }
 
-    function _testV3Hop(uint256 amountIn) private {
+    function _testV3Hop(uint256 amountIn, uint256 expectedWeth) private {
         uint256 beforeWeth = WETH.balanceOf(address(this));
         uint256 bought = this.v3Hop(amountIn);
         _reportGas();
-        require(bought > 0 && WETH.balanceOf(address(this)) == beforeWeth + bought, "WETH received");
+        require(bought == expectedWeth, "WETH differs from Python quote");
+        require(WETH.balanceOf(address(this)) == beforeWeth + bought, "WETH received");
         emit log_named_uint("WETH received (wei)", bought);
     }
 
     function test_V3ThenV2() public {
-        _testRoundTrip(true);
+        _testRoundTrip(true, 9_964_161_830);
     }
 
     function test_V2ThenV3() public {
-        _testRoundTrip(false);
+        _testRoundTrip(false, 9_961_492_385);
     }
 
-    function _testRoundTrip(bool v3First) private {
+    function _testRoundTrip(bool v3First, uint256 expectedUsdc) private {
         uint256 beforeUsdc = USDC.balanceOf(address(this));
         uint256 back = this.roundTrip(v3First);
         _reportGas();
-        require(back > 0 && USDC.balanceOf(address(this)) == beforeUsdc - INPUT + back, "USDC received");
+        require(back == expectedUsdc, "USDC differs from Python quote");
+        require(USDC.balanceOf(address(this)) == beforeUsdc - INPUT + back, "USDC received");
         emit log_named_uint("USDC returned (six decimals)", back);
     }
 

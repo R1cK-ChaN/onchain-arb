@@ -44,9 +44,10 @@ Foundry repeats the gas measurements on a local fork of the same block.
    (PF-59).
 4. Start and finish in USDC. Try V3 then V2 and V2 then V3, with WETH between
    the hops. Use V2's integer swap formula (PF-4). Search in steps of one
-   micro-USDC. A round trip pays a fee on each leg. As the size grows,
-   both prices move against the trader. If the
-   starting rate already returns less than one, zero input wins.
+   micro-USDC. The starting rate uses the first V3 price with liquidity
+   in the direction of the swap (PF-57, PF-58). A round trip pays a fee on
+   each leg. As the size grows, both prices move against the trader. If
+   the starting rate returns less than one USDC per USDC, zero input wins.
 5. For a starting rate above one, find the peak of the same swap curves
    with rounding removed. This gives an upper bound. Integer fees and output
    rounding can shift the winning size, so check every candidate that could
@@ -93,9 +94,12 @@ After both fees, even its starting rate returned only 0.9966350017 USDC per
 USDC. The reverse route returned 0.9963680161.
 
 **The best input on both routes was 0 USDC. Gross profit and profit after
-gas were both 0 USDC.** At the only adjacent input, one micro-USDC, the
-quoted output rounded to zero in both directions. On the V3-first route,
-the intermediate WETH also rounded to zero, so the V2 hop would revert (PF-23).
+gas were both 0 USDC.** The next input was one micro-USDC. On the local
+fork, V3 took that unit as its fee and produced zero WETH. The V2 hop
+reverted with `UniswapV2: INSUFFICIENT_OUTPUT_AMOUNT` (PF-23). The whole
+call rolled back and the account's USDC balance stayed the same. In the
+reverse order, V2 delivered WETH and V3 returned zero USDC. That round
+trip completed with a gross loss of one micro-USDC.
 
 For a nonzero comparison, the table uses 10,000 USDC at the same block.
 Python and the local fork returned the same USDC amount for each route.
@@ -138,9 +142,13 @@ python3 -m unittest discover -s lessons/16-v3-against-v2
 ~/.foundry/bin/forge fmt --check --root lessons/16-v3-against-v2
 ```
 
-The tests use synthetic pools. They check rounding, bitmap word edges,
-crossings in both directions and searches with a positive optimum. A saved
-snapshot also lets you repeat the six QuoterV2 comparisons.
+Synthetic pools test rounding, bitmap word edges, the first liquid price
+after a gap, crossings in both directions and searches with a positive
+optimum. The offline suite also replays all six QuoterV2 quotes from block
+19000000. Changing any output or ending price by one unit fails the
+comparison. The four fork tests check the tokens received against the
+published Python amounts. To repeat the full report from a saved snapshot,
+run the following command.
 
 ```bash
 python3 lessons/16-v3-against-v2/compare.py --block 19000000 --offline

@@ -4,7 +4,7 @@ import unittest
 from fractions import Fraction
 
 from sizing import best_size, marginal_rate, round_trip, smooth_v3
-from v3_math import Pool, Q96, WindowExhausted, quote
+from v3_math import Pool, Q96, WindowExhausted, quote, sqrt_at_tick
 
 
 class SizingTest(unittest.TestCase):
@@ -28,7 +28,11 @@ class SizingTest(unittest.TestCase):
                 # V2 pays less than its output reserve. V3's initial rate in
                 # this fixture is 1:1, so the bound also covers V2 going first.
                 cap = reserve0 if v3_first else reserve1
-                exhaustive = max(round_trip(*args, n) - n for n in range(cap + 1))
+                exhaustive = 0
+                for n in range(cap + 1):
+                    out = round_trip(*args, n)
+                    if out is not None:
+                        exhaustive = max(exhaustive, out - n)
                 self.assertEqual(gain, expected_gain)
                 self.assertEqual(gain, exhaustive)
                 self.assertEqual(round_trip(*args, size) - size, gain)
@@ -46,12 +50,54 @@ class SizingTest(unittest.TestCase):
             self.assertEqual(marginal_rate(*args), Fraction(997, 1000) * Fraction(1999, 2000))
             self.assertEqual(best_size(*args), (0, 0))
             self.assertEqual(round_trip(*args, 0), 0)
-            self.assertEqual(round_trip(*args, 1), 0)
+            self.assertIsNone(round_trip(*args, 1))
+
+    def test_positive_weth_can_still_round_to_zero_on_v2(self):
+        self.assertGreater(quote(self.pool, True, 10).amount_out, 0)
+        self.assertIsNone(round_trip(self.pool, 1_000, 10_000, True, 10))
 
     def test_missing_word_cannot_certify_a_positive_result(self):
         pool = Pool(Q96, 0, 40_000, 10, 500, {0: 0}, {})
         with self.assertRaises(WindowExhausted):
             best_size(pool, 1178, 1000, True)
+
+    def test_marginal_rate_across_empty_range(self):
+        liquidity = 10**24
+        pool = Pool(Q96, 0, 0, 10, 500, {0: (1 << 200) | (1 << 250)},
+                    {2000: liquidity, 2500: -liquidity})
+        args = (pool, 10**24, 11 * 10**23, False)
+        fees = Fraction(997, 1000) * Fraction(1999, 2000)
+        expected = Fraction(11 * Q96**2, 10 * sqrt_at_tick(2000)**2) * fees
+        self.assertEqual(marginal_rate(*args), expected)
+        self.assertEqual(round_trip(*args, 10**12), 897462039866)
+        self.assertEqual(best_size(*args), (0, 0))
+
+    def test_marginal_rate_leaving_a_liquid_range_at_its_boundary(self):
+        # At tick 0 the right-hand position is active. Selling token0
+        # immediately leaves it and reaches the upper end of the left position.
+        liquidity = 10**24
+        pool = Pool(Q96, 0, liquidity, 10, 500,
+                    {-1: (1 << 6) | (1 << 56), 0: 1 | (1 << 50)},
+                    {-2500: liquidity, -2000: -liquidity, 0: liquidity, 500: -liquidity})
+        fees = Fraction(997, 1000) * Fraction(1999, 2000)
+        self.assertEqual(marginal_rate(pool, 1, 1, True),
+                         fees * Fraction(sqrt_at_tick(-2000)**2, Q96**2))
+        self.assertEqual(marginal_rate(pool, 1, 1, False), fees)
+
+    def test_marginal_rate_needs_the_first_liquid_range_in_the_snapshot(self):
+        pool = Pool(Q96, 0, 0, 10, 500, {0: 0}, {})
+        with self.assertRaisesRegex(WindowExhausted, "word 1"):
+            marginal_rate(pool, 1, 1, False)
+
+    def test_marginal_rate_with_no_liquidity_before_the_price_limit(self):
+        tick = -887271
+        pool = Pool(sqrt_at_tick(tick), tick, 0, 1, 500, {tick // 256: 0}, {})
+        with self.assertRaisesRegex(ValueError, "no V3 liquidity"):
+            marginal_rate(pool, 1, 1, True)
+
+    def test_marginal_rate_in_a_zero_fee_pool_uses_the_starting_price(self):
+        pool = Pool(Q96, 0, 1000, 10, 0, {0: 0}, {})
+        self.assertEqual(marginal_rate(pool, 1, 1, False), Fraction(997, 1000))
 
 
 if __name__ == "__main__":

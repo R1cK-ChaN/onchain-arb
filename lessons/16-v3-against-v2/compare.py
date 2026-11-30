@@ -68,6 +68,7 @@ def report(snapshot):
 
     print(f"\nUSDC -> WETH -> USDC. Base fee {units(base_fee, 9)} gwei, gas valued at the V2 spot.")
     print("Route gas measured for 10,000 USDC at block 19000000.")
+    v2_revert = "reverts (UniswapV2: INSUFFICIENT_OUTPUT_AMOUNT)"
     for v3_first, gas in ROUTE_GAS.items():
         name = "V3 then V2" if v3_first else "V2 then V3"
         rate = marginal_rate(pool, reserve0, reserve1, v3_first)
@@ -80,8 +81,12 @@ def report(snapshot):
         for neighbor in (size - 1, size + 1):
             if neighbor >= 0:
                 out = round_trip(pool, reserve0, reserve1, v3_first, neighbor)
-                print(f"  neighbor {units(neighbor, 6)} USDC: gross {units(out - neighbor, 6)} USDC")
+                outcome = v2_revert if out is None else f"gross {units(out - neighbor, 6)} USDC"
+                print(f"  neighbor {units(neighbor, 6)} USDC: {outcome}")
         sample_out = round_trip(pool, reserve0, reserve1, v3_first, SAMPLE_USDC)
+        if sample_out is None:
+            print(f"  10,000 USDC: {v2_revert}")
+            continue
         sample_net = Fraction(sample_out - SAMPLE_USDC, 10**6) - gas_usdc
         print(f"  10,000 USDC returns {units(sample_out, 6)} USDC, {gas:,} gas costs "
               f"{float(gas_usdc):,.6f} USDC, net {float(sample_net):,.6f} USDC")

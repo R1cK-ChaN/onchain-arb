@@ -1,5 +1,6 @@
 """Size both USDC -> WETH -> USDC routes in individual micro-USDC."""
 
+from dataclasses import replace
 from fractions import Fraction
 from functools import lru_cache
 
@@ -11,21 +12,33 @@ def v2_output(amount, reserve_in, reserve_out):
 
 
 def round_trip(pool, reserve0, reserve1, v3_first, amount_usdc):
-    """Return the exact USDC output after fees and each contract's rounding."""
+    """Return USDC out, or None if V2 would revert on a zero requested output."""
     if amount_usdc < 0:
         raise ValueError("USDC input must be nonnegative")
+    if amount_usdc == 0:
+        return 0  # No swap is submitted.
     v3_input = amount_usdc if v3_first else int(v2_output(amount_usdc, reserve0, reserve1))
+    if v3_input == 0:
+        return None  # V2 would have to send zero WETH on the first leg (PF-23).
     result = quote(pool, v3_first, v3_input)
     if result.amount_in_used != v3_input:
         raise ValueError("V3 reached its price limit before the full round trip")
     if v3_first:
-        return int(v2_output(result.amount_out, reserve1, reserve0))
+        usdc_out = int(v2_output(result.amount_out, reserve1, reserve0))
+        return usdc_out if usdc_out > 0 else None
     return result.amount_out
 
 
 def marginal_rate(pool, reserve0, reserve1, v3_first):
-    """USDC returned per USDC at zero size, including both fees."""
-    price_ratio = Fraction(pool.sqrt_price_x96**2 * reserve0, Q96**2 * reserve1)
+    """Fee-adjusted USDC per USDC at the first V3 price that can trade."""
+    # With a positive fee the spendable part of one raw unit rounds to zero.
+    # This locates the first liquid price without moving it (PF-57, PF-58).
+    # A zero-fee pool needs a positive fee only for this price probe.
+    probe_pool = pool if pool.fee else replace(pool, fee=1)
+    probe = quote(probe_pool, v3_first, 1)
+    if not probe.amount_in_used:
+        raise ValueError("no V3 liquidity before the price limit")
+    price_ratio = Fraction(probe.sqrt_price_x96**2 * reserve0, Q96**2 * reserve1)
     fee = Fraction(FEE_DENOMINATOR - pool.fee, FEE_DENOMINATOR)
     return (price_ratio if v3_first else 1 / price_ratio) * fee * Fraction(997, 1000)
 
@@ -79,7 +92,10 @@ def best_size(pool, reserve0, reserve1, v3_first):
 
     def check(amount):
         nonlocal size, gain
-        actual = round_trip(pool, reserve0, reserve1, v3_first, amount) - amount
+        out = round_trip(pool, reserve0, reserve1, v3_first, amount)
+        if out is None:
+            return
+        actual = out - amount
         if actual > gain:
             size, gain = amount, actual
 
