@@ -47,11 +47,39 @@ class ForkCacheTest(unittest.TestCase):
 
     def test_retries_http_and_rpc_rate_limits(self):
         http_limit = HTTPError(cache.PUBLIC_RPC, 429, "Too Many Requests", {"Retry-After": "3"}, None)
-        rpc_limit = io.BytesIO(b'{"error": {"code": -32005, "message": "rate limit exceeded"}}')
-        success = io.BytesIO(b'{"result": "0x1"}')
+        rpc_limit = io.BytesIO(b'{"jsonrpc":"2.0","id":1,"error":{"code":-32005,"message":"rate limit exceeded"}}')
+        success = io.BytesIO(b'{"jsonrpc":"2.0","id":1,"result":"0x1"}')
         with patch.object(cache, "urlopen", side_effect=[http_limit, rpc_limit, success]), patch.object(cache.time, "sleep") as sleep:
             self.assertEqual(cache.fetch("eth_getBalance", ["0x1234", hex(cache.BLOCK)]), "0x1")
             self.assertEqual([call.args for call in sleep.call_args_list], [(3,), (2,)])
+
+    def test_http_retry_after(self):
+        for header, wait in (
+            ("120", 120),
+            ("Thu, 01 Jan 1970 00:02:00 GMT", 120),
+            ("Thu Jan  1 00:02:00 1970", 120),
+            ("Wed, 31 Dec 1969 23:59:59 GMT", 1),
+            ("invalid", 1),
+        ):
+            with self.subTest(header=header):
+                limit = HTTPError(cache.PUBLIC_RPC, 429, "Too Many Requests", {"Retry-After": header}, None)
+                success = io.BytesIO(b'{"jsonrpc":"2.0","id":1,"result":"0x1"}')
+                with (
+                    patch.object(cache, "urlopen", side_effect=[limit, success]),
+                    patch.object(cache.time, "time", return_value=0),
+                    patch.object(cache.time, "sleep") as sleep,
+                ):
+                    self.assertEqual(cache.fetch("eth_chainId", []), "0x1")
+                    sleep.assert_called_once_with(wait)
+
+    def test_rejects_unmatched_reply_id(self):
+        for fields in ({"id": 999}, {"id": "1"}, {"id": True}, {}):
+            with self.subTest(fields=fields):
+                reply = {"jsonrpc": "2.0", **fields, "result": "0x1"}
+                with patch.object(cache, "urlopen", return_value=io.BytesIO(json.dumps(reply).encode())) as open_url:
+                    with self.assertRaisesRegex(ValueError, "response ID"):
+                        cache.fetch("eth_chainId", [])
+                    self.assertEqual(json.loads(open_url.call_args.args[0].data)["id"], 1)
 
 
 if __name__ == "__main__":

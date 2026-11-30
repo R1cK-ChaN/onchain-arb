@@ -147,6 +147,11 @@ gap was created locally. Lesson 3 used another input size and measured
 `gasleft()` inside a test call. Its reported gas has a different measurement
 boundary.
 
+The fork cache records the method, parameters and result of each successful
+read. It cannot show whether the endpoint sent a date in a `Retry-After`
+header or returned the wrong JSON-RPC ID during the run at block 26,499,325.
+Waiting for a retry adds time to the run. Gas comes from the local receipts.
+
 ## Offline checks
 
 From the lesson directory, run `python3 figures.py` to regenerate the figure.

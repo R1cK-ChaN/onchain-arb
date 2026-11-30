@@ -1,6 +1,8 @@
 """Serve Foundry the read-only inputs for this lesson's pinned fork."""
 
 from contextlib import closing, contextmanager, suppress
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
@@ -37,8 +39,26 @@ def pinned_read(method, params):
     raise ValueError(f"unsupported read or block: {method}")
 
 
+def retry_delay(header, attempt):
+    delay = 2**attempt
+    if not header:
+        return delay
+    try:
+        seconds = int(header)
+    except ValueError:
+        try:
+            deadline = parsedate_to_datetime(header)
+            if deadline.tzinfo is None:
+                deadline = deadline.replace(tzinfo=timezone.utc)
+            seconds = deadline.timestamp() - time.time()
+        except (ValueError, TypeError, OverflowError):
+            return delay
+    return max(delay, seconds)
+
+
 def fetch(method, params):
-    payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+    request_id = 1
+    payload = json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}).encode()
     request = Request(PUBLIC_RPC, payload, {"Content-Type": "application/json", "User-Agent": "onchain-arb/lesson-28"})
     for attempt in range(5):
         try:
@@ -47,9 +67,11 @@ def fetch(method, params):
         except HTTPError as exc:
             if exc.code != 429 or attempt == 4:
                 raise
-            retry_after = exc.headers.get("Retry-After", "")
-            time.sleep(max(2**attempt, int(retry_after) if retry_after.isdigit() else 0))
+            time.sleep(retry_delay(exc.headers.get("Retry-After"), attempt))
             continue
+        response_id = reply.get("id") if isinstance(reply, dict) else None
+        if type(response_id) is not int or response_id != request_id:
+            raise ValueError("upstream JSON-RPC response ID does not match request")
         if "error" in reply:
             error = reply["error"]
             if attempt < 4 and ("rate limit" in str(error).lower() or error.get("code") in (429, -32005)):
