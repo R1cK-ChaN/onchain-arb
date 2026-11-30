@@ -1,28 +1,28 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="360" height="236" viewBox="0 0 360 236"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="16">
   <title id="title">Where candidate swaps ranked</title>
-  <desc id="desc">All 19 candidates were first in their pool and direction. None appeared in the first three transactions of a block.</desc>
+  <desc id="desc">All 79 candidates were first in their pool and direction. One appeared in the first three transactions of a block.</desc>
   <style>
     :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
   </style>
   <text x="16" y="26" font-size="21" font-weight="bold">Where candidate swaps ranked</text>
-  <text x="16" y="50">Ethereum blocks 26527738–26527857</text>
+  <text x="16" y="50">Ethereum blocks 26527700–26527999</text>
   <text x="16" y="82">First swap in its pool and direction</text>
-  <rect x="16" y="89" width="285" height="14" fill="#168579"/>
-  <text x="307" y="102" font-weight="bold">19</text>
+  <rect x="16" y="89" width="296.25" height="14" fill="#168579"/>
+  <text x="318.25" y="102" font-weight="bold">79</text>
   <text x="16" y="133">In the block's first three transactions</text>
-  <rect x="16" y="140" width="0" height="14" fill="#168579"/>
-  <text x="22" y="153" font-weight="bold">0</text>
+  <rect x="16" y="140" width="3.75" height="14" fill="#168579"/>
+  <text x="25.75" y="153" font-weight="bold">1</text>
   <path d="M16 173H316" fill="none" stroke="currentColor"/>
   <path d="M16 173v5" stroke="currentColor"/>
   <text x="16" y="195" text-anchor="middle">0</text>
   <path d="M91 173v5" stroke="currentColor"/>
-  <text x="91" y="195" text-anchor="middle">5</text>
+  <text x="91" y="195" text-anchor="middle">20</text>
   <path d="M166 173v5" stroke="currentColor"/>
-  <text x="166" y="195" text-anchor="middle">10</text>
+  <text x="166" y="195" text-anchor="middle">40</text>
   <path d="M241 173v5" stroke="currentColor"/>
-  <text x="241" y="195" text-anchor="middle">15</text>
+  <text x="241" y="195" text-anchor="middle">60</text>
   <path d="M316 173v5" stroke="currentColor"/>
-  <text x="316" y="195" text-anchor="middle">20</text>
+  <text x="316" y="195" text-anchor="middle">80</text>
   <text x="166" y="224" text-anchor="middle">Number of candidate swaps</text>
 </svg>

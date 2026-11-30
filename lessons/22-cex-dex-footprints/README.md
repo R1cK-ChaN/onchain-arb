@@ -1,10 +1,11 @@
 # Lesson 22: CEX-DEX arbitrage footprints
 
 A trader can buy WETH from a pool and sell ETH on an exchange. The pool
-records the first trade. Can its position in the block, its sender and its
-priority fee help us recognize that trade? On blocks 26527738..26527857,
-19 swaps fit the footprint. All came after the first three transactions
-of their block.
+records the first trade. On Ethereum blocks 26527700..26527999, 79 of 386
+swaps fit the on-chain footprint of a possible exchange hedge. They accounted
+for 32.7% of WETH volume across three pools. Each was the first buy or sale
+of WETH in its pool in that block. Only one appeared in its block's first
+three transactions.
 
 ## Run it
 
@@ -12,7 +13,7 @@ From the repository root, with Python 3.10 or later and the standard library:
 
 ```bash
 python3 lessons/22-cex-dex-footprints/footprints.py
-python3 lessons/22-cex-dex-footprints/footprints.py --to-block 26527857 --blocks 120
+python3 lessons/22-cex-dex-footprints/footprints.py --to-block 26527999 --blocks 300
 ```
 
 The first command selects the latest finalized block and checks its hash
@@ -75,155 +76,138 @@ marks. The offline command below regenerates this file from the saved inputs.
    block to obtain its validator proposer index (PF-82, PF-83). A missing
    Beacon record leaves that index blank. The script checks the later blocks.
 
-## Observed on blocks 26527738..26527857
+## Observed on blocks 26527700..26527999
 
-November 30, 2026, 11:17:23 to 11:41:11 UTC, 120 consecutive blocks.
-End hash `0x07cf80d5233e0ef500407fa859f55b56e4a677d8186902191240285592fbcff4`.
-All figures in this section cover that window. WETH balances are at
-block 26527857. Volumes are summed in wei before rounding.
+November 30, 2026, 11:09:47 to 12:09:47 UTC, 300 consecutive finalized blocks.
+The last header had hash
+`0xfc67c4ddc3d0a744183a1572b7bf0cda5337011381e5134cf50145fee16cd268`.
+It matched the execution hash in the finalized Beacon block. All 299 parent
+links matched. WETH balances are at block 26527999. All volumes below cover
+the full window. Sums and ratios use integer amounts before display rounding.
 
 | Pool | WETH held | Passing / all swaps | Passing / all volume (WETH) | Share of volume | Priority fees (ETH) |
 |---|---:|---:|---:|---:|---:|
-| V2 WETH/USDC | 4,990.87 | 1 / 3 | 0.000295 / 0.012095 | 2.4% | 0.0000000038 |
-| V3 WETH/USDC | 33,428.20 | 6 / 51 | 17.097143 / 75.942621 | 22.5% | 0.0003290718 |
-| V3 WETH/USDT | 5,831.11 | 12 / 45 | 23.427896 / 69.558038 | 33.7% | 0.0002475063 |
-| All three | | 19 / 99 | 40.525334 / 145.512754 | 27.9% | 0.0005765819 |
+| V2 WETH/USDC | 5,014.11 | 6 / 19 | 10.033 / 23.271 | 43.1% | 0.000000014230046875 |
+| V3 WETH/USDC | 33,568.26 | 30 / 189 | 173.490 / 588.377 | 29.5% | 0.00084904725958176 |
+| V3 WETH/USDT | 5,937.06 | 43 / 178 | 148.793 / 404.827 | 36.8% | 0.002338426128969107 |
+| All three | | 79 / 386 | 332.316 / 1,016.475 | 32.7% | 0.003187487618597742 |
 
-Of the 99 swap logs, 90 were first for their pool and direction, across
-83 transactions. Of those 90 logs, 49 had another swap in the receipt,
-21 had unexplained events, and one of the remaining swaps paid zero priority
-fee. The 19 passing swaps had distinct transaction hashes. Binance recorded
-4,040 ETHUSDC trades and 26,664 ETHUSDT trades in candles opening from
-11:17:23 through 11:41:11 UTC, inclusive. Each market supplied all 1,439
-closes through the last ten-second mark.
+Of the 386 swap logs, 308 were first for their pool and direction, across
+273 transactions. Of those 308 logs, 175 had another swap in the receipt,
+48 had unexplained events, and six of the remaining swaps paid zero priority
+fee. The 79 passing swaps had distinct transaction hashes.
 
-**Gross markout at each horizon.** Each cell gives the sum of the marks on
-the takers' swap legs, then the return in basis points in parentheses.
-The denominators are the candidates' absolute quote-token volumes,
-0.488539 USDC, 28,431.829553 USDC and 38,988.520859 USDT in table order.
-For the combined row, convert each trade's mark to WETH at its own market
-price at that horizon, round down to one wei, then divide the sum by the
-passing WETH volume (40.525334 WETH). All 19 trades had prices at every horizon.
+Binance recorded 15,669 ETHUSDC trades and 76,173 ETHUSDT trades in candles
+opening from 11:09:47 through 12:09:47 UTC, inclusive. Each market supplied
+all 3,611 one-second closes needed from the first block time through the last
+ten-second mark.
+
+**Gross markout at each horizon.** Each cell gives the takers' total mark
+on the pool swaps, followed by the volume-weighted return in basis points.
+For a pool, the denominator is the sum of the absolute quote amounts on its
+passing swaps. In table order these were 16,550.268590 USDC, 286,903.263563
+USDC and 246,538.254792 USDT. For the combined row, convert each swap's mark
+to WETH at its market price at that horizon, round down to one wei, then
+divide the sum by the passing WETH volume. All 79 swaps had prices at all
+five horizons.
 
 | Pool and unit | At block time | +1 s | +2 s | +5 s | +10 s |
 |---|---:|---:|---:|---:|---:|
-| V2, USDC | −0.001658 (−33.94) | −0.001658 (−33.94) | −0.001658 (−33.94) | −0.001658 (−33.94) | −0.001818 (−37.20) |
-| V3, USDC | −1.96 (−0.69) | −0.73 (−0.26) | +1.65 (+0.58) | +2.66 (+0.93) | +4.04 (+1.42) |
-| V3, USDT | −5.47 (−1.40) | −4.69 (−1.20) | −2.13 (−0.55) | −1.78 (−0.46) | −1.67 (−0.43) |
-| All, WETH | −0.00447 (−1.10) | −0.00326 (−0.80) | −0.00029 (−0.07) | +0.00053 (+0.13) | +0.00143 (+0.35) |
+| V2, USDC | +5.32 (+3.21) | +6.93 (+4.18) | +7.85 (+4.75) | +8.20 (+4.96) | +6.87 (+4.15) |
+| V3, USDC | +46.72 (+1.63) | +72.92 (+2.54) | +83.78 (+2.92) | +79.11 (+2.76) | +74.96 (+2.61) |
+| V3, USDT | −2.28 (−0.09) | +17.42 (+0.71) | +27.07 (+1.10) | +19.50 (+0.79) | +23.33 (+0.95) |
+| All, WETH | +0.03023 (+0.91) | +0.05898 (+1.77) | +0.07194 (+2.16) | +0.06472 (+1.95) | +0.06374 (+1.92) |
 
-![On blocks 26527738..26527857, V2 USDC had the most negative taker return at every horizon. V3 USDT stayed negative, improving from −1.40 to −0.43 bps. V3 USDC turned positive at +2 s and the combined return at +5 s.](figures/gross-markout.svg)
+![On blocks 26527700..26527999, V2 USDC and V3 USDC were positive at every horizon. V3 USDT turned positive at +1 s. The combined return was positive throughout and peaked at +2 s.](figures/gross-markout.svg)
 
-**Senders.** The script prints all 18. Ranked by WETH volume, the largest
-accounted for 20.0%, the largest three for 47.9%, and the largest eleven for
-85.5%. Ranked by transaction count, the largest three sent four of 19 trades
-(21.1%).
+**Senders.** Across the 38 sender addresses, the largest by WETH volume
+accounted for 11.2% of passing volume, the largest three for 28.0%, and the
+largest eleven for 76.7%. Ranked by transaction count, the largest three
+sent 16 of 79 trades (20.3%).
 
 | Sender, ranked by volume | Passing swaps | WETH |
 |---|---:|---:|
-| `0x6f0a91ef8adeb54db0e63be507747ab9a31d3926` | 1 | 8.0901 |
-| `0x5fa60dd1d2809604496d3315ab6f878bd59f64d4` | 1 | 7.0921 |
-| `0xf9dd6fc91f26ade2050a89f324de5d64de2ad99a` | 1 | 4.2236 |
+| `0xebedc8e9ff409b23dd251f87ccbffa8075f87255` | 5 | 37.2310 |
+| `0x9c452fe1842126948bc2c21d7b288731efec5dcc` | 4 | 28.1129 |
+| `0xeaa9ebddd373c4bd8bb92dfcc9c7e7fcdb268e51` | 6 | 27.7303 |
 
-**Block producers.** All 13 candidate-bearing blocks matched Beacon records
-by execution hash. They had 13 distinct proposer indices and seven execution
-fee recipients. Three recipient addresses used the same block label.
+**Block producers.** All 48 blocks with candidates matched Beacon records
+by execution hash. They had 48 distinct proposer indices and nine execution
+fee recipients. The address with the Titan label received the fees in 31 of
+these blocks, which included 57 of the 79 candidates. Three addresses used
+the Builder+ label.
 
 | Execution fee recipient | Label | Blocks with candidates | Candidates |
 |---|---|---:|---:|
-| `0x4838b106fce9647bdf1e7877bf73ce8b0bad5f97` | Titan (titanbuilder.xyz) | 5 | 9 |
+| `0x4838b106fce9647bdf1e7877bf73ce8b0bad5f97` | Titan (titanbuilder.xyz) | 31 | 57 |
+| `0xdadb0d80178819f2319190d340ce9a924f783711` | BuilderNet | 5 | 7 |
+| `0xfb74767c1ce1aada0a0e114441173b57f8c1571b` | Eureka (eurekabuilder.xyz) | 3 | 4 |
+| `0x7122182f93c5a15f8a578874fc326ffaf26a7dde` | Builder+ www.btcs.com/builder | 2 | 3 |
 | `0x396343362be2a4da1ce0c1c210945346fb82aa49` | ✨ Quasar (quasar.win) ✨ | 3 | 3 |
 | `0x15566c4f33a9c279f9d3e1a5bb7589fc5a7158b1` | Builder+ www.btcs.com/builder | 1 | 2 |
-| `0x7122182f93c5a15f8a578874fc326ffaf26a7dde` | Builder+ www.btcs.com/builder | 1 | 2 |
-| `0xfb74767c1ce1aada0a0e114441173b57f8c1571b` | Eureka (eurekabuilder.xyz) | 1 | 1 |
 | `0x6adb3bab5730852eb53987ea89d8e8f16393c200` | Builder+ www.btcs.com/builder | 1 | 1 |
-| `0xdadb0d80178819f2319190d340ce9a924f783711` | BuilderNet | 1 | 1 |
+| `0x388c818ca8b9251b393131c08a736a67ccb19297` | besu 26.11.1 | 1 | 1 |
+| `0x85c2e985a4fb5c3ff25ee27ee424abd851e4cb33` | bombora.build 🌊 | 1 | 1 |
 
 ## Reading the result
 
-**First in which queue?** In block 26527791, the transaction at index 273
-sold 0.011976 WETH in V3 WETH/USDC. The preceding 273 transactions included
-no WETH sale in that pool. All 19 passing swaps came after their block's
-first three transactions. All three swap logs in those early positions
-were first in their pool and direction, and all three failed a later test.
+**First in which queue?** The only candidate in the first three transactions
+of a block sold WETH in V3 WETH/USDC at index 2 in block 26527913. At the
+other extreme, the transaction at index 351 in block 26527982 was the first
+to sell WETH in V2 WETH/USDC in that block. The preceding 351 transactions
+left that place open.
 
-![On blocks 26527738..26527857, all 19 candidate swaps were first in their pool and direction. Zero appeared in their block's first three transactions.](figures/candidate-positions.svg)
+![On blocks 26527700..26527999, all 79 candidates were first in their pool and direction. One was in its block's first three transactions.](figures/candidate-positions.svg)
 
-| Population in this window | Swaps | First in pool and direction | In top three transactions | Both |
+| Population on blocks 26527700..26527999 | Swaps | First in pool and direction | In top three transactions | Both |
 |---|---:|---:|---:|---:|
-| All three pools | 99 | 90 | 3 | 3 |
-| Passing all retained tests | 19 | 19 | 0 | 0 |
-| V2 WETH/USDC swaps the pool lost on, lesson 6 clock | 0 | 0 | 0 | 0 |
+| All three pools | 386 | 308 | 11 | 10 |
+| Passing all retained tests | 79 | 79 | 1 | 1 |
+| V2 WETH/USDC swaps the pool lost on, lesson 6 clock | 7 | 7 | 0 | 0 |
 
-The last row uses the latest ETHUSDC close in the 60 seconds before the block
-timestamp (PF-84). In blocks 26527738..26527857, each of the three V2 swaps
-had a close one millisecond before its block timestamp. Lesson 6 values the
-price in micro-USDC and rounds the pool's result down to a whole micro-USDC.
-None of the three swaps gave the pool a loss. The candidate screen uses
-ordering and payment. It accepts a negative taker mark. [Lesson 6](../06-pool-vs-exchange/)
+The last row prices each V2 swap at the latest ETHUSDC close in the 60
+seconds before its block timestamp (PF-84). Lesson 6 uses a price in
+micro-USDC and rounds the pool's result down to a whole micro-USDC. All
+19 V2 swaps had a price. The pool lost on seven. Each was first in its
+direction and all seven came after the first three transactions. The
+candidate screen tests ordering and payment. It accepts a negative taker
+mark. [Lesson 6](../06-pool-vs-exchange/)
 
-Replaying the 15 V2 swaps in the previous window, blocks 26527291..26527410,
-gives eight pool losses. Seven were first in their direction, and none were
-in the first three transactions. The old row counted nine losses, eight first.
-At transaction index 171 in block 26527332, the pool gained 0.141978 USDC
-at the available close of 1648.23. The next close of 1647.90 gave a loss of
-0.036034 USDC. Lesson 6 reported that 2.8% of 324 losses were in the first
-three transactions on blocks 26490414..26499413. That count predates its
-timing correction, and that window has not been revalued.
+**How much volume passes a tighter screen?** On blocks 26527700..26527999,
+adding a tip of at least 1 gwei per gas and a cap of 400,000 gas used left
+11 of the 79 candidates. They carried 38.6772 WETH, or 3.8% of all sampled
+WETH volume, down from 32.7%. These are two conditions from the screen
+used by Heimbach, Pahari and Schertenleib. The paper also used MEV labels,
+historical mempool observations, direct payments and an exception for
+earlier trades with the same transaction recipient.
+[Heimbach et al., sections V and VI](https://arxiv.org/html/2401.01622v3)
 
-**Compare the volume screen.** Heimbach, Pahari and Schertenleib attributed
-$132 billion out of $460 billion (about 28.7%) on five DEXes to non-atomic
-arbitrage from September 15, 2022 through October 31, 2023. Eleven searchers
-accounted for over 80% of their identified volume. On blocks 26527738..26527857, our screen
-retained 27.9% of pool volume, with 85.5% of that volume from eleven sender
-addresses. Their paper also used
-MEV labels, a gas cap, historical mempool observations, direct payments
-or a tip of at least 1 gwei per gas, and an exception for earlier trades
-with the same transaction recipient. Our screen keeps only the first swap
-of each direction. Adding just their tip floor and 400,000 gas cap to our screen
-leaves two of 19 candidates, carrying 5.2450 WETH or 3.6% of all sampled
-volume. [Heimbach et al., sections V and VI](https://arxiv.org/html/2401.01622v3)
-
-**Compare the price curve.** Wu, Sui, Thiery and Pai used historical Binance
-bid/ask midpoints at half-second intervals. They deducted estimated exchange
-taker fees and excluded trades whose markout never covered the base fee in
-their window. We keep those trades and report returns before exchange fees.
-Their median return peaked at
-+0.5 s for SCP, +1 s for Lucian and Maokai, and +1.5 s for Wintermute. They
-estimated $233.8 million of extracted value across 7,203,560 trades by 19
-searchers from August 2023 to March 2025. Three searchers accounted for about
-three quarters of volume and extracted value. Here the top three addresses
-carried 47.9% of passing WETH volume on blocks 26527738..26527857. Our curve weights trades
-by volume and values them at last-trade prices. The paper reports a median
-for each searcher at bid/ask midpoints.
-[Wu et al., sections 4 and 6](https://arxiv.org/html/2507.13023v3)
-
-On blocks 26527291..26527410, the previous screen retained 25 of 175 swaps
-and 30.6% of WETH volume. The combined taker return stayed negative at all
-five horizons. On blocks 26527738..26527857, the share was 27.9%. V3 USDT
-takers still had a negative gross swap mark at every horizon. Gains on the
-V3 USDC swap legs brought the combined return above zero at +5 s and +10 s.
-An earlier report for blocks 26526888..26527187 recorded one top-three
-candidate out of 97 and a 21.7% share of WETH volume. We did not rerun it.
+**When was the combined mark highest?** Across the five sampled times on
+blocks 26527700..26527999, the combined return rose from +0.91 basis points
+at the block timestamp to +2.16 at +2 s, then ended at +1.92 at +10 s.
+V2 USDC peaked later, at +5 s. Wu, Sui, Thiery and Pai studied hedge timing
+using each searcher's median return at historical Binance bid/ask midpoints.
+They deducted estimated exchange taker fees and excluded trades whose mark
+never covered the base fee. Our curve keeps those trades and weights them by
+volume at last-trade prices. Its peak tells us when these swaps had their
+highest combined mark among the sampled times. The actual hedge times are
+unknown. [Wu et al., sections 4 and 6](https://arxiv.org/html/2507.13023v3)
 
 ## What this lesson cannot tell
 
-- **Whether the trader hedged.** Public chain data shows the DEX leg.
-  It cannot establish prior mempool exposure, the owner of a sender address,
-  or an exchange fill. A regular single-pool customer can pass the screen.
-  A venue that emits no distinctive swap event can also escape the receipt check.
-- **The historical bid and ask.** The free spot data used here supplies
-  trade closes. A quiet second can carry forward an older trade. The Binance
-  book-ticker endpoint supplies a current quote (PF-84). The paper's historical
-  midpoints, the spread, trading fees and the trader's execution price are
-  absent from these marks. Pool fees affect the two swap amounts. A separate
-  interface fee paid by token transfer can appear in a passing receipt and
-  is excluded from the mark. For example, buying 1 WETH for 200 USDC at a
-  reference of 201 gives a gross swap mark of +1 USDC. A separate payment
-  of 2 USDC leaves −1 USDC before gas.
-- **All producer payments or realized profit.** Priority fees for the 19
-  trades on blocks 26527738..26527857 totalled 0.000576581872607606 ETH. This is measured separately
-  from the gross marks. A direct-only payment could pass the paper's test.
+- **Whether the trader hedged.** The 79 candidates on blocks 26527700..26527999
+  each have a visible DEX trade. The receipts cannot establish prior mempool
+  exposure, the owner of a sender address, or an exchange fill. A regular
+  single-pool customer can pass the screen. A venue that emits no distinctive
+  swap event can also escape the receipt check.
+- **The historical bid and ask.** The free spot data supplies trade closes.
+  A quiet second can carry forward an older trade. The Binance book-ticker
+  endpoint supplies a current quote (PF-84). The marks omit the spread,
+  exchange fees and any separate interface fee paid by token transfer.
+  Pool fees affect the two swap amounts.
+- **All producer payments or realized profit.** The 79 trades paid
+  0.003187487618597742 ETH in priority fees. The gross marks exclude those
+  fees and the base fee. A direct-only payment could pass the paper's test.
   The block-level method in lesson 5 cannot attribute it to a transaction.
   The block labels also do not establish who operates a builder or validator.
   [Lesson 5](../05-paying-for-position/)
@@ -232,17 +216,14 @@ candidate out of 97 and a 21.7% share of WETH volume. We did not rerun it.
 
 ```bash
 python3 -m unittest discover -s lessons/22-cex-dex-footprints
-python3 lessons/22-cex-dex-footprints/footprints.py --to-block 26527857 --blocks 120 --offline
+python3 lessons/22-cex-dex-footprints/footprints.py --to-block 26527999 --blocks 300 --offline
 ```
 
 The tests use hand-made blocks, receipts, token amounts and prices. The
-second command requires the saved inputs for that window under `data/`.
-
-For blocks 26527738..26527857, the smallest reported pool volume share was
-2.4%. None of the published shares fell below the 0.1% display threshold.
-Lesson 15 records the same hash for block 26527857. The published report
-contains no copy of the original `finalized` reply, RPC response IDs or
-HTTP headers. It cannot show whether the cache matched that reply, a batch
-contained a duplicate ID, or a 429 specified a retry date. [Lesson 15](../15-routing-by-prices/)
+second command rebuilds the report and `candidates.json` from the saved
+inputs in `data/26527700-26527999/`. For the quote-volume denominators,
+group the regenerated rows by `pool` and sum the absolute values of
+`taker_quote_micro` in each group. The `block` and `tx_index` fields locate
+the two example transactions.
 
 Regenerate the figures with `python3 lessons/22-cex-dex-footprints/figures.py`.
