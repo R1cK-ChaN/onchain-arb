@@ -449,6 +449,8 @@ positive, the vault receives the withheld shares and collateral.
   one full YES share in all five questions after the initial splits. The
   conversions returned zero and one pUSD respectively. A positive fee was
   checked in source only.
+- **Checked:** 2026-11-30
+
 ## Base
 
 ### PF-63
