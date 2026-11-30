@@ -14,7 +14,7 @@ def block_fixture():
     block_hash = "0x" + "ab" * 32
     header = {
         "number": "0x10", "parentHash": "0x" + "cd" * 32, "hash": block_hash,
-        "transactions": ["tx0", "tx1"], "gasUsed": "0x12",
+        "transactions": ["tx0", "tx1"], "gasUsed": "0x12", "logsBloom": "0x0",
     }
     receipts = [
         {"transactionIndex": hex(i), "transactionHash": tx, "blockHash": block_hash,
@@ -47,6 +47,7 @@ class BlockTests(unittest.TestCase):
         log = {"logIndex": "0x0", "transactionHash": "tx0", "blockHash": header["hash"]}
         receipts[0]["logs"] = [log]
         receipts[0]["logsBloom"] = "0x" + "00" * 255 + "07"
+        header["logsBloom"] = receipts[0]["logsBloom"]
         self.assertEqual(validate_block(16, header, receipts), receipts)
         for field, value in (("logIndex", "0x1"), ("transactionHash", "tx1"), ("removed", True)):
             receipts[0]["logs"] = [dict(log, **{field: value})]
@@ -61,9 +62,28 @@ class BlockTests(unittest.TestCase):
             for i in range(3)
         ]
         receipt["logsBloom"] = "0x" + "00" * 255 + "07"
+        header["logsBloom"] = receipt["logsBloom"]
         self.assertEqual(validate_block(16, header, receipts), receipts)
         receipt["logs"].clear()
         with self.assertRaisesRegex(ValueError, "bloom"):
+            validate_block(16, header, receipts)
+
+    def test_header_bloom_rejects_all_silent_receipts(self):
+        header, receipts = block_fixture()
+        header["logsBloom"] = "0x7"
+        with self.assertRaisesRegex(ValueError, "block bloom"):
+            validate_block(16, header, receipts)
+
+    def test_header_bloom_matches_union_of_receipt_bits(self):
+        header, receipts = block_fixture()
+        for index, (receipt, bloom) in enumerate(zip(receipts, ("0x3", "0x6"))):
+            receipt["logsBloom"] = bloom
+            receipt["logs"] = [{"logIndex": hex(index), "transactionHash": receipt["transactionHash"],
+                                "blockHash": header["hash"]}]
+        header["logsBloom"] = "0x7"
+        self.assertEqual(validate_block(16, header, receipts), receipts)
+        header["logsBloom"] = "0x3"
+        with self.assertRaisesRegex(ValueError, "block bloom"):
             validate_block(16, header, receipts)
 
     def test_cached_block_round_trip_and_missing_block(self):

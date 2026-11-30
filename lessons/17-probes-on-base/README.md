@@ -33,7 +33,9 @@ fees in wei, and any token route the script matched.
 1. Read each block with all its receipts. Check the parent hashes, every
    transaction hash and position, the order of the logs, and the gas total
    against the header. Reject a receipt if its log array and bloom disagree
-   on whether it emitted any logs. A nonzero bloom cannot give a log count.
+   on whether it emitted any logs. Reject the block if the bitwise OR of
+   all receipt blooms differs from the header bloom. A nonzero bloom
+   cannot give a log count.
    [Receipt blooms](../../docs/protocol-facts.md#pf-179)
    Deposits count towards block gas. Their L2 fee is zero.
    For ordinary transactions the CSV separates execution, L1 data and operator
@@ -166,6 +168,10 @@ in which a seldom-filled contract can reveal what it trades.
 
 ## What this lesson cannot tell
 
+- **Whether a bloom mismatch affected the published counts.** The original
+  headers and receipts for blocks 64,238,268–64,238,567 were unavailable
+  for replay. The published totals do not include the blooms needed to
+  check the silent-call counts in either the full window or its last 60 blocks.
 - **What silent calls did.** The public endpoint rejects transaction traces.
   A successful receipt with no logs can come from a price check, a state
   update, or unrelated work. A failed receipt shows that execution failed

@@ -50,6 +50,7 @@ def validate_block(number, header, receipts, parent=None):
         raise ValueError(f"duplicate transaction in block {number}")
     gas = 0
     next_log = 0
+    block_bloom = 0
     for index, (tx_hash, receipt) in enumerate(zip(transactions, receipts)):
         if (
             receipt["transactionHash"] != tx_hash
@@ -61,8 +62,10 @@ def validate_block(number, header, receipts, parent=None):
         gas += int(receipt["gasUsed"], 16)
         if gas != int(receipt["cumulativeGasUsed"], 16):
             raise ValueError(f"wrong cumulative gas at block {number}, position {index}")
-        if bool(int(receipt["logsBloom"], 16)) != bool(receipt["logs"]):
+        bloom = int(receipt["logsBloom"], 16)
+        if bool(bloom) != bool(receipt["logs"]):
             raise ValueError(f"receipt bloom disagrees with logs at block {number}, position {index}")
+        block_bloom |= bloom
         for log in receipt["logs"]:
             if (
                 int(log["logIndex"], 16) != next_log
@@ -74,6 +77,8 @@ def validate_block(number, header, receipts, parent=None):
             next_log += 1
     if gas != int(header["gasUsed"], 16):
         raise ValueError(f"receipt gas sum differs from header at block {number}")
+    if block_bloom != int(header["logsBloom"], 16):
+        raise ValueError(f"receipt blooms disagree with the block bloom at {number}")
     return receipts
 
 
