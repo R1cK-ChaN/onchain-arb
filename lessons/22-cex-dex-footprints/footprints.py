@@ -16,6 +16,7 @@ WEI = 10**18
 MICRO = 10**6
 MARK_UNIT = WEI * PRICE_UNIT
 HORIZONS = (0, 1, 2, 5, 10)
+LESSON6_LOOKBACK = 60
 BY_ADDRESS = {pool.address: pool for pool in POOLS}
 TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 APPROVAL = "0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925"
@@ -38,7 +39,7 @@ class Swap:
 
     @property
     def buys_weth(self) -> bool | None:
-        if self.weth == 0 or self.quote == 0:
+        if self.weth * self.quote >= 0:
             return None
         return self.weth > 0
 
@@ -66,14 +67,16 @@ def decode_swap(log):
             raise ValueError("expected four V2 swap words")
         amounts = [int.from_bytes(data[pos : pos + 32], "big") for pos in range(0, 128, 32)]
         token0, token1 = amounts[2] - amounts[0], amounts[3] - amounts[1]
+        if not any(amounts[2:]) or min(token0, token1) >= 0:
+            raise ValueError(f"expected an output and a net input in V2 swap {log['transactionHash']}")
     else:
         if len(data) != 160:
             raise ValueError("expected five V3 swap words")
         token0 = -int.from_bytes(data[:32], "big", signed=True)
         token1 = -int.from_bytes(data[32:64], "big", signed=True)
+        if token0 * token1 > 0 or token0 == token1 == 0:
+            raise ValueError(f"ambiguous swap direction in {log['transactionHash']}")
     weth, quote = (token0, token1) if WETH < QUOTES[pool.quote] else (token1, token0)
-    if weth * quote > 0 or (weth == 0 and quote == 0):
-        raise ValueError(f"ambiguous swap direction in {log['transactionHash']}")
     return Swap(pool, int(log["blockNumber"], 16), log["blockHash"], log["transactionHash"],
                 int(log["transactionIndex"], 16), int(log["logIndex"], 16), weth, quote)
 
@@ -96,7 +99,7 @@ def first_swaps(swaps):
 
 
 def single_swap(swap, logs):
-    """Inspect all emitters in the receipt. Unexplained events remain unclassified."""
+    """Count swap events across the receipt, allowing transfers of the two tokens."""
     count, matched, unknown = 0, False, False
     for log in logs:
         address = log["address"].lower()
@@ -148,7 +151,7 @@ def select(first, headers, receipts, listed_quotes):
 
 
 def markout(swap, price):
-    """Signed gross taker value in units of 1 / MARK_UNIT quote tokens."""
+    """Value the two pool swap legs from the taker's side, in 1 / MARK_UNIT quote tokens."""
     return swap.quote * (MARK_UNIT // MICRO) + swap.weth * price
 
 
@@ -216,7 +219,7 @@ def report_pools(swaps, candidates, balances, marks, listed, prices, headers):
              else "incomplete listing evidence")
     print(f"All pools | {pass_volume / WEI:,.4f} / {all_volume / WEI:,.4f} WETH"
           f" | passing share: {share}")
-    print("\ngross taker markout in the pool's quote token, volume-weighted bps in parentheses")
+    print("\ngross markout of the two swap legs for the taker, in quote tokens (volume-weighted bps)")
     print("pool | priced/passing | " + " | ".join(f"+{offset}s" for offset in HORIZONS))
     for pool in POOLS:
         passed = [trade.swap for trade in candidates if trade.swap.pool == pool]
@@ -225,7 +228,8 @@ def report_pools(swaps, candidates, balances, marks, listed, prices, headers):
         cells = []
         for offset in HORIZONS:
             total = sum(marks[swap][offset] for swap in priced)
-            cells.append(f"{total / MARK_UNIT:+,.2f} ({total * 10_000 / volume:+.2f})"
+            places = 6 if 0 < abs(total) < MARK_UNIT // 100 else 2
+            cells.append(f"{total / MARK_UNIT:+,.{places}f} ({total * 10_000 / volume:+.2f})"
                          if volume else "n/a")
         print(f"{pool.name} | {len(priced)}/{len(passed)} | " + " | ".join(cells))
     priced = [swap for swap in marks if None not in marks[swap].values()]
@@ -236,20 +240,29 @@ def report_pools(swaps, candidates, balances, marks, listed, prices, headers):
         print(f"All pools (WETH) | {len(priced)}/{len(candidates)} | " + " | ".join(cells))
 
 
+def lesson6_pool_result(swap, market, second):
+    """Pool-side micro-USDC at the latest close within lesson 6's lookback."""
+    for back in range(LESSON6_LOOKBACK + 1):
+        if second - back in market:
+            price_micro = market[second - back] // (PRICE_UNIT // MICRO)
+            return -swap.quote + (-swap.weth * price_micro) // WEI
+    return None
+
+
 def report_positions(swaps, first, candidates, headers, prices):
     passed = {trade.swap for trade in candidates}
     v2 = [swap for swap in swaps if swap.pool.topic == V2_SWAP]
     market = prices["USDC"]
-    v2_priced = [(swap, market[timestamp(headers[swap.block]) + 1]) for swap in v2
-                 if timestamp(headers[swap.block]) + 1 in market]
-    losses = [swap for swap, price in v2_priced if markout(swap, price) > 0]
+    results = {swap: lesson6_pool_result(swap, market, timestamp(headers[swap.block])) for swap in v2}
+    losses = [swap for swap, result in results.items() if result is not None and result < 0]
     first_set = set(first)
     print("\npopulation | swaps | first of pool/direction | top three transactions | both")
     for name, rows in (("all", swaps), ("passing", passed), ("V2 pool losses (lesson 6 clock)", losses)):
         early = [swap for swap in rows if swap.tx_index < 3]
         print(f"{name} | {len(rows)} | {sum(swap in first_set for swap in rows)}"
               f" | {len(early)} | {sum(swap in first_set for swap in early)}")
-    print(f"V2 priced for lesson 6 comparison: {len(v2_priced)}/{len(v2)}")
+    priced = sum(value is not None for value in results.values())
+    print(f"V2 priced for lesson 6 comparison: {priced}/{len(v2)}")
     if passed:
         late = max(passed, key=lambda swap: (swap.tx_index, swap.block, swap.log_index))
         direction = "bought" if late.buys_weth else "sold"
@@ -310,13 +323,12 @@ def save_candidates(window, candidates, headers, marks, proposers, prices):
 
 
 def run(window):
-    bounds = window.headers([window.first, window.last])
-    low, high = timestamp(bounds[window.first]), timestamp(bounds[window.last])
+    headers = window.headers()
+    low, high = timestamp(headers[window.first]), timestamp(headers[window.last])
     print(f"Blocks {window.first}..{window.last}, {utc(low)} to {utc(high)}", flush=True)
-    print(f"End hash {bounds[window.last]['hash']}", flush=True)
-    balances = pool_balances(window, bounds[window.last]["hash"])
+    print(f"End hash {headers[window.last]['hash']}", flush=True)
+    balances = pool_balances(window, headers[window.last]["hash"])
     swaps = [decode_swap(log) for log in window.logs()]
-    headers = window.headers(swap.block for swap in swaps)
     if any(headers[swap.block]["hash"] != swap.block_hash for swap in swaps):
         raise ValueError("a swap log and its numbered block header disagree")
     first = first_swaps(swaps)
@@ -328,6 +340,13 @@ def run(window):
             listed.add(quote)
         print(f"ETH{quote}: {len(prices[quote])}/{high + max(HORIZONS) - low + 1} second closes,"
               f" {trades} trades in available candles opening within the block window")
+    # Only the lesson 6 comparison can use a close before the first block.
+    first_v2 = min((timestamp(headers[swap.block]) for swap in swaps if swap.pool.topic == V2_SWAP),
+                   default=None)
+    if (first_v2 is not None and first_v2 - low < LESSON6_LOOKBACK
+            and not any(second <= first_v2 for second in prices["USDC"])):
+        earlier, _ = window.prices("ETHUSDC", first_v2 - LESSON6_LOOKBACK, low - 1, 0)
+        prices["USDC"].update(earlier)
     candidates, rejected = select(first, headers, receipts, listed)
     candidate_headers = {trade.swap.block: headers[trade.swap.block] for trade in candidates}
     proposers = window.proposers(candidate_headers)

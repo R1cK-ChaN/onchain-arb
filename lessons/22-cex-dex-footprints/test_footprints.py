@@ -101,6 +101,23 @@ class FilterTest(unittest.TestCase):
                 passed, _ = fp.select(first, {7: HEADER}, receipts, {"USDC"})
                 self.assertEqual([candidate.swap.tx_index for candidate in passed], [3])
 
+    def test_v2_repayment_in_both_tokens_counts_toward_turnover_only(self):
+        repayment = fp.decode_swap(swap_log(V2, (1004, 1, 1000, 0)))
+        self.assertEqual((repayment.weth, repayment.quote), (-1, -4))
+        self.assertIsNone(repayment.buys_weth)
+        sale_log = swap_log(V2, (0, 2, 1, 0), tx_index=3, log_index=11)
+        sale = fp.decode_swap(sale_log)
+        swaps = [repayment, sale]
+        first = fp.first_swaps(swaps)
+        self.assertEqual(first, [sale])
+        passed, _ = fp.select(first, {7: HEADER}, {sale.tx: receipt(sale_log)}, {"USDC"})
+        output = io.StringIO()
+        with redirect_stdout(output):
+            fp.report_pools(swaps, passed, dict.fromkeys(public.POOLS, 0),
+                            {sale: dict.fromkeys(fp.HORIZONS)}, {"USDC"}, {}, {7: HEADER})
+        # Both logs count. The passing sale contributes 2 of the 3 wei of turnover.
+        self.assertIn("1/2 | 0.0000/0.0000 | 66.7%", output.getvalue())
+
     def test_two_swaps_in_one_receipt_even_outside_the_sample(self):
         log = swap_log()
         for topic in (fp.V2_SWAP, fp.V3_SWAP, fp.V4_SWAP):
@@ -137,12 +154,26 @@ class FilterTest(unittest.TestCase):
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, "mismatch"):
                 fp.select([swap], {7: HEADER}, {swap.tx: dict(receipt(log), **{field: "0x0"})}, {"USDC"})
 
-    def test_ambiguous_direction_fails_before_filtering(self):
-        with self.assertRaisesRegex(ValueError, "ambiguous"):
+    def test_v2_without_output_fails_before_filtering(self):
+        with self.assertRaisesRegex(ValueError, "expected an output"):
             fp.decode_swap(swap_log(V2, (40, 20, 0, 0)))
 
 
 class MarkoutTest(unittest.TestCase):
+    def test_swap_mark_excludes_separate_token_payment(self):
+        log = swap_log()
+        swap = fp.decode_swap(log)
+        usdc = public.QUOTES["USDC"]
+        fee = {"address": usdc, "topics": [fp.TRANSFER, "0x" + public.word(SENDER),
+                                           "0x" + public.word(RECIPIENT)],
+               "logIndex": "0x1", "data": "0x" + public.word(2 * fp.MICRO)}
+        passed, _ = fp.select([swap], {7: HEADER}, {swap.tx: receipt(log, others=[fee])}, {"USDC"})
+        self.assertEqual([trade.swap for trade in passed], [swap])
+        mark = fp.markout(swap, 201 * public.PRICE_UNIT)
+        self.assertEqual(mark, fp.MARK_UNIT)
+        payment = int(fee["data"], 16) * (fp.MARK_UNIT // fp.MICRO)
+        self.assertEqual(mark - payment, -fp.MARK_UNIT)
+
     def test_buys_and_sells_keep_opposite_signs_at_all_horizons(self):
         buy = fp.decode_swap(swap_log())
         sell = replace(buy, pool=V3_USDT, weth=-fp.WEI, quote=200 * fp.MICRO)
@@ -242,7 +273,74 @@ class MarkoutTest(unittest.TestCase):
         self.assertEqual(set(prices), set(range(1100, 3699)))
 
 
+class Lesson6ComparisonTest(unittest.TestCase):
+    def test_historical_swap_uses_the_close_available_at_the_block(self):
+        swap = fp.decode_swap(swap_log(V2, (0, 539_430_518_073_168_510, 888_963_584, 0),
+                                       block=26527332, tx_index=171))
+        second = 1_796_032_547
+        header = dict(HEADER, number=hex(swap.block), timestamp=hex(second))
+        market = {second: public.price_ticks("1648.23"), second + 1: public.price_ticks("1647.90")}
+        output = io.StringIO()
+        with redirect_stdout(output):
+            fp.report_positions([swap], [swap], [], {swap.block: header}, {"USDC": market})
+        self.assertIn("V2 pool losses (lesson 6 clock) | 0 | 0 | 0 | 0", output.getvalue())
+        self.assertIn("V2 priced for lesson 6 comparison: 1/1", output.getvalue())
+        self.assertEqual(fp.lesson6_pool_result(swap, market, second), 141_978)
+        self.assertEqual(fp.lesson6_pool_result(swap, market, second + 1), -36_034)
+
+    def test_price_precision_signed_floor_and_sixty_second_lookback(self):
+        swap = fp.decode_swap(swap_log(V2, (200 * fp.MICRO, 0, 0, fp.WEI + 1)))
+        market = {40: public.price_ticks("200.00000099"), 101: public.price_ticks("199")}
+        self.assertEqual(fp.lesson6_pool_result(swap, market, 100), -1)
+        self.assertEqual(fp.lesson6_pool_result(replace(swap, weth=fp.WEI), market, 100), 0)
+        self.assertIsNone(fp.lesson6_pool_result(swap, {39: market[40], 101: market[101]}, 100))
+
+
 class InputsTest(unittest.TestCase):
+    def test_legacy_header_cache_fetches_missing_parent_hash_once(self):
+        window = public.Window(7, 8, True)
+        legacy = dict(HEADER, number="0x8", hash="0x" + "88" * 32)
+        with tempfile.TemporaryDirectory() as temp:
+            window.directory = Path(temp)
+            header_dir = window.directory / "eth_getBlockByNumber"
+            public.write_json(header_dir / "7.json", HEADER)
+            public.write_json(header_dir / "8.json", legacy)
+            with patch.object(public, "rpc_batch", return_value=[dict(legacy, parentHash=HASH)]) as rpc, \
+                 patch("time.sleep"):
+                with self.assertRaisesRegex(public.Unavailable, "rerun online"):
+                    window.headers()
+                rpc.assert_not_called()
+                window.offline = False
+                headers = window.headers()
+                self.assertEqual(headers[8]["parentHash"], HASH)
+                window.offline = True
+                self.assertEqual(window.headers(), headers)
+                rpc.assert_called_once_with("eth_getBlockByNumber", [["0x8", False]])
+
+    def test_candidate_block_must_be_an_ancestor_of_the_end_block(self):
+        window = public.Window(7, 9, True)
+        first_hash, other_parent, end_hash = ("0x" + byte * 32 for byte in ("77", "a8", "a9"))
+        log = swap_log(block=8)
+        end = dict(HEADER, number="0x9", hash=end_hash, parentHash=other_parent)
+        with tempfile.TemporaryDirectory() as temp:
+            window.directory = Path(temp)
+            header_dir = window.directory / "eth_getBlockByNumber"
+            public.write_json(header_dir / "7.json", dict(HEADER, hash=first_hash))
+            public.write_json(header_dir / "8.json", dict(HEADER, number="0x8", parentHash=first_hash))
+            public.write_json(header_dir / "9.json", end)
+            public.write_json(window.directory / "swaps-7-9.json", [log])
+            public.write_json(window.directory / f"eth_getTransactionReceipt/{log['transactionHash']}.json",
+                              receipt(log))
+            with patch.object(fp, "pool_balances", return_value=dict.fromkeys(public.POOLS, 0)), \
+                 patch.object(window, "prices", return_value=({100: public.PRICE_UNIT}, 1)), \
+                 patch.object(window, "proposers", return_value={}), redirect_stdout(io.StringIO()) as output:
+                with self.assertRaisesRegex(ValueError, "parent"):
+                    fp.run(window)
+                self.assertFalse((window.directory / "candidates.json").exists())
+                public.write_json(header_dir / "9.json", dict(end, parentHash=HASH))
+                fp.run(window)
+                self.assertIn("Passing: 1", output.getvalue())
+
     def test_unavailable_pool_state_retries_same_canonical_hash(self):
         words = (32, 1, 32, 1, 64, 32, 18)
         reply = {"id": 0, "result": "0x" + "".join(public.word(word) for word in words)}
@@ -307,7 +405,9 @@ class InputsTest(unittest.TestCase):
             public.write_json(window.directory / f"pool-state-{HASH}.json", state)
             for symbol in ("ETHUSDC", "ETHUSDT"):
                 rows = [candle(second, "201") for second in range(99, 110)]
-                public.write_json(window.directory / f"{symbol}-99-109.json", rows)
+                public.write_json(window.directory / f"{symbol}-99-109.json",
+                                  rows[1:] if symbol == "ETHUSDC" else rows)
+            public.write_json(window.directory / "ETHUSDC-39-98.json", [candle(98, "199")])
             public.write_json(window.directory / "beacon-clock.json", [40, 12])
             public.write_json(window.directory / f"proposers/{HASH}.json", 123)
             output = io.StringIO()
@@ -315,12 +415,16 @@ class InputsTest(unittest.TestCase):
                 fp.run(window)
             self.assertIn("1/3 | 1.0000/3.0000 | 33.3%", output.getvalue())
             self.assertIn("passing | 1 | 1 | 0 | 0", output.getvalue())
+            self.assertIn("V2 pool losses (lesson 6 clock) | 1 | 1 | 0 | 0", output.getvalue())
+            self.assertIn("V2 priced for lesson 6 comparison: 3/3", output.getvalue())
             rows = json.loads((window.directory / "candidates.json").read_text())
             self.assertEqual(len(rows), 1)
             self.assertEqual((rows[0]["sender"], rows[0]["proposer_index"]), (SENDER, 123))
             self.assertEqual(rows[0]["priority_wei"], 299_997)
-            self.assertEqual(rows[0]["markout_quote"], {str(offset): "-1" for offset in fp.HORIZONS})
-            self.assertEqual(rows[0]["binance_quote_per_eth"], {str(offset): "201" for offset in fp.HORIZONS})
+            self.assertEqual(rows[0]["markout_quote"],
+                             {str(offset): "-1" if offset else None for offset in fp.HORIZONS})
+            self.assertEqual(rows[0]["binance_quote_per_eth"],
+                             {str(offset): "201" if offset else None for offset in fp.HORIZONS})
 
 
 if __name__ == "__main__":

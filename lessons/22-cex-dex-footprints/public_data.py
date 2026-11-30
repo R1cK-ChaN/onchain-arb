@@ -119,17 +119,19 @@ class Window:
         write_json(path, value)
         return value
 
-    def many(self, method, keys, params, project):
+    def many(self, method, keys, params, project, usable=lambda key, row: True):
         result = {}
         missing = []
         for key in sorted(set(keys)):
             path = self.directory / method / f"{key}.json"
             if path.exists():
-                result[key] = json.loads(path.read_text())
-            else:
-                missing.append(key)
+                row = json.loads(path.read_text())
+                if usable(key, row):
+                    result[key] = row
+                    continue
+            missing.append(key)
         if self.offline and missing:
-            raise Unavailable(f"missing cached {method} for {missing[0]}")
+            raise Unavailable(f"rerun online to complete cached {method} for {missing[0]}")
         for start in range(0, len(missing), BATCH_SIZE):
             chunk = missing[start : start + BATCH_SIZE]
             rows = rpc_batch(method, [params(key) for key in chunk])
@@ -153,14 +155,18 @@ class Window:
             result.extend(rows)
         return result
 
-    def headers(self, blocks):
-        fields = ("number", "hash", "timestamp", "baseFeePerGas", "miner", "extraData")
+    def headers(self):
+        fields = ("number", "hash", "parentHash", "timestamp", "baseFeePerGas", "miner", "extraData")
         result = self.many(
-            "eth_getBlockByNumber", blocks, lambda block: [hex(block), False],
+            "eth_getBlockByNumber", range(self.first, self.last + 1), lambda block: [hex(block), False],
             lambda header: {field: header[field] for field in fields},
+            lambda block, header: block == self.first or "parentHash" in header,
         )
-        if any(int(header["number"], 16) != block for block, header in result.items()):
-            raise ValueError("block number does not match requested header")
+        for block, header in result.items():
+            if int(header["number"], 16) != block:
+                raise ValueError("block number does not match requested header")
+            if block > self.first and header["parentHash"] != result[block - 1]["hash"]:
+                raise ValueError(f"block {block} does not name block {block - 1} as its parent")
         return result
 
     def receipts(self, hashes):

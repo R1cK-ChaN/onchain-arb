@@ -1,69 +1,82 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="360" height="380" viewBox="0 0 360 380"
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="542" viewBox="0 0 360 542"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="16">
-  <title id="title">Gross markout on 25 swaps</title>
-  <desc id="desc">V2 USDC turned negative at five seconds. V3 USDC stayed positive. V3 USDT and the combined return stayed negative. The combined return was closest to zero at five seconds.</desc>
+  <title id="title">Gross markout on 19 swaps</title>
+  <desc id="desc">V3 USDC turned positive at two seconds. V3 USDT stayed negative. The combined return turned positive at five seconds. V2 USDC stayed at -33.94 basis points through five seconds and ended at -37.20.</desc>
   <style>
     :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
   </style>
-  <text x="16" y="26" font-size="21" font-weight="bold">Gross markout on 25 swaps</text>
-  <text x="16" y="50">Ethereum blocks 26527291–26527410</text>
-  <text x="16" y="84">Gross return (basis points)</text>
-  <path d="M40 110V318H240 M40 188H240" fill="none" stroke="currentColor"/>
-  <path d="M40 318h-5" stroke="currentColor"/>
-  <text x="30" y="323" text-anchor="end">-5</text>
-  <path d="M40 292h-5" stroke="currentColor"/>
-  <text x="30" y="297" text-anchor="end">-4</text>
-  <path d="M40 266h-5" stroke="currentColor"/>
-  <text x="30" y="271" text-anchor="end">-3</text>
-  <path d="M40 240h-5" stroke="currentColor"/>
-  <text x="30" y="245" text-anchor="end">-2</text>
-  <path d="M40 214h-5" stroke="currentColor"/>
-  <text x="30" y="219" text-anchor="end">-1</text>
-  <path d="M40 188h-5" stroke="currentColor"/>
-  <text x="30" y="193" text-anchor="end">0</text>
-  <path d="M40 162h-5" stroke="currentColor"/>
-  <text x="30" y="167" text-anchor="end">1</text>
-  <path d="M40 136h-5" stroke="currentColor"/>
-  <text x="30" y="141" text-anchor="end">2</text>
-  <path d="M40 110h-5" stroke="currentColor"/>
-  <text x="30" y="115" text-anchor="end">3</text>
-  <path d="M40 318v5" stroke="currentColor"/>
-  <text x="40" y="340" text-anchor="middle">0</text>
-  <path d="M60 318v5" stroke="currentColor"/>
-  <text x="60" y="340" text-anchor="middle">1</text>
-  <path d="M80 318v5" stroke="currentColor"/>
-  <text x="80" y="340" text-anchor="middle">2</text>
-  <path d="M140 318v5" stroke="currentColor"/>
-  <text x="140" y="340" text-anchor="middle">5</text>
-  <path d="M240 318v5" stroke="currentColor"/>
-  <text x="240" y="340" text-anchor="middle">10</text>
-  <polyline points="40,171.62 60,171.62 80,171.62 140,211.14 240,211.14" fill="none" stroke="#bb7235" stroke-width="2"/>
-  <circle cx="40" cy="171.62" r="3.5" fill="#bb7235"/>
-  <circle cx="60" cy="171.62" r="3.5" fill="#bb7235"/>
-  <circle cx="80" cy="171.62" r="3.5" fill="#bb7235"/>
-  <circle cx="140" cy="211.14" r="3.5" fill="#bb7235"/>
-  <circle cx="240" cy="211.14" r="3.5" fill="#bb7235"/>
-  <text x="250" y="216.14">V2 USDC</text>
-  <polyline points="40,169.54 60,166.68 80,149.26 140,125.60 240,155.50" fill="none" stroke="#507fb0" stroke-width="2"/>
-  <circle cx="40" cy="169.54" r="3.5" fill="#507fb0"/>
-  <circle cx="60" cy="166.68" r="3.5" fill="#507fb0"/>
-  <circle cx="80" cy="149.26" r="3.5" fill="#507fb0"/>
-  <circle cx="140" cy="125.60" r="3.5" fill="#507fb0"/>
-  <circle cx="240" cy="155.50" r="3.5" fill="#507fb0"/>
-  <text x="250" y="160.50">V3 USDC</text>
-  <polyline points="40,298.76 60,297.72 80,289.92 140,278.22 240,295.64" fill="none" stroke="#6e7f91" stroke-width="2"/>
-  <circle cx="40" cy="298.76" r="3.5" fill="#6e7f91"/>
-  <circle cx="60" cy="297.72" r="3.5" fill="#6e7f91"/>
-  <circle cx="80" cy="289.92" r="3.5" fill="#6e7f91"/>
-  <circle cx="140" cy="278.22" r="3.5" fill="#6e7f91"/>
-  <circle cx="240" cy="295.64" r="3.5" fill="#6e7f91"/>
-  <text x="250" y="300.64">V3 USDT</text>
-  <polyline points="40,243.90 60,242.08 80,230.38 140,213.74 240,236.36" fill="none" stroke="#168579" stroke-width="3"/>
-  <circle cx="40" cy="243.90" r="3.5" fill="#168579"/>
-  <circle cx="60" cy="242.08" r="3.5" fill="#168579"/>
-  <circle cx="80" cy="230.38" r="3.5" fill="#168579"/>
-  <circle cx="140" cy="213.74" r="3.5" fill="#168579"/>
-  <circle cx="240" cy="236.36" r="3.5" fill="#168579"/>
-  <text x="250" y="241.36">All pools</text>
-  <text x="16" y="369">Time after block timestamp (s)</text>
+  <text x="16" y="26" font-size="21" font-weight="bold">Gross markout on 19 swaps</text>
+  <text x="16" y="50">Ethereum blocks 26527738–26527857</text>
+  <text x="16" y="84">V3 pools and combined (basis points)</text>
+  <path d="M44 100V228H244" fill="none" stroke="currentColor"/>
+  <path d="M44 100h-5" stroke="currentColor"/>
+  <text x="35" y="105" text-anchor="end">2</text>
+  <path d="M44 132h-5" stroke="currentColor"/>
+  <text x="35" y="137" text-anchor="end">1</text>
+  <path d="M44 164h-5" stroke="currentColor"/>
+  <text x="35" y="169" text-anchor="end">0</text>
+  <path d="M44 164H244" stroke="currentColor" opacity=".5"/>
+  <path d="M44 196h-5" stroke="currentColor"/>
+  <text x="35" y="201" text-anchor="end">-1</text>
+  <path d="M44 228h-5" stroke="currentColor"/>
+  <text x="35" y="233" text-anchor="end">-2</text>
+  <path d="M44 228v5" stroke="currentColor"/>
+  <text x="44" y="248" text-anchor="middle">0</text>
+  <path d="M64 228v5" stroke="currentColor"/>
+  <text x="64" y="248" text-anchor="middle">1</text>
+  <path d="M84 228v5" stroke="currentColor"/>
+  <text x="84" y="248" text-anchor="middle">2</text>
+  <path d="M144 228v5" stroke="currentColor"/>
+  <text x="144" y="248" text-anchor="middle">5</text>
+  <path d="M244 228v5" stroke="currentColor"/>
+  <text x="244" y="248" text-anchor="middle">10</text>
+  <polyline points="44,186.08 64,172.32 84,145.44 144,134.24 244,118.56" fill="none" stroke="#507fb0" stroke-width="2"/>
+  <circle cx="44" cy="186.08" r="3.5" fill="#507fb0"/>
+  <circle cx="64" cy="172.32" r="3.5" fill="#507fb0"/>
+  <circle cx="84" cy="145.44" r="3.5" fill="#507fb0"/>
+  <circle cx="144" cy="134.24" r="3.5" fill="#507fb0"/>
+  <circle cx="244" cy="118.56" r="3.5" fill="#507fb0"/>
+  <text x="254" y="123.56">V3 USDC</text>
+  <polyline points="44,208.80 64,202.40 84,181.60 144,178.72 244,177.76" fill="none" stroke="#6e7f91" stroke-width="2"/>
+  <circle cx="44" cy="208.80" r="3.5" fill="#6e7f91"/>
+  <circle cx="64" cy="202.40" r="3.5" fill="#6e7f91"/>
+  <circle cx="84" cy="181.60" r="3.5" fill="#6e7f91"/>
+  <circle cx="144" cy="178.72" r="3.5" fill="#6e7f91"/>
+  <circle cx="244" cy="177.76" r="3.5" fill="#6e7f91"/>
+  <text x="254" y="182.76">V3 USDT</text>
+  <polyline points="44,199.20 64,189.60 84,166.24 144,159.84 244,152.80" fill="none" stroke="#168579" stroke-width="3"/>
+  <circle cx="44" cy="199.20" r="3.5" fill="#168579"/>
+  <circle cx="64" cy="189.60" r="3.5" fill="#168579"/>
+  <circle cx="84" cy="166.24" r="3.5" fill="#168579"/>
+  <circle cx="144" cy="159.84" r="3.5" fill="#168579"/>
+  <circle cx="244" cy="152.80" r="3.5" fill="#168579"/>
+  <text x="254" y="157.80">All pools</text>
+  <text x="16" y="276">V2 pool (basis points)</text>
+  <path d="M44 292V484H244" fill="none" stroke="currentColor"/>
+  <path d="M44 292h-5" stroke="currentColor"/>
+  <text x="35" y="297" text-anchor="end">-32</text>
+  <path d="M44 356h-5" stroke="currentColor"/>
+  <text x="35" y="361" text-anchor="end">-34</text>
+  <path d="M44 420h-5" stroke="currentColor"/>
+  <text x="35" y="425" text-anchor="end">-36</text>
+  <path d="M44 484h-5" stroke="currentColor"/>
+  <text x="35" y="489" text-anchor="end">-38</text>
+  <path d="M44 484v5" stroke="currentColor"/>
+  <text x="44" y="504" text-anchor="middle">0</text>
+  <path d="M64 484v5" stroke="currentColor"/>
+  <text x="64" y="504" text-anchor="middle">1</text>
+  <path d="M84 484v5" stroke="currentColor"/>
+  <text x="84" y="504" text-anchor="middle">2</text>
+  <path d="M144 484v5" stroke="currentColor"/>
+  <text x="144" y="504" text-anchor="middle">5</text>
+  <path d="M244 484v5" stroke="currentColor"/>
+  <text x="244" y="504" text-anchor="middle">10</text>
+  <polyline points="44,354.08 64,354.08 84,354.08 144,354.08 244,458.40" fill="none" stroke="#bb7235" stroke-width="2"/>
+  <circle cx="44" cy="354.08" r="3.5" fill="#bb7235"/>
+  <circle cx="64" cy="354.08" r="3.5" fill="#bb7235"/>
+  <circle cx="84" cy="354.08" r="3.5" fill="#bb7235"/>
+  <circle cx="144" cy="354.08" r="3.5" fill="#bb7235"/>
+  <circle cx="244" cy="458.40" r="3.5" fill="#bb7235"/>
+  <text x="254" y="463.40">V2 USDC</text>
+  <text x="16" y="531">Time after block timestamp (s)</text>
 </svg>
