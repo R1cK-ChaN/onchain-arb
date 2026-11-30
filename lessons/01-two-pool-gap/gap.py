@@ -3,8 +3,8 @@
 
 Reads the WETH/USDC reserves of Uniswap V2 and SushiSwap at one block,
 computes the best round trip (USDC -> WETH in the cheaper pool, WETH -> USDC
-in the dearer pool) with the contracts' own integer arithmetic, and compares
-the result with the gas it would cost.
+in the dearer pool) with the contracts' own integer arithmetic. A profitable
+quote is compared with the cost of assumed gas units at that block's base fee.
 
 Read-only: it makes `eth_call` requests and sends no transaction.
 Protocol facts are cited by id from docs/protocol-facts.md.
@@ -14,9 +14,15 @@ import argparse
 import json
 import math
 import os
+import tempfile
+import time
+import urllib.error
 import urllib.request
+from decimal import Decimal
+from pathlib import Path
 
 DEFAULT_RPC_URL = "https://ethereum-rpc.publicnode.com"
+DATA = Path(__file__).resolve().parent / "data"
 
 # PF-1
 USDC = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
@@ -30,10 +36,15 @@ FACTORIES = {
     "SushiSwap": "0xC0AEe478e3658e2610c5F7A4A2E1777cE9e4f2Ac",
 }
 
-# PF-3: function selectors
 SEL_GET_PAIR = "0xe6a43905"  # getPair(address,address)
+
+# PF-3: pair reads
 SEL_GET_RESERVES = "0x0902f1ac"  # getReserves()
 SEL_TOKEN0 = "0x0dfe1681"  # token0()
+
+# PF-22: Multicall3.aggregate3
+MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11"
+AGGREGATE3 = "0x82ad56cb"
 
 # PF-4: both pools keep 0.3% of the input.
 FEE_NUM = 997
@@ -55,39 +66,125 @@ class Rpc:
             data=body,
             headers={"Content-Type": "application/json", "User-Agent": "onchain-arb-lesson"},
         )
-        with urllib.request.urlopen(request, timeout=20) as response:
-            reply = json.load(response)
+        for attempt in range(5):
+            try:
+                with urllib.request.urlopen(request, timeout=20) as response:
+                    reply = json.load(response)
+                break
+            except urllib.error.HTTPError as error:
+                if error.code != 429 or attempt == 4:
+                    raise
+                time.sleep(2**attempt)
         if "error" in reply:
             raise RuntimeError(f"{method} failed: {reply['error']}")
         return reply["result"]
 
-    def eth_call(self, to, data, block_hex):
-        return self.call("eth_call", [{"to": to, "data": data}, block_hex])
+    def eth_calls(self, calls, block_hash):
+        """Require every call in this batch to succeed at the selected header."""
+        params = [
+            {"to": MULTICALL3, "data": encode_aggregate3(calls)},
+            {"blockHash": block_hash, "requireCanonical": True},
+        ]
+        return decode_aggregate3(self.call("eth_call", params), len(calls))
 
 
-def pad_address(address):
-    return address[2:].lower().rjust(64, "0")
+def word(value):
+    """One 32-byte ABI word as hex, without 0x."""
+    if isinstance(value, str):
+        value = int(value, 16)
+    return f"{value:064x}"
 
 
-def word(hex_data, index):
-    """The index-th 32-byte word of an ABI-encoded reply, as an integer."""
-    start = 2 + 64 * index
-    return int(hex_data[start : start + 64], 16)
+def encode_aggregate3(calls):
+    heads, tails = [], []
+    offset = 32 * len(calls)
+    for target, data in calls:
+        payload = data[2:]
+        size = len(payload) // 2
+        padded = payload.ljust((size + 31) // 32 * 64, "0")
+        tail = word(target) + word(0) + word(96) + word(size) + padded
+        heads.append(word(offset))
+        tails.append(tail)
+        offset += len(tail) // 2
+    return AGGREGATE3 + word(32) + word(len(calls)) + "".join(heads + tails)
 
 
-def read_pool(rpc, name, factory, block_hex):
-    """Return (pair address, USDC reserve, WETH reserve) at the block."""
-    reply = rpc.eth_call(factory, SEL_GET_PAIR + pad_address(USDC) + pad_address(WETH), block_hex)
-    pair = "0x" + reply[-40:]
-    if int(pair, 16) == 0:
-        raise RuntimeError(f"{name}: factory has no USDC/WETH pair")
+def decode_aggregate3(result, count):
+    data = bytes.fromhex(result[2:])
 
-    token0 = "0x" + rpc.eth_call(pair, SEL_TOKEN0, block_hex)[-40:]
-    reserves = rpc.eth_call(pair, SEL_GET_RESERVES, block_hex)
-    reserve0, reserve1 = word(reserves, 0), word(reserves, 1)
-    if token0.lower() == USDC.lower():
-        return pair, reserve0, reserve1
-    return pair, reserve1, reserve0
+    def number(position):
+        chunk = data[position : position + 32]
+        if len(chunk) != 32:
+            raise ValueError("Truncated Multicall3 result")
+        return int.from_bytes(chunk, "big")
+
+    array = number(0)
+    if number(array) != count:
+        raise ValueError("Unexpected number of Multicall3 results")
+    items = array + 32
+    results = []
+    for index in range(count):
+        item = items + number(items + 32 * index)
+        payload = item + number(item + 32)
+        size = number(payload)
+        body = data[payload + 32 : payload + 32 + size]
+        if not number(item) or not size or len(body) != size:
+            raise ValueError(f"Missing Multicall3 result for call {index}")
+        results.append(body)
+    return results
+
+
+def read_pools(rpc, block_hash):
+    lookup = SEL_GET_PAIR + word(USDC) + word(WETH)
+    replies = rpc.eth_calls([(factory, lookup) for factory in FACTORIES.values()], block_hash)
+    pairs = []
+    for name, reply in zip(FACTORIES, replies):
+        if len(reply) != 32 or not any(reply):
+            raise ValueError(f"{name}: factory returned no USDC/WETH pair")
+        pairs.append("0x" + reply[-20:].hex())
+
+    calls = [(pair, selector) for pair in pairs for selector in (SEL_TOKEN0, SEL_GET_RESERVES)]
+    replies = rpc.eth_calls(calls, block_hash)
+    pools = []
+    for name, pair, token0, reserves in zip(FACTORIES, pairs, replies[::2], replies[1::2]):
+        if len(token0) != 32 or len(reserves) != 96:
+            raise ValueError(f"{name}: invalid token0 or reserves")
+        usdc = int.from_bytes(reserves[:32], "big")
+        weth = int.from_bytes(reserves[32:64], "big")
+        token = "0x" + token0[-20:].hex()
+        if token == WETH.lower():
+            usdc, weth = weth, usdc
+        elif token != USDC.lower():
+            raise ValueError(f"{name}: unexpected token0 {token}")
+        pools.append((name, pair, usdc, weth))
+    return pools
+
+
+def read_snapshot(rpc, block=None, data_dir=DATA):
+    """Return the block number, base fee in wei per gas and both oriented pools."""
+    header = None
+    if block is None:
+        header = rpc.call("eth_getBlockByNumber", ["latest", False])
+        block = int(header["number"], 16)
+    path = data_dir / f"block-{block}.json"
+    if path.exists():
+        cached = json.loads(path.read_text())
+        if header is None or cached["hash"] == header["hash"]:
+            return block, cached["base_fee_per_gas"], [tuple(pool) for pool in cached["pools"]]
+
+    if header is None:
+        header = rpc.call("eth_getBlockByNumber", [hex(block), False])
+    if not header or int(header["number"], 16) != block:
+        raise ValueError(f"Missing header for block {block}")
+    base_fee = int(header["baseFeePerGas"], 16)
+    pools = read_pools(rpc, header["hash"])
+    snapshot = {"block": block, "hash": header["hash"], "base_fee_per_gas": base_fee, "pools": pools}
+    data_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=data_dir) as temp:
+        staged = Path(temp) / path.name
+        staged.write_text(json.dumps(snapshot, indent=2) + "\n")
+        staged.replace(path)
+    return block, base_fee, pools
 
 
 def amount_out(amount_in, reserve_in, reserve_out):
@@ -97,23 +194,46 @@ def amount_out(amount_in, reserve_in, reserve_out):
 
 
 def best_input(buy_usdc, buy_weth, sell_usdc, sell_weth):
-    """USDC input that maximises the round-trip profit, or 0 if none exists.
+    """Return a USDC input with maximum positive integer profit, or zero.
 
-    The round trip returns a*dx / (b + c*dx) for an input dx, with the
-    constants below (each scaled by FEE_DEN**2). Setting the derivative of
-    profit to zero gives dx = (sqrt(a*b) - b) / c, which is positive only
-    when a > b, that is, when the gap is wider than the two fees.
+    Without the two floors, the return is a*dx / (b + c*dx). Its profit
+    peaks at (sqrt(a*b) - b) / c and bounds the integer profit from above.
     """
     a = FEE_NUM * FEE_NUM * sell_usdc * buy_weth
     b = FEE_DEN * FEE_DEN * buy_usdc * sell_weth
     c = FEE_NUM * (FEE_DEN * sell_weth + FEE_NUM * buy_weth)
     if a <= b:
         return 0
-    return (math.isqrt(a * b) - b) // c
+    peak = (math.isqrt(a * b) - b) // c
+
+    def first_input_for(weth):
+        # Solve the first swap for the least input that buys at least this much.
+        numerator = FEE_DEN * buy_usdc * weth
+        denominator = FEE_NUM * (buy_weth - weth)
+        return (numerator + denominator - 1) // denominator
+
+    best_dx = best_profit = 0
+    for dx, step in ((peak, -1), (peak + 1, 1)):
+        # The upper bound falls away from the peak on either side.
+        while dx > 0 and a * dx // (b + c * dx) - dx > best_profit:
+            weth = amount_out(dx, buy_usdc, buy_weth)
+            # All inputs that buy this same amount earn most at the cheapest one.
+            first = first_input_for(weth)
+            profit = amount_out(weth, sell_weth, sell_usdc) - first
+            if profit > best_profit:
+                best_dx, best_profit = first, profit
+            if step < 0:
+                dx = first - 1
+            elif weth + 1 < buy_weth:
+                dx = first_input_for(weth + 1)
+            else:
+                break
+    return best_dx
 
 
 def fmt(amount, decimals, places):
-    return f"{amount / 10**decimals:,.{places}f}"
+    value = Decimal(f"{amount}e-{decimals}")
+    return f"{value:,.{places}f}"
 
 
 def main():
@@ -126,15 +246,11 @@ def main():
         help="assumed gas used by one two-swap transaction (default: 200000)",
     )
     args = parser.parse_args()
+    if args.gas_units < 0:
+        parser.error("--gas-units must be nonnegative")
 
     rpc = Rpc(os.environ.get("RPC_URL", DEFAULT_RPC_URL))
-    block = args.block if args.block is not None else int(rpc.call("eth_blockNumber", []), 16)
-    block_hex = hex(block)
-
-    pools = []
-    for name, factory in FACTORIES.items():
-        pair, usdc, weth = read_pool(rpc, name, factory, block_hex)
-        pools.append((name, pair, usdc, weth))
+    block, base_fee, pools = read_snapshot(rpc, args.block)
 
     print(f"block {block}")
     print()
@@ -142,8 +258,8 @@ def main():
         price = usdc * 10**WETH_DECIMALS / (weth * 10**USDC_DECIMALS)
         print(f"{name:<11} {pair}")
         print(
-            f"            reserves {fmt(usdc, USDC_DECIMALS, 0):>14} USDC"
-            f" / {fmt(weth, WETH_DECIMALS, 2):>10} WETH   price {price:,.2f} USDC per WETH"
+            f"            reserves {fmt(usdc, USDC_DECIMALS, 6)} USDC"
+            f" / {fmt(weth, WETH_DECIMALS, 18)} WETH   price {price:,.6f} USDC per WETH"
         )
     print()
 
@@ -153,25 +269,27 @@ def main():
         buy, sell = first, second
     else:
         buy, sell = second, first
-    buy_price = buy[2] / buy[3]
-    sell_price = sell[2] / sell[3]
-    gap_bps = (sell_price / buy_price - 1) * 10_000
-    fee_bps = (FEE_DEN * FEE_DEN / (FEE_NUM * FEE_NUM) - 1) * 10_000
+    cheaper = buy[2] * sell[3]
+    dearer = sell[2] * buy[3]
+    gap_bps = (dearer - cheaper) * 10_000 / cheaper
+    fee_bps = (FEE_DEN**2 - FEE_NUM**2) * 10_000 / FEE_NUM**2
 
     print(f"cheaper in {buy[0]}, dearer in {sell[0]}")
     print(f"gap between the two prices   {gap_bps:8.2f} bps")
-    print(f"gap the two fees consume     {fee_bps:8.2f} bps")
+    print(f"two-fee threshold            {fee_bps:8.2f} bps")
     print()
 
     dx = best_input(buy[2], buy[3], sell[2], sell[3])
     if dx == 0:
-        print("The gap is inside the fee band: every round trip loses money.")
+        print("No integer input earns a positive profit before gas.")
         probe = 1_000 * 10**USDC_DECIMALS
-        back = amount_out(amount_out(probe, buy[2], buy[3]), sell[3], sell[2])
+        weth = amount_out(probe, buy[2], buy[3])
+        back = amount_out(weth, sell[3], sell[2])
         print(
             f"Example: {fmt(probe, USDC_DECIMALS, 2)} USDC in"
-            f" -> {fmt(back, USDC_DECIMALS, 2)} USDC back"
-            f" ({fmt(back - probe, USDC_DECIMALS, 2)} USDC)."
+            f" -> {fmt(weth, WETH_DECIMALS, 18)} WETH"
+            f" -> {fmt(back, USDC_DECIMALS, 6)} USDC back"
+            f" ({fmt(back - probe, USDC_DECIMALS, 6)} USDC)."
         )
         return
 
@@ -179,19 +297,18 @@ def main():
     usdc_back = amount_out(weth_bought, sell[3], sell[2])
     gross = usdc_back - dx
 
-    gas_price = int(rpc.call("eth_gasPrice", []), 16)
-    gas_wei = gas_price * args.gas_units
+    gas_wei = base_fee * args.gas_units  # PF-6, assuming zero priority fee
     gas_usdc = gas_wei * buy[2] // buy[3]  # ETH priced at the buy pool's reserve ratio
 
-    print(f"best input          {fmt(dx, USDC_DECIMALS, 2):>14} USDC")
-    print(f"WETH bought         {fmt(weth_bought, WETH_DECIMALS, 6):>14} WETH")
-    print(f"USDC returned       {fmt(usdc_back, USDC_DECIMALS, 2):>14} USDC")
-    print(f"gross profit        {fmt(gross, USDC_DECIMALS, 2):>14} USDC")
+    print(f"best input          {fmt(dx, USDC_DECIMALS, 6):>14} USDC")
+    print(f"WETH bought         {fmt(weth_bought, WETH_DECIMALS, 18):>22} WETH")
+    print(f"USDC returned       {fmt(usdc_back, USDC_DECIMALS, 6):>14} USDC")
+    print(f"gross profit        {fmt(gross, USDC_DECIMALS, 6):>14} USDC")
     print(
-        f"gas cost            {fmt(gas_usdc, USDC_DECIMALS, 2):>14} USDC"
-        f"   ({args.gas_units:,} gas at {gas_price / 1e9:.2f} gwei, current price)"
+        f"base-fee cost       {fmt(gas_usdc, USDC_DECIMALS, 6):>14} USDC"
+        f"   ({args.gas_units:,} gas at {base_fee:,} wei/gas, zero priority fee)"
     )
-    print(f"net of gas          {fmt(gross - gas_usdc, USDC_DECIMALS, 2):>14} USDC")
+    print(f"after base fee      {fmt(gross - gas_usdc, USDC_DECIMALS, 6):>14} USDC")
 
 
 if __name__ == "__main__":
