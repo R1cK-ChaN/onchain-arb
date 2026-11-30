@@ -4,10 +4,10 @@ import unittest
 
 from census import (
     AGE_BUCKETS,
+    FEE_BAND_BPS,
     WETH,
     age_bucket,
     amount_out,
-    best_round_trip,
     candidates,
     decode_address,
     decode_aggregate3,
@@ -16,6 +16,7 @@ from census import (
     encode_aggregate3,
     measure_pair,
     oriented,
+    quote_round_trip,
 )
 
 ETH = 10**18
@@ -30,7 +31,7 @@ class DecodeTest(unittest.TestCase):
     def test_address_is_the_low_20_bytes(self):
         self.assertEqual(decode_address("0x" + "0" * 24 + "ab" * 20), "0x" + "ab" * 20)
 
-    def test_reserves_come_with_the_time_of_the_last_change(self):
+    def test_reserves_come_with_the_time_of_the_last_write(self):
         result = "0x" + word(5 * ETH) + word(7_000) + word(1_795_000_000)
         self.assertEqual(decode_reserves(result), (5 * ETH, 7_000, 1_795_000_000))
 
@@ -104,15 +105,30 @@ class OrientedTest(unittest.TestCase):
 
 
 class RoundTripTest(unittest.TestCase):
+    def test_integer_round_trip_gains_at_two_wei(self):
+        buy = (5, 15)
+        sell = (15, 15)
+        self.assertEqual(amount_out(amount_out(1, *buy), sell[1], sell[0]), 1)
+        self.assertEqual(amount_out(amount_out(2, *buy), sell[1], sell[0]), 3)
+        self.assertEqual(quote_round_trip(buy, sell), (2, 1))
+
+    def test_first_token_boundary_far_from_the_smooth_input(self):
+        buy = (997, 2)
+        sell = (4_000, 1)
+        # The smooth candidate is 609 wei. Even 999 wei buys zero tokens.
+        self.assertEqual(amount_out(999, *buy), 0)
+        self.assertEqual(amount_out(1_000, *buy), 1)
+        self.assertEqual(quote_round_trip(buy, sell), (1_000, 996))
+
     def test_no_trade_inside_the_fee_band(self):
         buy = (100 * ETH, 100_000 * ETH)
         sell = (100 * ETH, 99_500 * ETH)  # token 50 bps dearer here
-        self.assertEqual(best_round_trip(buy, sell), (0, 0))
+        self.assertEqual(quote_round_trip(buy, sell), (0, 0))
 
-    def test_best_input_is_the_maximum(self):
+    def test_quote_beats_inputs_one_percent_away_in_a_deep_pair(self):
         buy = (100 * ETH, 100_000 * ETH)
         sell = (100 * ETH, 90_000 * ETH)  # token about 11% dearer here
-        dx, profit = best_round_trip(buy, sell)
+        dx, profit = quote_round_trip(buy, sell)
         self.assertGreater(profit, 0)
         for other in (dx * 99 // 100, dx * 101 // 100):
             tokens = amount_out(other, buy[0], buy[1])
@@ -120,6 +136,18 @@ class RoundTripTest(unittest.TestCase):
 
 
 class MeasurePairTest(unittest.TestCase):
+    def test_one_wei_crosses_the_fee_band_in_either_pool_order(self):
+        scale = 10**24
+        cheap = (997**2 * scale, 1, 0)
+        at_band = (1000**2 * scale, 1, 0)
+        for offset in (1, 0, -1):
+            dear = (at_band[0] + offset, 1, 0)
+            for sushi, uni in ((cheap, dear), (dear, cheap)):
+                with self.subTest(offset=offset, sushi=sushi):
+                    gap = measure_pair(sushi, uni, 0, 0)["gap_bps"]
+                    self.assertEqual(gap > FEE_BAND_BPS, offset > 0)
+                    self.assertEqual(gap == FEE_BAND_BPS, offset == 0)
+
     def test_round_trip_buys_where_the_token_is_cheap(self):
         sushi = (100 * ETH, 100_000 * ETH, 1_000)
         uni = (100 * ETH, 90_000 * ETH, 4_000)
@@ -129,10 +157,13 @@ class MeasurePairTest(unittest.TestCase):
         self.assertEqual(row["net"], row["profit"] - 10**15)
         self.assertAlmostEqual(row["gap_bps"], 1111.1, places=1)
 
-    def test_the_gap_is_as_old_as_the_later_of_the_two_last_changes(self):
+    def test_age_uses_the_most_recent_reserve_write(self):
         sushi = (100 * ETH, 100_000 * ETH, 1_000)
         uni = (100 * ETH, 90_000 * ETH, 4_000)
-        self.assertEqual(measure_pair(sushi, uni, now=10_000, gas_cost=0)["age"], 6_000)
+        before = measure_pair(sushi, uni, now=10_000, gas_cost=0)
+        after_sync = measure_pair((*sushi[:2], 9_000), uni, now=10_000, gas_cost=0)
+        self.assertEqual((before["age"], after_sync["age"]), (6_000, 1_000))
+        self.assertEqual(before["gap_bps"], after_sync["gap_bps"])
 
     def test_a_tiny_pool_can_be_far_apart_and_still_lose_to_gas(self):
         sushi = (10**15, 10**18, 1_000)  # 0.001 WETH
@@ -164,12 +195,13 @@ class CandidatesTest(unittest.TestCase):
 
 
 class AgeBucketTest(unittest.TestCase):
-    def test_buckets_cover_every_age(self):
+    def test_age_buckets_have_disjoint_endpoints(self):
         labels = [label for _, label in AGE_BUCKETS]
         self.assertEqual(age_bucket(0), labels[0])
-        self.assertEqual(age_bucket(12), labels[1])
-        self.assertEqual(age_bucket(3_600), labels[3])
-        self.assertEqual(age_bucket(400 * 86_400), labels[-1])
+        for index, end in enumerate((1, 60, 3_600, 86_400, 30 * 86_400)):
+            with self.subTest(end=end):
+                self.assertEqual(age_bucket(end - 1), labels[index])
+                self.assertEqual(age_bucket(end), labels[index + 1])
 
 
 if __name__ == "__main__":

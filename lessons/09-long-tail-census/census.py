@@ -6,9 +6,9 @@ that SushiSwap has against WETH, looks up the same pair on Uniswap V2, and
 at one block works out for each of them
 
 - the gap between the two pool prices,
-- the best round trip (WETH in, WETH out) by the swap formula,
-- what is left after the gas of that round trip, and
-- how long the two pools have stood the way they stand.
+- the quoted gain at the tested WETH inputs,
+- what is left after a fixed gas estimate, and
+- the time since the most recent reserve write in either pool.
 
 Read-only: `eth_call` and `eth_getBlockByNumber`, all at one block number.
 The calls are carried a few hundred at a time by Multicall3 (PF-22).
@@ -22,6 +22,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+from fractions import Fraction
 
 DEFAULT_RPC_URL = "https://ethereum-rpc.publicnode.com"
 
@@ -37,6 +38,7 @@ USDC_DECIMALS = 6
 # PF-4
 FEE_NUM = 997
 FEE_DEN = 1000
+FEE_BAND_BPS = (Fraction(FEE_DEN**2, FEE_NUM**2) - 1) * 10_000
 
 # Function selectors: the first four bytes of keccak256 of each signature.
 ALL_PAIRS_LENGTH = "0x574f2ba3"  # allPairsLength()
@@ -53,17 +55,16 @@ AGGREGATE3 = "0x82ad56cb"  # aggregate3((address,bool,bytes)[])
 
 ZERO_ADDRESS = "0x" + "0" * 40
 
-# Gas of the lesson 3 round trip: 156,185 for the call plus the 21,000 every
-# transaction pays. The flash swap of lesson 4 uses more, so this is the least
-# a round trip can cost.
+# Lesson 3's WETH/USDC fork control used 156,185 gas inside the test.
+# Add 21,000 for this screen. Calldata gas and per-route gas usage are unmeasured.
 ROUND_TRIP_GAS = 177_185
 
 AGE_BUCKETS = [
-    (1, "changed in this block"),
-    (60, "under a minute"),
-    (3_600, "under an hour"),
-    (86_400, "under a day"),
-    (30 * 86_400, "under 30 days"),
+    (1, "in this block"),
+    (60, "1 s to <1 min"),
+    (3_600, "1 min to <1 h"),
+    (86_400, "1 h to <1 day"),
+    (30 * 86_400, "1 day to <30 days"),
     (None, "30 days or more"),
 ]
 
@@ -163,7 +164,7 @@ def decode_address(result):
 
 
 def decode_reserves(result):
-    """PF-3, PF-20: (reserve0, reserve1, time of the last change), or None."""
+    """PF-3, PF-20: (reserve0, reserve1, time of the last reserve write), or None."""
     if not result or len(result) < 2 + 3 * 64:
         return None
     data = result[2:]
@@ -197,42 +198,68 @@ def amount_out(amount_in, reserve_in, reserve_out):
     return (amount_in_with_fee * reserve_out) // (reserve_in * FEE_DEN + amount_in_with_fee)
 
 
-def best_round_trip(buy, sell):
-    """(WETH input, WETH profit) of the best round trip, or (0, 0) if none.
+def least_input(target, reserve_in, reserve_out):
+    """First integer input whose PF-4 quote reaches a positive target."""
+    if not 0 < target < reserve_out:
+        return None
+    numerator = FEE_DEN * reserve_in * target
+    denominator = FEE_NUM * (reserve_out - target)
+    return (numerator + denominator - 1) // denominator
 
-    `buy` and `sell` are (WETH reserve, token reserve). See lesson 1 for the
-    derivation of the optimal input.
+
+def quote_round_trip(buy, sell):
+    """Highest profit among the inputs tested, returned as (input, profit).
+
+    Both pools use (WETH reserve, token reserve). Start at the smooth optimum
+    from lesson 1, rounded down. Check its neighbors and nearby output steps
+    at both hops. Other inputs can still gain more.
     """
     a = FEE_NUM * FEE_NUM * sell[0] * buy[1]
     b = FEE_DEN * FEE_DEN * buy[0] * sell[1]
     c = FEE_NUM * (FEE_DEN * sell[1] + FEE_NUM * buy[1])
     if a <= b:
         return 0, 0
-    dx = (math.isqrt(a * b) - b) // c
-    if dx <= 0:
-        return 0, 0
-    profit = amount_out(amount_out(dx, buy[0], buy[1]), sell[1], sell[0]) - dx
-    return (dx, profit) if profit > 0 else (0, 0)
+    seed = (math.isqrt(a * b) - b) // c
+    inputs = {max(0, seed - 1), seed, seed + 1}
+    tokens = amount_out(seed, *buy)
+    weth = amount_out(tokens, sell[1], sell[0])
+
+    token_targets = {tokens - 1, tokens, tokens + 1}
+    for target in (weth - 1, weth, weth + 1):
+        needed = least_input(target, sell[1], sell[0])
+        if needed is not None:
+            token_targets.add(needed)
+    for target in token_targets:
+        needed = least_input(target, *buy)
+        if needed is not None:
+            inputs.add(needed)
+
+    chosen, gain = 0, 0
+    for dx in sorted(inputs):
+        tokens = amount_out(dx, *buy)
+        profit = amount_out(tokens, sell[1], sell[0]) - dx
+        if profit > gain:
+            chosen, gain = dx, profit
+    return chosen, gain
 
 
 def measure_pair(sushi, uni, now, gas_cost):
     """One pair at one block. `sushi` and `uni` are (WETH reserve, token
-    reserve, time of the last change). Amounts are in wei. Returns None if
-    either pool is empty."""
+    reserve, time of the last reserve write). WETH amounts are in wei.
+    Returns None if either pool is empty."""
     if 0 in sushi[:2] or 0 in uni[:2]:
         return None
     # The token is cheaper where one WETH buys more of it.
     sushi_cheaper = sushi[0] * uni[1] < uni[0] * sushi[1]
     buy, sell = (sushi, uni) if sushi_cheaper else (uni, sushi)
-    dx, profit = best_round_trip(buy[:2], sell[:2])
+    dx, profit = quote_round_trip(buy[:2], sell[:2])
     return {
         "buy_on": "SushiSwap" if sushi_cheaper else "Uniswap V2",
-        "gap_bps": ((sell[0] * buy[1]) / (sell[1] * buy[0]) - 1) * 10_000,
+        "gap_bps": (Fraction(sell[0] * buy[1], sell[1] * buy[0]) - 1) * 10_000,
         "input": dx,
         "profit": profit,
         "net": profit - gas_cost,
-        # Neither pool has changed since the later of the two last changes
-        # (PF-20), so the gap has stood exactly that long.
+        # A reserve write can leave the ratio unchanged (PF-5, PF-20).
         "age": now - max(sushi[2], uni[2]),
         "sushi_weth": sushi[0],
         "uni_weth": uni[0],
@@ -291,6 +318,7 @@ def census(rpc, block):
     for index, pair in enumerate(on_both):
         for offset, venue in enumerate(("sushi", "uni")):
             decoded = decode_reserves(reserves[2 * index + offset])
+            # PF-24: the token order is the same on both venues.
             pair[venue + "_reserves"] = decoded and (
                 *oriented(decoded, pair["token0"], pair["token1"]),
                 decoded[2],
@@ -301,9 +329,8 @@ def census(rpc, block):
 
 
 def candidates(rows, block):
-    """The pairs whose round trip gains after gas, largest first, in the form
-    lesson 10 reads. Amounts are decimal strings: they do not fit in a JSON
-    number."""
+    """Quotes above the gas estimate, largest first, in the form lesson 10
+    reads. Amounts are decimal strings to preserve integer precision."""
     chosen = sorted((row for row in rows if row["net"] > 0), key=lambda row: -row["net"])
     return {
         "block": block,
@@ -318,6 +345,7 @@ def eth(amount, places=4):
 
 
 def bps(value):
+    value = float(value)
     return f"{value:,.0f}" if value < 10**7 else f"{value:.0e}"
 
 
@@ -339,10 +367,10 @@ def main():
         "--gas-units",
         type=int,
         default=ROUND_TRIP_GAS,
-        help=f"gas of one round trip (default: {ROUND_TRIP_GAS}, measured in lesson 3)",
+        help=f"assumed gas units per round trip (default: {ROUND_TRIP_GAS}, from lesson 3's control)",
     )
     parser.add_argument(
-        "--save", metavar="FILE", help="write the pairs that gain after gas to FILE, for lesson 10"
+        "--save", metavar="FILE", help="write quotes above the gas estimate to FILE for lesson 10"
     )
     args = parser.parse_args()
 
@@ -374,10 +402,10 @@ def main():
         with open(args.save, "w") as file:
             json.dump(candidates(rows, block), file, indent=1)
 
-    def usd(wei):
+    def usd(wei, places=2):
         if usdc_per_weth is None:
             return "?"
-        return f"{wei * usdc_per_weth[0] // usdc_per_weth[1] / 10**USDC_DECIMALS:,.2f}"
+        return f"{wei * usdc_per_weth[0] // usdc_per_weth[1] / 10**USDC_DECIMALS:,.{places}f}"
 
     print(
         f"block {block}, base fee {base_fee / 1e9:.4f} gwei,"
@@ -394,56 +422,56 @@ def main():
     smaller = [min(row["sushi_weth"], row["uni_weth"]) for row in rows]
     print("WETH in the smaller of the two pools")
     print(
-        f"  median {eth(quantile(smaller, 0.5))}   90% {eth(quantile(smaller, 0.9))}"
+        f"  median {eth(quantile(smaller, 0.5), 9)}   90% {eth(quantile(smaller, 0.9))}"
         f"   99% {eth(quantile(smaller, 0.99))}   max {eth(max(smaller), 1)}"
     )
     print()
 
     gaps = [row["gap_bps"] for row in rows]
-    fee_band = (FEE_DEN * FEE_DEN / (FEE_NUM * FEE_NUM) - 1) * 10_000
-    outside = [row for row in rows if row["gap_bps"] > fee_band]
+    outside = [row for row in rows if row["gap_bps"] > FEE_BAND_BPS]
     print("gap between the two pool prices")
     print(
-        f"  median {bps(quantile(gaps, 0.5))} bps   90% {bps(quantile(gaps, 0.9))} bps"
+        f"  median {bps(quantile(gaps, 0.5))} bps   90% {round(quantile(gaps, 0.9)):,} bps"
         f"   99% {bps(quantile(gaps, 0.99))} bps"
     )
-    print(f"  outside the {fee_band:.1f} bps fee band      {len(outside):6,d} of {len(rows):,}")
+    print(f"  outside the {float(FEE_BAND_BPS):.1f} bps fee band      {len(outside):6,d} of {len(rows):,}")
     print()
 
     gross = [row for row in rows if row["profit"] > 0]
     net = [row for row in rows if row["net"] > 0]
-    print("best round trip by the swap formula")
+    print("round-trip quotes at the tested inputs")
     print(
         f"  a gain before gas                     {len(gross):6,d} pairs,"
-        f" {eth(sum(row['profit'] for row in gross))} WETH in all"
+        f" {eth(sum(row['profit'] for row in gross), 6)} WETH in all"
         f" ({usd(sum(row['profit'] for row in gross))} USDC)"
     )
     print(
-        f"  gas of one round trip                 {args.gas_units:,} gas ="
-        f" {eth(gas_cost, 6)} WETH ({usd(gas_cost)} USDC)"
+        f"  estimated cost per round trip         {args.gas_units:,} gas ="
+        f" {gas_cost:,} wei ({usd(gas_cost, 6)} USDC)"
     )
     print(
-        f"  a gain after that gas                 {len(net):6,d} pairs,"
-        f" {eth(sum(row['net'] for row in net))} WETH in all"
+        f"  above the gas estimate                {len(net):6,d} pairs,"
+        f" {eth(sum(row['net'] for row in net), 6)} WETH in all"
         f" ({usd(sum(row['net'] for row in net))} USDC)"
     )
     print()
 
-    print("how long the two pools have stood as they are")
-    print(f"  {'':<24} {'gain before gas':>16} {'gain after gas':>16}")
+    print("time since the most recent reserve write in either pool")
+    print(f"  {'':<24} {'all measured':>14} {'gain before gas':>16} {'above estimate':>16}")
     for _, label in AGE_BUCKETS:
         print(
-            f"  {label:<24} {sum(1 for r in gross if age_bucket(r['age']) == label):>16,d}"
+            f"  {label:<24} {sum(1 for r in rows if age_bucket(r['age']) == label):>14,d}"
+            f" {sum(1 for r in gross if age_bucket(r['age']) == label):>16,d}"
             f" {sum(1 for r in net if age_bucket(r['age']) == label):>16,d}"
         )
     print()
 
     top = sorted(rows, key=lambda row: row["net"], reverse=True)[: args.top]
     symbols = rpc.eth_calls([(row["token"], SYMBOL) for row in top], block)
-    print(f"largest gains after gas (the {len(top)} best; negative means a loss)")
+    print(f"largest quoted gains after estimated gas (top {len(top)})")
     print(
         f"  {'token':<42} {'symbol':<12} {'WETH sushi':>10} {'WETH uni':>10}"
-        f" {'gap bps':>9} {'input':>9} {'net USDC':>10} {'standing':>9}"
+        f" {'gap bps':>9} {'input':>9} {'net USDC':>10} {'last write':>10}"
     )
     for row, symbol in zip(top, symbols):
         print(
