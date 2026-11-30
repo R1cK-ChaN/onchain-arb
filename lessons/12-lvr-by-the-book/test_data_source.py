@@ -2,8 +2,10 @@
 
 import io
 import json
+import tempfile
 import unittest
 import urllib.error
+from pathlib import Path
 from unittest.mock import patch
 
 import data_source
@@ -96,14 +98,60 @@ class DataSourceTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Binance"):
                 data_source.price_page(1, 1)
 
+    def test_last_candle_must_close_before_fetch(self):
+        row = [100000, "200", "200", "200", "200", "1", 100999]
+        with (
+            patch("data_source.time.time", return_value=100.500) as now,
+            patch.object(data_source, "read_url", return_value=json.dumps([row]).encode()) as read,
+        ):
+            with self.assertRaisesRegex(ValueError, "candle"):
+                data_source.price_page(100, 100)
+            read.assert_not_called()
+
+            now.return_value = 101
+            row[2] = row[4] = "210"
+            read.return_value = json.dumps([row]).encode()
+            self.assertEqual(data_source.price_page(100, 100), [210_000_000])
+
+    def test_window_replaces_legacy_candle_page_before_offline_replay(self):
+        rows = [[s * 1000, "210", "210", "210", "210", "1", s * 1000 + 999]
+                for s in (98, 99, 100)]
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(data_source, "DATA", Path(directory)),
+            patch.object(data_source, "opening_reserves", return_value=[1, 1]),
+            patch.object(data_source, "chain_rows", return_value=[[1, 99, []], [2, 100, []]]),
+            patch("data_source.time.time", return_value=101.100),
+            patch.object(data_source, "read_url", return_value=json.dumps(rows).encode()) as read,
+        ):
+            # The old format could save 200 as the close while second 100 was in progress.
+            (Path(directory) / "ethusdc-1s-98-100.json").write_text("[210000000,210000000,200000000]")
+            for offline in (False, True):
+                with self.subTest(offline=offline):
+                    prices = data_source.load_window(2, 2, offline=offline)[3]
+                    self.assertEqual(prices[100], 210_000_000)
+            read.assert_called_once()
+
     def test_rate_limit_honors_retry_after_before_reading_again(self):
         url = "https://example.invalid/"
-        limited = urllib.error.HTTPError(url, 429, "Rate limit", {"Retry-After": "13"}, None)
-        with patch("data_source.urllib.request.urlopen", side_effect=[limited, io.BytesIO(b"ok")]) as open_url:
-            with patch("data_source.time.sleep") as sleep:
+        retry_date = "Thu, 01 Jan 1970 00:02:00 GMT"
+        for header, now, delay in (
+            ("120", 0, 120),
+            (retry_date, 0, 120),
+            (retry_date, 90.5, 29.5),
+            (retry_date, 121, 2),
+            ("invalid", 0, 2),
+        ):
+            limited = urllib.error.HTTPError(url, 429, "Rate limit", {"Retry-After": header}, None)
+            with (
+                self.subTest(header=header, now=now),
+                patch("data_source.urllib.request.urlopen", side_effect=[limited, io.BytesIO(b"ok")]) as open_url,
+                patch("data_source.time.time", return_value=now),
+                patch("data_source.time.sleep") as sleep,
+            ):
                 self.assertEqual(data_source.read_url(url), b"ok")
-        sleep.assert_called_once_with(13)
-        self.assertEqual(open_url.call_count, 2)
+                sleep.assert_called_once_with(delay)
+                self.assertEqual(open_url.call_count, 2)
 
 
 if __name__ == "__main__":

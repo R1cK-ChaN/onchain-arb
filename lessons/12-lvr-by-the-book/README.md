@@ -23,6 +23,10 @@ ETHUSDC one-second candles. The inputs are cached under the lesson's ignored
 `data/` directory. Run the same window from the cache with `--offline`.
 [SQD Ethereum archive](https://sqd.dev/chains/ethereum/)
 
+If you have an older candle cache, run once online before using `--offline`.
+The reader fetches fresh price pages because the old files could contain a
+price saved before the last candle closed. It reuses the cached chain data.
+
 ## What it does
 
 1. Look up USDC/WETH in the Uniswap V2 factory and check that it returns
@@ -159,5 +163,14 @@ python3 lessons/12-lvr-by-the-book/lvr.py --offline
 
 The tests use synthetic inputs and a price change at block 26490667. The second command replays the pinned
 observation after its inputs have been cached.
+
+For the window ending at block 26527847, only the “One second later” row
+uses the candle that opened at 11:39:11 UTC on 2026-11-30. The old reader
+could have saved an interim price if it fetched that candle before 11:39:12.
+The published totals do not record the fetch time, and the original price
+pages are unavailable for replay. The effect on that row is unknown.
+There are also no response headers to show whether this run encountered
+a dated `Retry-After` on a 429. That header can extend the wait before
+the reader repeats the same request.
 
 Regenerate the figure with `python3 lessons/12-lvr-by-the-book/figures.py`.

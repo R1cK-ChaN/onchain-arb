@@ -6,6 +6,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 FIRST_BLOCK, LAST_BLOCK = 26_527_348, 26_527_847
@@ -23,25 +24,37 @@ SWAP = "0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822"  # P
 MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11"  # PF-22
 
 
+def retry_delay(header, attempt):
+    delay = 2 ** (attempt + 1)
+    if header:
+        try:
+            seconds = int(header)
+        except ValueError:
+            try:
+                seconds = parsedate_to_datetime(header).timestamp() - time.time()
+            except (ValueError, TypeError, OverflowError):
+                return delay
+        delay = max(delay, seconds)
+    return delay
+
+
 def read_url(url, payload=None):
     body = None if payload is None else json.dumps(payload).encode()
     headers = {"Content-Type": "application/json", "User-Agent": "onchain-arb-lesson"}
     request = urllib.request.Request(url, data=body, headers=headers)
     for attempt in range(6):
-        delay = 2 ** (attempt + 1)
+        retry_after = None
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
                 return response.read()
         except urllib.error.HTTPError as error:
             if (error.code != 429 and error.code < 500) or attempt == 5:
                 raise RuntimeError(f"HTTP {error.code} reading {url}") from error
-            retry_after = error.headers.get("Retry-After", "")
-            if retry_after.isdigit():
-                delay = max(delay, int(retry_after))
+            retry_after = error.headers.get("Retry-After")
         except (urllib.error.URLError, TimeoutError, http.client.HTTPException) as error:
             if attempt == 5:
                 raise RuntimeError(f"could not read {url}: {error}") from error
-        time.sleep(delay)
+        time.sleep(retry_delay(retry_after, attempt))
 
 
 def cached(name, offline, fetch, *args):
@@ -159,6 +172,8 @@ def chain_rows(first, last):
 
 def price_page(first, last):
     """Get consecutive ETHUSDC one-second closes in micro-USDC per ETH (PF-19, PF-84)."""
+    if last + 1 > time.time():
+        raise ValueError(f"the Binance candle for second {last} is still open")
     url = (
         f"{BINANCE}?symbol=ETHUSDC&interval=1s&startTime={first * 1000}"
         f"&endTime={last * 1000 + 999}&limit=1000"
@@ -201,6 +216,7 @@ def load_window(first_block=FIRST_BLOCK, last_block=LAST_BLOCK, *, offline=False
     end = timestamps[last_block]
     for first in range(timestamps[parent] - 1, end + 1, 1000):
         last = min(first + 999, end)
-        page = cached(f"ethusdc-1s-{first}-{last}", offline, price_page, first, last)
+        # Older cache files could contain an interim price for the last second.
+        page = cached(f"ethusdc-1s-closed-{first}-{last}", offline, price_page, first, last)
         prices.update(enumerate(page, first))
     return tuple(initial), timestamps, syncs, prices
