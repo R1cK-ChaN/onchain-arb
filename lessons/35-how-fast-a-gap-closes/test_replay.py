@@ -1,0 +1,149 @@
+"""Replay hand-made Ethereum logs, including gaps hidden at block end."""
+
+from itertools import product
+import unittest
+
+from replay import (
+    SUSHI, UNI, SWAP_TOPIC, SYNC_TOPIC, WETH,
+    amount_out, best_trade, direction, replay_window,
+)
+
+
+def address(number):
+    return f"0x{number:040x}"
+
+
+def pool(venue, symbol="USDC", weth_is_first=False, initial=(1000, 1000), final=(1000, 1000)):
+    tokens = (WETH, address(10)) if weth_is_first else (address(10), WETH)
+    return {"venue": venue, "symbol": symbol, "token0": tokens[0], "token1": tokens[1],
+            "initial": initial, "final": final}
+
+
+def log(pool_address, block, tx, index, topic, values):
+    topics = [topic]
+    if topic == SWAP_TOPIC:
+        topics += ["0x" + "00" * 32] * 2
+    return {
+        "blockNumber": hex(block), "transactionIndex": hex(tx), "logIndex": hex(index),
+        "transactionHash": f"0x{block * 1000 + tx:064x}", "address": pool_address,
+        "topics": topics, "data": "0x" + "".join(f"{v:064x}" for v in values),
+    }
+
+
+def window(logs, **kwargs):
+    return {
+        "first": 11, "last": 15, "logs": logs,
+        "pools": {address(1): pool(UNI, **kwargs), address(2): pool(SUSHI)},
+    }
+
+
+class ReplayTest(unittest.TestCase):
+    def test_two_pool_swaps_update_reserves_once_in_block_log_order(self):
+        # Both pools receive 100 countertokens and pay out 90 WETH.
+        logs = [
+            log(address(1), 12, 3, 20, SYNC_TOPIC, (1100, 910)),
+            log(address(1), 12, 3, 21, SWAP_TOPIC, (100, 0, 0, 90)),
+            log(address(2), 12, 8, 52, SYNC_TOPIC, (1100, 910)),
+            log(address(2), 12, 8, 53, SWAP_TOPIC, (100, 0, 0, 90)),
+        ]
+        sample = window(list(reversed(logs)), final=(1100, 910))
+        sample["pools"][address(2)]["final"] = (1100, 910)
+        episode, = replay_window(sample)
+        opening, closing = episode["opening"], episode["closing"]
+        self.assertEqual((opening["tx_index"], closing["tx_index"]), (3, 8))
+        self.assertEqual(closing["log_index"] - opening["log_index"], 32)
+        self.assertEqual((opening["trigger"], closing["swap_weth_delta"]), ("swap", -90))
+        self.assertEqual((opening["swap_countertoken_delta"], closing["swap_countertoken_delta"]),
+                         (100, 100))
+        self.assertEqual(episode["direction"], UNI)
+        self.assertEqual(episode["opening_state"], {UNI: (910, 1100), SUSHI: (1000, 1000)})
+        self.assertEqual(episode["block_ends_outside"], 0)
+        self.assertGreater(episode["gain_wei"], 0)
+
+    def test_flip_stays_outside_until_one_sync_reaches_band(self):
+        logs = [
+            log(address(1), 11, 0, 10, SYNC_TOPIC, (1100, 1000)),
+            log(address(1), 12, 4, 29, SYNC_TOPIC, (900, 1000)),
+            log(address(1), 15, 0, 10, SYNC_TOPIC, (1000, 1000)),
+        ]
+        row, = replay_window(window(logs))
+        self.assertEqual((row["direction"], row["flips"], row["block_ends_outside"]),
+                         (UNI, 1, 4))
+        self.assertEqual(row["opening"]["trigger"], "other_sync")
+        self.assertIsNone(row["closing"]["swap_weth_delta"])
+        self.assertIsNone(row["closing"]["swap_countertoken_delta"])
+
+    def test_parent_is_left_censored_and_final_opening_is_right_censored(self):
+        logs = [
+            log(address(1), 11, 1, 9, SYNC_TOPIC, (1000, 1000)),
+            log(address(1), 15, 2, 8, SYNC_TOPIC, (850, 1000)),
+        ]
+        inherited, observed = replay_window(
+            window(logs, initial=(800, 1000), final=(850, 1000))
+        )
+        self.assertIsNone(inherited["opening"])
+        self.assertIsNone(inherited["gain_wei"])
+        self.assertEqual(inherited["block_ends_outside"], 0)
+        self.assertIsNone(observed["closing"])
+        self.assertEqual((observed["direction"], observed["block_ends_outside"]), (SUSHI, 1))
+
+    def test_pairs_are_independent_and_weth_can_be_token0(self):
+        logs = [
+            log(address(3), 12, 2, 8, SYNC_TOPIC, (1100, 910)),
+            log(address(3), 12, 2, 9, SWAP_TOPIC, (100, 0, 0, 90)),
+            log(address(3), 12, 2, 21, SYNC_TOPIC, (1000, 1000)),
+            log(address(1), 12, 2, 27, SYNC_TOPIC, (910, 1100)),
+        ]
+        sample = window(logs, final=(910, 1100))
+        sample["pools"].update({
+            address(3): pool(UNI, "USDT", weth_is_first=True),
+            address(4): pool(SUSHI, "USDT", weth_is_first=True),
+        })
+        usdc, usdt = sorted(replay_window(sample), key=lambda r: r["symbol"])
+        self.assertIsNone(usdc["closing"])
+        self.assertEqual(usdt["opening"]["swap_weth_delta"], 100)
+        self.assertEqual(usdt["opening"]["tx_hash"], usdt["closing"]["tx_hash"])
+
+    def test_no_log_can_leave_a_left_censored_episode_open(self):
+        row, = replay_window(window([], initial=(700, 1000), final=(700, 1000)))
+        self.assertIsNone(row["opening"])
+        self.assertIsNone(row["closing"])
+        self.assertEqual(row["block_ends_outside"], 5)
+
+    def test_rejects_missing_or_mismatched_data(self):
+        with self.assertRaisesRegex(ValueError, "end state"):
+            replay_window(window([], final=(600, 1000)))
+        sync = log(address(1), 12, 2, 17, SYNC_TOPIC, (1000, 1000))
+        for position, tx, pool_number in [(18, 4, 1), (21, 2, 1), (18, 2, 2)]:
+            swap = log(address(pool_number), 12, tx, position, SWAP_TOPIC, (100, 0, 0, 90))
+            with self.assertRaisesRegex(ValueError, "preceding Sync"):
+                replay_window(window([sync, swap]))
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            replay_window(window([sync, sync]))
+        swap = log(address(1), 12, 2, 18, SWAP_TOPIC, (100, 0, 0, 90))
+        with self.assertRaisesRegex(ValueError, "Swap amounts"):
+            replay_window(window([sync, swap]))
+
+
+class SizingTest(unittest.TestCase):
+    def test_strict_fee_band_and_positive_rate_that_rounds_to_zero(self):
+        equal = {UNI: (1000**2, 997**2), SUSHI: (1000, 1000)}
+        self.assertIsNone(direction(equal))
+        self.assertIsNone(direction({UNI: equal[SUSHI], SUSHI: equal[UNI]}))
+        self.assertEqual(direction({UNI: (5, 6), SUSHI: (5, 5)}), UNI)
+        self.assertEqual(best_trade(5, 6, 5, 5), (0, 0))
+
+    def test_sizing_matches_all_inputs_for_small_pools(self):
+        for reserves in product((2, 7, 15, 31), repeat=4):
+            i, j, k, m = reserves
+            def gross(size):
+                return amount_out(amount_out(size, i, j), k, m) - size
+
+            size, gain = best_trade(*reserves)
+            with self.subTest(reserves=reserves):
+                self.assertEqual(gain, max(map(gross, range(m))))
+                self.assertEqual(gross(size), gain)
+
+
+if __name__ == "__main__":
+    unittest.main()
