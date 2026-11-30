@@ -75,12 +75,13 @@ def report(snapshot, max_hops, show_trades):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--block", type=int, help="use this block (default: latest finalized block)")
+    parser.add_argument("--rpc-url", help="free Ethereum RPC endpoint (default: RPC_URL or PublicNode)")
     parser.add_argument("--max-hops", type=int, help="cap only the simple-cycle benchmarks")
     parser.add_argument("--show-trades", action="store_true", help="print the ordered integer swaps")
     args = parser.parse_args()
     if args.max_hops is not None and args.max_hops < 2:
         parser.error("--max-hops must be at least two")
-    report(load_snapshot(args.block), args.max_hops, args.show_trades)
+    report(load_snapshot(args.block, rpc_url=args.rpc_url), args.max_hops, args.show_trades)
 
 
 if __name__ == "__main__":

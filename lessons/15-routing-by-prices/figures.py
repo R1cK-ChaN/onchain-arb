@@ -2,14 +2,14 @@ from math import log10
 from pathlib import Path
 
 
-# README.md, "Observed at block 26527474". The three integer gains in the
+# README.md, "Observed at block 26527857". The three integer gains in the
 # method table are expressed here in wei. The text gives the rounded-up bound.
-BLOCK = 26_527_474
-UPPER_WEI = 43_582_551_673_970
+BLOCK = 26_527_857
+UPPER_WEI = 49_718_122_231_895
 ROUTE_GAINS_WEI = (
     ("Best single cycle", 24_954_763_287_748),
-    ("Greedy cycles", 43_366_379_801_771),
-    ("Joint integer replay", 43_582_551_672_504),
+    ("Greedy cycles", 49_214_309_616_019),
+    ("Joint integer replay", 49_718_122_220_865),
 )
 
 
@@ -19,7 +19,7 @@ def shortfall_position(wei):
 
 
 def route_shortfalls():
-    title = "Joint routing came closest"
+    title = "Shortfalls from the upper bound"
     parts = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="360" height="267" viewBox="0 0 360 267"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
   <title id="title">{title}</title>
@@ -29,7 +29,7 @@ def route_shortfalls():
   </style>
   <text x="12" y="26" font-size="21" font-weight="bold">{title}</text>
   <text x="12" y="49">Before gas at block {BLOCK:,}</text>
-  <text x="12" y="70">Shared upper bound: {UPPER_WEI:,} wei</text>"""]
+  <text x="12" y="70">Upper bound of {UPPER_WEI:,} wei</text>"""]
 
     for row, (route, gain) in enumerate(ROUTE_GAINS_WEI):
         y = 112 + row * 46

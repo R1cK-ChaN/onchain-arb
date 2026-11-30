@@ -3,8 +3,9 @@
 import unittest
 from decimal import Decimal, localcontext
 from fractions import Fraction
-from math import isqrt
+from math import ceil, isqrt
 
+from baselines import MAX_RESERVE
 from prices import best_trade, solve, upper_wei
 from replay import integer_route
 
@@ -39,6 +40,20 @@ class PricesTest(unittest.TestCase):
         solution = solve([pair], "A")
         self.assertEqual(solution.trades, [])
         self.assertEqual(solution.upper, 0)
+
+    def test_full_and_nearly_full_reserves_bound_each_pool_at_trial_prices(self):
+        prices = {"A": Decimal(1), "B": Decimal(9)}
+        for capacity in (0, 1, 8):
+            x, y = MAX_RESERVE - capacity, MAX_RESERVE // 3
+            marked = 9 * Fraction(997 * y * capacity, 1000 * x + 997 * capacity) - capacity
+            for pair in (pool("ab", "A", "B", x, y), pool("ba", "B", "A", y, x)):
+                with self.subTest(capacity=capacity, token0=pair["token0"]):
+                    self.assertEqual(upper_wei([pair], prices), ceil(marked))
+                    trade = best_trade(pair, prices)
+                    if capacity:
+                        self.assertEqual((trade.token_in, trade.amount_in), ("A", capacity))
+                    else:
+                        self.assertIsNone(trade)
 
     def test_lesson_one_two_pool_input_and_profit_with_mixed_decimals(self):
         # The fee-adjusted 2,000 vs 2,040 USDC gap in lesson 1's fixture.

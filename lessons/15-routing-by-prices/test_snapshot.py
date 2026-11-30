@@ -1,10 +1,13 @@
 import io
+import json
+import os
 import tempfile
 import unittest
 import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
+import routing
 import snapshot
 from snapshot import MONTH, WETH, filter_pools, load_snapshot
 
@@ -41,6 +44,37 @@ class FilterTests(unittest.TestCase):
 
 
 class SnapshotTests(unittest.TestCase):
+    def test_rpc_url_for_pinned_factory_read(self):
+        endpoint = "https://eth.drpc.org"
+        block = 26527474
+        result = "0x" + "".join(snapshot.word(n) for n in (32, 1, 32, 1, 64, 32, 4843))
+
+        def respond(request, timeout):
+            if request.full_url != endpoint:
+                raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, None)
+            body = json.loads(request.data)
+            self.assertEqual(body["method"], "eth_call")
+            self.assertEqual(body["params"][0]["to"], snapshot.MULTICALL3)
+            self.assertEqual(body["params"][1], hex(block))
+            return io.BytesIO(json.dumps({"result": result}).encode())
+
+        calls = [(snapshot.SUSHISWAP_FACTORY, snapshot.ALL_PAIRS_LENGTH)]
+        with patch.dict(os.environ, RPC_URL=endpoint), patch("time.sleep"), \
+                patch("urllib.request.urlopen", side_effect=respond):
+            count, = snapshot.Rpc().eth_calls(calls, block)
+        self.assertEqual(int(count, 16), 4843)
+
+    def test_cli_rpc_url_overrides_environment(self):
+        endpoint = "https://rpc.example.org"
+        # Stop at the first header request. No snapshot or live network is needed.
+        failure = urllib.error.HTTPError(endpoint, 403, "Forbidden", {}, None)
+        with patch.dict(os.environ, RPC_URL="https://other.example.org"), \
+                patch("sys.argv", ["routing.py", "--rpc-url", endpoint]), \
+                patch("urllib.request.urlopen", side_effect=failure) as request:
+            with self.assertRaises(urllib.error.HTTPError):
+                routing.main()
+        self.assertEqual(request.call_args.args[0].full_url, endpoint)
+
     def test_truncated_multicall_cannot_change_factory_count(self):
         # One successful allPairsLength() call returns the ABI word for 4,843.
         words = (32, 1, 32, 1, 64, 32, 4843)
@@ -61,7 +95,7 @@ class SnapshotTests(unittest.TestCase):
             call.assert_called_once()
 
     def test_http_429_respects_retry_after(self):
-        error = urllib.error.HTTPError(snapshot.RPC_URL, 429, "rate limit", {"Retry-After": "7"}, None)
+        error = urllib.error.HTTPError(snapshot.DEFAULT_RPC_URL, 429, "rate limit", {"Retry-After": "7"}, None)
         reply = io.BytesIO(b'{"jsonrpc":"2.0","id":1,"result":"0x17"}')
         with patch("urllib.request.urlopen", side_effect=[error, reply]) as request, \
                 patch("time.sleep") as sleep:

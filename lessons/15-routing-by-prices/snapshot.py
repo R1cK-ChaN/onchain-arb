@@ -1,13 +1,14 @@
 """Read lesson 11's pool universe at one Ethereum block and screen for depth."""
 
 import json
+import os
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-RPC_URL = "https://ethereum-rpc.publicnode.com"
+DEFAULT_RPC_URL = "https://ethereum-rpc.publicnode.com"
 DATA_DIR = Path(__file__).resolve().parent / "data"
 
 # PF-1, PF-2, PF-21 and PF-22.
@@ -29,10 +30,13 @@ CALLS_PER_REQUEST = 300
 
 
 class Rpc:
+    def __init__(self, url=None):
+        self.url = url or os.environ.get("RPC_URL") or DEFAULT_RPC_URL
+
     def call(self, method, params):
         body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
         request = urllib.request.Request(
-            RPC_URL,
+            self.url,
             data=json.dumps(body).encode(),
             headers={"Content-Type": "application/json", "User-Agent": "lesson-script"},
         )
@@ -171,9 +175,9 @@ def read_pools(rpc, block):
     return count, listed
 
 
-def load_snapshot(block=None, data_dir=DATA_DIR):
+def load_snapshot(block=None, data_dir=DATA_DIR, rpc_url=None):
     """Use a pinned local copy, or read once and cache the completed snapshot."""
-    rpc = Rpc()
+    rpc = Rpc(rpc_url)
     if block is None:
         finalized = rpc.call("eth_getBlockByNumber", ["finalized", False])
         block = int(finalized["number"], 16)

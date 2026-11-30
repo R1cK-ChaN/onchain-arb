@@ -34,18 +34,20 @@ def quote(pool, token_in, amount):
     return Swap(pool["address"], token_in, token_out, amount, amount_out(amount, x, y))
 
 
-def buy_at_least(pool, token_out, target):
+def buy_at_least(pool, token_out, target, *, partial=False):
     if pool["token0"] == token_out:
         token_in, x, y = pool["token1"], pool["r1"], pool["r0"]
     else:
         token_in, x, y = pool["token0"], pool["r0"], pool["r1"]
+    if partial:
+        target = min(target, amount_out(MAX_RESERVE - x, x, y))
     amount = min_input([(x, y)], target)
     if amount is None:
         raise ReserveLimit(f'rounded output reaches the reserve in {pool["address"]}')
     return quote(pool, token_in, amount)
 
 
-def round_trades(pools, solution, base):
+def round_trades(pools, solution, base, divisor=0):
     """Balance integer trades on a tree of active pools rooted at the base.
 
     Each non-tree trade fixes one independent size. Round its more valuable
@@ -69,6 +71,9 @@ def round_trades(pools, solution, base):
     swaps = []
     net = Counter()
 
+    def rounding(size):
+        return int(size) // divisor if divisor else round(size)
+
     def add(swap):
         if swap.amount_out > 0:
             swaps.append(swap)
@@ -81,15 +86,16 @@ def round_trades(pools, solution, base):
             continue
         pool = by_address[trade.pool]
         if solution.prices[trade.token_out] > solution.prices[trade.token_in]:
-            add(buy_at_least(pool, trade.token_out, round(trade.amount_out)))
+            add(buy_at_least(pool, trade.token_out, rounding(trade.amount_out), partial=True))
         else:
-            add(quote(pool, trade.token_in, round(trade.amount_in)))
+            add(quote(pool, trade.token_in, rounding(trade.amount_in)))
     for token in reversed(parent):
         if token == base:
             continue
         pool = by_address[parent[token]]
         if net[token] > 0:
-            add(quote(pool, token, net[token]))
+            reserve = pool["r0"] if token == pool["token0"] else pool["r1"]
+            add(quote(pool, token, min(net[token], MAX_RESERVE - reserve)))
         elif net[token] < 0:
             add(buy_at_least(pool, token, -net[token]))
     if any(value < 0 for token, value in net.items() if token != base):
@@ -142,14 +148,24 @@ def replay(pools, ordered, upfront):
 
 
 def integer_route(pools, solution, base):
-    try:
-        swaps = round_trades(pools, solution, base)
-    except ReserveLimit as error:
-        return [], {}, Counter(), f"No trades selected because the {error}"
+    # A rounded non-tree target may ask a tree pool to deliver one unit
+    # more than fits. Retry with whole units rounded down, then smaller sizes.
+    # Once all non-tree sizes round to zero, every tree balance is zero too.
+    divisor = 0
+    while True:
+        try:
+            swaps = round_trades(pools, solution, base, divisor)
+            break
+        except ReserveLimit:
+            divisor = max(1, 2 * divisor)
     ordered, upfront, expected = funding_order(swaps, base)
     net = replay(pools, ordered, upfront)
     if net != expected or any(value < 0 for token, value in net.items() if token != base):
         raise ArithmeticError("integer replay did not settle the planned balances")
     if net[base] < 0:
         return [], {}, Counter(), f"No trades selected because rounding loses {-net[base]} raw base units"
-    return ordered, upfront, net, None
+    note = None
+    if divisor:
+        note = (f"Rounded non-tree sizes down at 1/{divisor} scale to fit reserve capacity."
+                if swaps else "No trades fit after rounding within reserve capacity.")
+    return ordered, upfront, net, note
