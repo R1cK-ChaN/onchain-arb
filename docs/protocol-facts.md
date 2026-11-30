@@ -392,6 +392,8 @@ top-level value debits and credits the same balance.
 - **Source:** [EIP-658, receipt status](https://eips.ethereum.org/EIPS/eip-658),
   [EIP-140, rollback](https://eips.ethereum.org/EIPS/eip-140),
   [Geth, `Transfer`](https://github.com/ethereum/go-ethereum/blob/v1.15.11/core/evm.go).
+- **Checked:** 2026-11-30
+
 ### PF-137
 
 Before an EIP-1559 transaction executes, the sender must have enough ETH for
