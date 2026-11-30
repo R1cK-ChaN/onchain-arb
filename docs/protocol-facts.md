@@ -1444,7 +1444,9 @@ Uniswap V2 and Aerodrome classic pairs emit `Swap` with four unsigned
 amounts in the data, in the order token0 in, token1 in, token0 out,
 token1 out. The recipient appears last in the Uniswap event signature and
 second in Aerodrome's, so the first topics differ. On a simple swap,
-the nonzero input and output identify the direction.
+the nonzero input and output identify the direction. A Uniswap V2 swap
+can also have both inputs positive if it passes the pair's balance checks
+(PF-150).
 
 Uniswap V3, Solidly V3 and Aerodrome Slipstream use the same `Swap`
 event signature.
@@ -1453,15 +1455,20 @@ and token1. A positive change is input to the pool and a negative change
 is output from the pool. PancakeSwap V3 uses the same five data words
 followed by the protocol fees in token0 and token1, giving a distinct
 seven-word `Swap` event. The pool's `token0()` and `token1()` identify
-the assets on each leg.
+the assets on each leg. Slipstream and PancakeSwap V3 include the swap
+fee in the input owed to the pool. Their settlement transfers already
+reflect this fee.
 
 In V4 the manager emits `Swap` with an indexed pool ID and sender.
 Its two signed amounts are from the caller's perspective. For the swap,
 a negative amount is owed to the manager and a positive amount is due
 to the caller. The event precedes the `afterSwap` hook, which can change
-the caller's final settlement. The event omits the token addresses. An
-ERC-20 `Transfer` log identifies its token by the emitting address and
-records the sender, recipient and raw amount.
+the caller's final settlement. The event omits the token addresses.
+
+ERC-20 and ERC-721 share the `Transfer(address,address,uint256)` signature.
+Both logs identify the token contract by its emitting address and index the
+sender and recipient. ERC-20 puts the amount in one 32-byte data word.
+ERC-721 puts the token ID in a fourth topic and leaves the data empty.
 
 See also PF-60, PF-68, PF-74, PF-75, PF-80, PF-125, PF-150.
 - **Source:** [Uniswap V2 pair interface](https://github.com/Uniswap/v2-core/blob/master/contracts/interfaces/IUniswapV2Pair.sol),
@@ -1473,7 +1480,11 @@ See also PF-60, PF-68, PF-74, PF-75, PF-80, PF-125, PF-150.
   [Uniswap V4 pool events](https://github.com/Uniswap/v4-core/blob/main/src/interfaces/IPoolManager.sol),
   [PoolManager implementation](https://github.com/Uniswap/v4-core/blob/main/src/PoolManager.sol),
   [V4 balance deltas](https://developers.uniswap.org/docs/protocols/v4/guides/flash-accounting),
-  [ERC-20 Transfer](https://eips.ethereum.org/EIPS/eip-20#transfer-1).
+  [Slipstream swap accounting](https://github.com/aerodrome-finance/slipstream/blob/main/contracts/core/CLPool.sol#L679-L695),
+  [PancakeSwap V3 swap accounting](https://github.com/pancakeswap/pancake-v3-contracts/blob/main/projects/v3-core/contracts/PancakeV3Pool.sol#L630-L646),
+  [ERC-20 Transfer](https://eips.ethereum.org/EIPS/eip-20#transfer-1),
+  [ERC-721 Transfer](https://eips.ethereum.org/EIPS/eip-721#specification),
+  [Solidity event encoding](https://docs.soliditylang.org/en/latest/abi-spec.html#events).
 - **Checked:** 2026-11-30
 
 ### PF-181
