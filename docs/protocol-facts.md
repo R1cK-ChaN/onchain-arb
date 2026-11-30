@@ -1215,6 +1215,26 @@ its limit, the quoter rejects the zero-delta callback.
   and [QuoterV2 callback](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/lens/QuoterV2.sol#L40-L83).
 - **Checked:** 2026-11-30
 
+### PF-236
+
+Since EIP-4844, the block header's `blobGasUsed` is the sum of the blob gas
+used by its transactions. The execution RPC reports each blob transaction's contribution
+in the receipt's `blobGasUsed`. These gas totals can be compared before
+using the receipts to calculate burn under PF-6.
+
+- **Source:** [EIP-4844 execution-layer validation](https://eips.ethereum.org/EIPS/eip-4844#execution-layer-validation)
+  and [Ethereum Execution APIs, receipt fields](https://ethereum.github.io/execution-apis/api/methods/eth_getTransactionReceipt/).
+- **Checked:** 2026-11-30
+
+### PF-237
+
+When no extra data is configured, Geth v1.17.3 RLP-encodes a list containing
+the packed client version, the string `geth`, the Go runtime version and
+the operating system. It discards extra data that exceeds the size limit.
+
+- **Source:** [Geth v1.17.3, `makeExtraData`](https://github.com/ethereum/go-ethereum/blob/v1.17.3/eth/backend.go#L375-L389).
+- **Checked:** 2026-11-30
+
 ## Polymarket
 
 These entries are about Polymarket, whose order book is kept off-chain by an
