@@ -136,6 +136,13 @@ class ObservationTest(unittest.TestCase):
 
 
 class TopOfBookTest(unittest.TestCase):
+    def test_best_quote_requires_positive_size(self):
+        book = {
+            "bids": [{"price": "0.70", "size": "0"}],
+            "asks": [{"price": "0.30", "size": "0"}, {"price": "0.60", "size": "100"}],
+        }
+        self.assertEqual(top_of_book(book), {"bid": None, "ask": (600_000, 100_000_000)})
+
     def test_best_prices_and_sizes_in_the_guide_order(self):
         book = {
             "bids": [{"price": "0.37", "size": "500"}, {"price": "0.38", "size": "120.5"}],
@@ -284,6 +291,19 @@ class SelectionTest(unittest.TestCase):
 
 
 class CompleteSetTest(unittest.TestCase):
+    def test_trading_flags_require_explicit_booleans(self):
+        flags = {"active": True, "acceptingOrders": True, "enableOrderBook": True}
+        for row in (
+            flags,
+            market(closed=0),
+            market(active=1),
+            market(accepting="true"),
+            market(enableOrderBook="false"),
+        ):
+            with self.subTest(row=row):
+                self.assertFalse(is_tradable(row))
+                self.assertFalse(is_complete({"negRiskAugmented": False, "markets": [market(), row]}))
+
     def test_missing_augmentation_flag_cannot_establish_completeness(self):
         self.assertFalse(is_complete({"markets": [market(), market()]}))
 
@@ -355,14 +375,25 @@ class HelpersTest(unittest.TestCase):
             to_micro("0.049999999999999999999999999999999999")
         self.assertEqual(to_micro("0.050000000000000000000000000000000000"), 50_000)
 
-    def test_429_waits_before_retrying(self):
+    def test_429_honors_retry_after(self):
         url = "https://example.invalid/books"
-        limited = HTTPError(url, 429, "rate limited", {"Retry-After": "9"}, None)
-        response = io.BytesIO(b"[]")
-        response.headers = {}
-        with patch("urllib.request.urlopen", side_effect=[limited, response]), patch("time.sleep") as wait:
-            self.assertEqual(fetch_json(url, []), [])
-        wait.assert_called_once_with(9)
+        for header, delay in (
+            ("120", 120),
+            ("Thu, 01 Jan 1970 00:02:00 GMT", 120),
+            ("Thu, 01 Jan 1970 00:00:01 GMT", 2),
+            ("invalid", 2),
+        ):
+            with self.subTest(header=header):
+                limited = HTTPError(url, 429, "rate limited", {"Retry-After": header}, None)
+                response = io.BytesIO(b"[]")
+                response.headers = {}
+                with (
+                    patch("urllib.request.urlopen", side_effect=[limited, response]),
+                    patch("time.time", return_value=0),
+                    patch("time.sleep") as wait,
+                ):
+                    self.assertEqual(fetch_json(url, []), [])
+                wait.assert_called_once_with(delay)
 
     def test_taker_fee_matches_the_published_table(self):
         self.assertEqual(taker_fee(to_micro("100"), to_micro("0.50"), to_micro("0.05")), 1_250_000)

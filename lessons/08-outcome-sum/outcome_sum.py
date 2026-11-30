@@ -25,6 +25,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 GAMMA_URL = "https://gamma-api.polymarket.com"
@@ -58,12 +59,15 @@ def taker_fee(shares, price, rate):
 
 
 def top_of_book(book):
-    """Best bid and best ask as (price, size), or None for an empty side. PF-14."""
+    """Best positive-size bid and ask as (price, size), or None per empty side. PF-14."""
 
     def best(side, select):
-        if not book or not book[side]:
+        if not book:
             return None
-        level = select(book[side], key=lambda row: to_micro(row["price"]))
+        levels = (row for row in book[side] if to_micro(row["size"]) > 0)
+        level = select(levels, key=lambda row: to_micro(row["price"]), default=None)
+        if level is None:
+            return None
         return to_micro(level["price"]), to_micro(level["size"])
 
     return {"bid": best("bids", max), "ask": best("asks", min)}
@@ -111,11 +115,11 @@ def measure_event(legs, complete):
 
 
 def is_tradable(market):
-    return bool(
-        market.get("active")
-        and not market.get("closed")
-        and market.get("acceptingOrders")
-        and market.get("enableOrderBook")
+    return (
+        market.get("active") is True
+        and market.get("closed") is False
+        and market.get("acceptingOrders") is True
+        and market.get("enableOrderBook") is True
     )
 
 
@@ -173,6 +177,20 @@ def quantile(values, q):
     return ordered[max(rank, 1) - 1]
 
 
+def retry_delay(header, attempt):
+    delay = 2 ** (attempt + 1)
+    if header:
+        try:
+            seconds = int(header)
+        except ValueError:
+            try:
+                seconds = parsedate_to_datetime(header).timestamp() - time.time()
+            except (ValueError, TypeError, OverflowError):
+                seconds = 0
+        delay = max(delay, seconds)
+    return delay
+
+
 def fetch_json(url, payload=None, cache_file=None):
     body = None if payload is None else json.dumps(payload).encode()
     request = urllib.request.Request(
@@ -185,7 +203,6 @@ def fetch_json(url, payload=None, cache_file=None):
         },
     )
     for attempt in range(4):
-        delay = 2 ** (attempt + 1)
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
                 raw = response.read()
@@ -196,15 +213,14 @@ def fetch_json(url, payload=None, cache_file=None):
                         saved.write(raw)
                 return json.loads(raw, parse_float=Decimal)
         except (urllib.error.URLError, TimeoutError) as error:
+            retry_after = None
             if isinstance(error, urllib.error.HTTPError):
                 if 400 <= error.code < 500 and error.code != 429:
                     raise
-                retry_after = error.headers.get("Retry-After", "")
-                if retry_after.isdigit():
-                    delay = max(delay, int(retry_after))
+                retry_after = error.headers.get("Retry-After")
             if attempt == 3:
                 raise RuntimeError(f"{url} failed: {error}") from None
-            time.sleep(delay)
+            time.sleep(retry_delay(retry_after, attempt))
 
 
 def fee_rate(market):

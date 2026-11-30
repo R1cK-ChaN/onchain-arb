@@ -18,8 +18,8 @@ the lesson's `data/` directory. It uses public data and places no orders.
 ## What it does
 
 1. Read the first 50 open events ordered by 24-hour volume. Take up to 15
-   eligible negative-risk events. A market passes the trading filter if it is
-   active and open, accepts orders and has its order book enabled (PF-18).
+   eligible negative-risk events. The trading filter requires `closed` to be
+   `false` and `active`, `acceptingOrders` and `enableOrderBook` to be `true` (PF-18).
    A market flagged `negRiskOther` can pass all four checks.
    PF-17 advises trading named outcomes. Skip an event with fewer than two
    selected outcomes. Every listed market must belong to the event's
@@ -29,10 +29,10 @@ the lesson's `data/` directory. It uses public data and places no orders.
    Each selected market must have fees explicitly disabled or an enabled
    schedule with exponent 1 and a nonnegative rate in exact millionths.
    Keep the selected outcomes and rates fixed for the window.
-2. Request the selected YES books in batches of up to 500 (PF-14). Use the
-   highest bid and lowest ask with the sizes at those prices. If any selected
-   book is missing or lacks a nonempty state hash, exclude the event poll
-   from both price sums. A pinned book with no bids contributes zero.
+2. Request the selected YES books in batches of up to 500 (PF-14). Use only
+   levels with positive size when choosing the highest bid and lowest ask.
+   If any selected book is missing or lacks a nonempty state hash, exclude
+   the event poll from both price sums. A pinned book with no bids contributes zero.
 3. **Sell at the bids.** Model a split and a fee-free conversion (PF-17,
    PF-40). Price up to 100 sets, limited by the smallest size at a quoted
    bid. Subtract the split cost and each sold leg's modeled taker fee from
@@ -115,14 +115,22 @@ the YES shares on the converted legs.
   fees and leaves 0.00002 pUSD. Rounding each to the nearest fee step gives
   0.00500 USDC in fees and breaks even under the same valuation.
 - Selling at the NBA bids would leave YES shares in 6 outcomes unsold. Their
-  eventual payout is separate from the quoted cash. The summary reports
-  the smallest quoted size. The cached books retain each token ID and the
-  size at each price, so the limiting outcome can be traced.
+  eventual payout is separate from the quoted cash. Identifying the outcome
+  with the smallest quoted bid size requires the raw books.
 - A complete set held to resolution pays 1 pUSD per set whichever outcome
   wins (PF-17). For an incomplete basket, named asks totaling 0.80 pUSD
   quote only those shares. The 0.20 difference supplies no quote for “Other”.
 
 ## What this lesson cannot tell
+
+The raw books and Gamma listing for 2026-11-30, 12:05:44–12:06:45 UTC,
+were unavailable for replay. In all 30 NBA polls above 1, every bid used
+covered 100 sets, ruling out a zero-size bid in those sale calculations.
+The summary omits the sizes of the other bids and all asks, as well as the
+trading flags for individual markets. It cannot show whether a zero-size
+level affected another quote or a missing flag affected market selection
+or completeness. The script did not record 429 response headers, so we
+could not check whether honoring a date in `Retry-After` would have shifted a read.
 
 The books do not show whether every leg would fill together at the displayed
 price and size. The calculation omits gas, order-size rules, deeper levels
