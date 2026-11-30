@@ -1,27 +1,28 @@
+from decimal import Decimal
 from pathlib import Path
+from statistics import median
 
 
-# README.md, "Observed": included Base blocks and gross gain per matched receipt.
-FIRST_BLOCK = 64_234_373
-LAST_BLOCK = 64_234_672
-USDC_GAINS = (
-    (64_234_472, "0.004957"),
-    (64_234_559, "0.002432"),
-    (64_234_649, "0.006522"),
+# README.md, "Observed": Base block, position, WETH gain and total fee (wei).
+WETH_ROUTES = (
+    (64_255_515, 116, 1_259_063_567_865, 1_204_369_596_141),
+    (64_255_516, 17, 5_538_813_778_818, 3_924_428_207_501),
+    (64_255_543, 34, 16_587_963_125_775, 2_376_817_814_361),
+    (64_255_550, 9, 3_683_444_407_080, 3_246_423_540_715),
+    (64_255_550, 21, 1_193_565_254_288, 1_110_556_872_708),
+    (64_255_552, 34, 1_861_963_775_949, 1_567_493_539_532),
+    (64_255_671, 14, 17_567_677_177_311, 11_073_186_233_413),
+    (64_255_760, 104, 2_390_861_568_770, 2_250_044_567_179),
 )
-WETH_BLOCK = 64_234_473
-WETH_GAIN = "0.000002023264716533"
 
-# README.md, "Reading the result": WETH fee share on Base and the two
-# published rates in each window, measured from the preceding header.
-WETH_FEE_SHARE = "97.87%"
+# Parent-to-end windows from "Reading the result". Ethereum uses lesson 21 at 272b8b7.
 WINDOWS = (
-    ("Base", "11:14:10–11:15:10", 4),
+    ("Base", "12:24:32.2–12:25:32.2", 12),
     ("Ethereum", "10:14:23–10:24:23", 12),
 )
 RATES = (
-    ("Matches per minute", ("4.00", "1.20")),
-    ("Matches per block", ("0.01333", "0.24")),
+    ("Matches per minute", ("12.00", "1.20")),
+    ("Matches per block", ("0.04", "0.24")),
 )
 
 
@@ -36,36 +37,35 @@ def svg_header(title, description, height):
   <text x="12" y="26" font-size="21" font-weight="bold">{title}</text>"""
 
 
-def block_x(block):
-    return 16 + (block - FIRST_BLOCK) * 328 / (LAST_BLOCK - FIRST_BLOCK)
-
-
 def base_loops():
-    title = "Four loops in one Base minute"
+    title = "Fees on eight Base WETH loops"
     description = (
-        f"Each dot is a matched transaction in Base blocks {FIRST_BLOCK:,} to {LAST_BLOCK:,}. "
-        f"Three gained USDC. The loop in block {WETH_BLOCK:,} spent {WETH_FEE_SHARE} of its WETH gain on fees."
+        "Eight of the twelve matches in Base blocks 64,255,484 to 64,255,783 gained WETH. "
+        "The bars show the full transaction fee as a percentage of each loop's gross WETH gain."
     )
-    parts = [svg_header(title, description, 285), """
-  <text x="12" y="50">30 Nov 2026 · Each dot is one transaction.</text>
-  <text x="12" y="86" font-weight="bold">Gross gain (USDC)</text>
-  <path d="M16 123H344" stroke="currentColor" stroke-opacity=".45"/>"""]
-    for block, gain in USDC_GAINS:
-        x = block_x(block)
-        parts.append(f'  <text x="{x:.2f}" y="112" text-anchor="middle">{gain}</text>')
-        parts.append(f'  <circle cx="{x:.2f}" cy="123" r="5" fill="#168579"><title>Block {block:,}</title></circle>')
-
-    x = block_x(WETH_BLOCK)
+    parts = [svg_header(title, description, 396), """
+  <text x="12" y="51">30 Nov 2026 · Blocks 64,255,484–64,255,783</text>
+  <text x="12" y="75">The other four matches gained USDC.</text>
+  <text x="12" y="109" font-weight="bold">Block · position</text>
+  <text x="145" y="109" font-weight="bold">Fee / gross WETH gain</text>"""]
+    shares = []
+    for row, (block, position, gain, fee) in enumerate(WETH_ROUTES):
+        share = Decimal(100 * fee) / gain
+        shares.append(share)
+        y = 124 + 24 * row
+        parts.append(f'  <text x="12" y="{y + 11}">{block:,} · {position}</text>')
+        parts.append(f'  <rect x="145" y="{y}" width="140" height="12" fill="currentColor" opacity=".12"/>')
+        parts.append(f'  <rect x="145" y="{y}" width="{share * 140 / 100:.2f}" height="12" fill="#168579"/>')
+        parts.append(f'  <text x="348" y="{y + 11}" text-anchor="end">{share:.2f}%</text>')
+    total_gain = sum(gain for _, _, gain, _ in WETH_ROUTES)
+    total_fee = sum(fee for _, _, _, fee in WETH_ROUTES)
+    combined = Decimal(100 * total_fee) / total_gain
     parts.append(f"""
-  <text x="12" y="158" font-weight="bold">Gross gain (WETH)</text>
-  <text x="{x:.2f}" y="183">{WETH_GAIN}</text>
-  <path d="M16 195H344" stroke="currentColor" stroke-opacity=".45"/>
-  <circle cx="{x:.2f}" cy="195" r="5" fill="#168579"><title>Block {WETH_BLOCK:,}</title></circle>
-  <text x="{x:.2f}" y="219">{WETH_FEE_SHARE} spent on fees</text>
-  <path d="M16 241v-5H344v5" fill="none" stroke="currentColor"/>
-  <text x="16" y="259">{FIRST_BLOCK:,}</text>
-  <text x="344" y="259" text-anchor="end">{LAST_BLOCK:,}</text>
-  <text x="180" y="278" text-anchor="middle">Base block</text>
+  <path d="M12 325H348" stroke="currentColor" stroke-opacity=".45"/>
+  <text x="12" y="353">Total fees / total gross WETH gain</text>
+  <text x="348" y="353" text-anchor="end" font-weight="bold">{combined:.2f}%</text>
+  <text x="12" y="378">Median fee share per WETH loop</text>
+  <text x="348" y="378" text-anchor="end" font-weight="bold">{median(shares):.2f}%</text>
 </svg>""")
     return "\n".join(parts) + "\n"
 
@@ -73,14 +73,16 @@ def base_loops():
 def match_rates():
     title = "Arbitrage matches by chain"
     description = "In these two windows Base had more matches per minute and Ethereum had more per block."
-    parts = [svg_header(title, description, 305), '  <text x="12" y="50">30 Nov 2026 · UTC</text>']
+    parts = [svg_header(title, description, 325), '  <text x="12" y="50">30 Nov 2026 · UTC</text>']
     for row, (chain, window, count) in enumerate(WINDOWS):
         y = 74 + row * 20
         parts.append(f'  <text x="12" y="{y}">{chain}</text>')
         parts.append(f'  <text x="92" y="{y}">{window} · {count} matches</text>')
 
+    parts.append('  <text x="12" y="119">Ethereum uses the archived count at 272b8b7.</text>')
+
     for panel, (unit, rates) in enumerate(RATES):
-        y = 132 + 101 * panel
+        y = 154 + 101 * panel
         parts.append(f'  <text x="12" y="{y}" font-weight="bold">{unit}</text>')
         parts.append(f'  <path d="M92 {y + 10}v47" stroke="currentColor"/>')
         maximum = max(map(float, rates))

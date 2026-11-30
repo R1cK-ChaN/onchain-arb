@@ -177,8 +177,8 @@ def valid_price_liquidity_tick(price, liquidity, tick):
     return price < 1 << 160 and liquidity < 1 << 128 and -(1 << 23) <= signed(tick) < 1 << 23
 
 
-def decode_swap(log, pool):
-    """Return the input and output reported by this pool, in raw token units."""
+def decode_swap(log, pool, *, net_v2=False):
+    """Decode a simple leg, or net V2 amounts for the intervening-swap screen."""
     topics = log["topics"]
     if len(topics) != 3 or not all(INDEXED_ADDRESS.fullmatch(t) for t in topics[1:]):
         return None
@@ -194,19 +194,18 @@ def decode_swap(log, pool):
         if any(fee >= 1 << 128 for fee in words[5:]):
             return None
         delta0, delta1 = map(signed, words[:2])
-        if delta0 > 0 > delta1:
-            return Leg(pool_id, pool.token0, pool.token1, delta0, -delta1)
-        if delta1 > 0 > delta0:
-            return Leg(pool_id, pool.token1, pool.token0, delta1, -delta0)
     else:
         words = event_words(log["data"], 4)
         if not words:
             return None
         in0, in1, out0, out1 = words
-        if in0 and out1 and not (in1 or out0):
-            return Leg(pool_id, pool.token0, pool.token1, in0, out1)
-        if in1 and out0 and not (in0 or out1):
-            return Leg(pool_id, pool.token1, pool.token0, in1, out0)
+        if not net_v2 and ((in0 and out0) or (in1 and out1)):
+            return None
+        delta0, delta1 = in0 - out0, in1 - out1
+    if delta0 > 0 > delta1:
+        return Leg(pool_id, pool.token0, pool.token1, delta0, -delta1)
+    if delta1 > 0 > delta0:
+        return Leg(pool_id, pool.token1, pool.token0, delta1, -delta0)
     return None
 
 
@@ -256,6 +255,10 @@ def v4_legs(logs, manager_swap, pool_swap, pools, target):
         topics = log["topics"]
         if not topics or topics[0].lower() != TRANSFER:
             continue
+        if (len(topics) == 4 and log["data"] == "0x"
+                and all(INDEXED_ADDRESS.fullmatch(t) for t in topics[1:3])
+                and WORD.fullmatch(topics[3])):
+            continue  # ERC-721 indexes the token ID.
         if len(topics) != 3 or not WORD.fullmatch(log["data"]):
             return ()
         sender, recipient = map(abi_address, topics[1:])

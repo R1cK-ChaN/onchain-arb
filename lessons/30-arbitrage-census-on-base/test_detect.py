@@ -28,10 +28,11 @@ POOLS = {
 TARGET, SENDER, THIRD = map(address, range(100, 103))
 
 
-def event(pool, *values):
+def event(pool, *values, recipient=SENDER):
     return {
         "address": pool,
-        "topics": [SWAP_BY_FACTORY[POOLS[pool].factory], "0x" + word(100), "0x" + word(101)],
+        "topics": [SWAP_BY_FACTORY[POOLS[pool].factory], "0x" + word(100),
+                   "0x" + word(int(recipient, 16))],
         "data": "0x" + "".join(map(word, values)),
     }
 
@@ -74,13 +75,27 @@ class SimpleCycles(unittest.TestCase):
                 self.assertEqual((cycle.start_token, cycle.profit), (A, 3))
                 self.assertEqual([leg.pool for leg in cycle.legs], [AB, BC, CA])
 
-    def test_break_even_loss_and_split_transactions(self):
+    def test_break_even_and_loss(self):
         for final in (99, 100):
             self.assertEqual(classify(round_trip(100, final)), ("no_gain", None))
-        for log in round_trip(100, 101)["logs"]:
-            tx = receipt(log)
+
+    def test_separate_receipts_in_one_block_do_not_form_a_cycle(self):
+        txs = [receipt(log) for log in round_trip(100, 101)["logs"]]
+        for tx in txs:
             self.assertEqual(candidate_pools(tx), set())
-            self.assertEqual(classify(tx), ("fewer_than_two_swaps", None))
+        self.assertEqual(classify_block(txs, POOLS), [("fewer_than_two_swaps", None)] * 2)
+
+    def test_independent_beneficiaries_can_form_a_pool_only_cycle(self):
+        x, y = address(201), address(202)
+        tx = receipt(
+            transfer(A, x, AB, 100), transfer(B, AB, x, 200),
+            event(AB, 100, 0, 0, 200, recipient=x),
+            transfer(B, y, BA, 200), transfer(A, BA, y, 101),
+            event(BA, 0, 200, 101, 0, recipient=y),
+        )
+        reason, cycle = classify(tx)
+        self.assertEqual(reason, "arbitrage")
+        self.assertEqual((cycle.start_token, cycle.profit), (A, 1))
 
     def test_failed_unknown_or_invalid_swap_rejects_the_receipt(self):
         first, second = round_trip(100, 101)["logs"]
@@ -135,6 +150,18 @@ class SandwichFilters(unittest.TestCase):
             self.assertEqual(classify_block([self.opening, *middle, self.closing], POOLS)[-1][0],
                              "arbitrage")
 
+    def test_intervening_v2_direction_uses_net_pool_amounts(self):
+        for amounts, expected in (
+            ((102, 0, 0, 99), "sandwich_unwind"),
+            ((102, 1, 0, 100), "sandwich_unwind"),
+            ((1, 102, 100, 0), "arbitrage"),
+            ((102, 100, 0, 100), "arbitrage"),
+        ):
+            with self.subTest(amounts=amounts):
+                middle = receipt(event(AB, *amounts), sender=THIRD)
+                self.assertEqual(classify_block([self.opening, middle, self.closing], POOLS)[-1][0],
+                                 expected)
+
 
 def manager_swap(pool_id, delta0, delta1):
     return {"address": V4_MANAGER, "topics": [V4_SWAP, pool_id, "0x" + word(int(TARGET, 16))],
@@ -168,6 +195,13 @@ class ManagerCycles(unittest.TestCase):
         self.assertEqual(reason, "arbitrage")
         self.assertEqual([leg.pool for leg in cycle.legs], [self.pool_id, AB])
         self.assertEqual((cycle.start_token, cycle.profit), (A, 20))
+
+    def test_unrelated_erc721_transfer_preserves_v4_gain(self):
+        nft = {"address": address(50), "data": "0x",
+               "topics": [TRANSFER, *["0x" + word(i) for i in (51, 52, 1)]]}
+        self.assertEqual(classify(receipt(*self.closing["logs"], nft)), classify(self.closing))
+        extra_data = dict(nft, data="0x" + word(1))
+        self.assertEqual(classify(receipt(*self.closing["logs"], extra_data)), ("unresolved_v4", None))
 
     def test_ambiguous_v4_path_is_excluded(self):
         logs = self.closing["logs"]

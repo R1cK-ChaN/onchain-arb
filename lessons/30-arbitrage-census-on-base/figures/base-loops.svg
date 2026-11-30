@@ -1,29 +1,52 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="360" height="285" viewBox="0 0 360 285"
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="396" viewBox="0 0 360 396"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
-  <title id="title">Four loops in one Base minute</title>
-  <desc id="desc">Each dot is a matched transaction in Base blocks 64,234,373 to 64,234,672. Three gained USDC. The loop in block 64,234,473 spent 97.87% of its WETH gain on fees.</desc>
+  <title id="title">Fees on eight Base WETH loops</title>
+  <desc id="desc">Eight of the twelve matches in Base blocks 64,255,484 to 64,255,783 gained WETH. The bars show the full transaction fee as a percentage of each loop's gross WETH gain.</desc>
   <style>
     :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
   </style>
-  <text x="12" y="26" font-size="21" font-weight="bold">Four loops in one Base minute</text>
+  <text x="12" y="26" font-size="21" font-weight="bold">Fees on eight Base WETH loops</text>
 
-  <text x="12" y="50">30 Nov 2026 · Each dot is one transaction.</text>
-  <text x="12" y="86" font-weight="bold">Gross gain (USDC)</text>
-  <path d="M16 123H344" stroke="currentColor" stroke-opacity=".45"/>
-  <text x="124.60" y="112" text-anchor="middle">0.004957</text>
-  <circle cx="124.60" cy="123" r="5" fill="#168579"><title>Block 64,234,472</title></circle>
-  <text x="220.04" y="112" text-anchor="middle">0.002432</text>
-  <circle cx="220.04" cy="123" r="5" fill="#168579"><title>Block 64,234,559</title></circle>
-  <text x="318.77" y="112" text-anchor="middle">0.006522</text>
-  <circle cx="318.77" cy="123" r="5" fill="#168579"><title>Block 64,234,649</title></circle>
+  <text x="12" y="51">30 Nov 2026 · Blocks 64,255,484–64,255,783</text>
+  <text x="12" y="75">The other four matches gained USDC.</text>
+  <text x="12" y="109" font-weight="bold">Block · position</text>
+  <text x="145" y="109" font-weight="bold">Fee / gross WETH gain</text>
+  <text x="12" y="135">64,255,515 · 116</text>
+  <rect x="145" y="124" width="140" height="12" fill="currentColor" opacity=".12"/>
+  <rect x="145" y="124" width="133.92" height="12" fill="#168579"/>
+  <text x="348" y="135" text-anchor="end">95.66%</text>
+  <text x="12" y="159">64,255,516 · 17</text>
+  <rect x="145" y="148" width="140" height="12" fill="currentColor" opacity=".12"/>
+  <rect x="145" y="148" width="99.19" height="12" fill="#168579"/>
+  <text x="348" y="159" text-anchor="end">70.85%</text>
+  <text x="12" y="183">64,255,543 · 34</text>
+  <rect x="145" y="172" width="140" height="12" fill="currentColor" opacity=".12"/>
+  <rect x="145" y="172" width="20.06" height="12" fill="#168579"/>
+  <text x="348" y="183" text-anchor="end">14.33%</text>
+  <text x="12" y="207">64,255,550 · 9</text>
+  <rect x="145" y="196" width="140" height="12" fill="currentColor" opacity=".12"/>
+  <rect x="145" y="196" width="123.39" height="12" fill="#168579"/>
+  <text x="348" y="207" text-anchor="end">88.14%</text>
+  <text x="12" y="231">64,255,550 · 21</text>
+  <rect x="145" y="220" width="140" height="12" fill="currentColor" opacity=".12"/>
+  <rect x="145" y="220" width="130.26" height="12" fill="#168579"/>
+  <text x="348" y="231" text-anchor="end">93.05%</text>
+  <text x="12" y="255">64,255,552 · 34</text>
+  <rect x="145" y="244" width="140" height="12" fill="currentColor" opacity=".12"/>
+  <rect x="145" y="244" width="117.86" height="12" fill="#168579"/>
+  <text x="348" y="255" text-anchor="end">84.18%</text>
+  <text x="12" y="279">64,255,671 · 14</text>
+  <rect x="145" y="268" width="140" height="12" fill="currentColor" opacity=".12"/>
+  <rect x="145" y="268" width="88.24" height="12" fill="#168579"/>
+  <text x="348" y="279" text-anchor="end">63.03%</text>
+  <text x="12" y="303">64,255,760 · 104</text>
+  <rect x="145" y="292" width="140" height="12" fill="currentColor" opacity=".12"/>
+  <rect x="145" y="292" width="131.75" height="12" fill="#168579"/>
+  <text x="348" y="303" text-anchor="end">94.11%</text>
 
-  <text x="12" y="158" font-weight="bold">Gross gain (WETH)</text>
-  <text x="125.70" y="183">0.000002023264716533</text>
-  <path d="M16 195H344" stroke="currentColor" stroke-opacity=".45"/>
-  <circle cx="125.70" cy="195" r="5" fill="#168579"><title>Block 64,234,473</title></circle>
-  <text x="125.70" y="219">97.87% spent on fees</text>
-  <path d="M16 241v-5H344v5" fill="none" stroke="currentColor"/>
-  <text x="16" y="259">64,234,373</text>
-  <text x="344" y="259" text-anchor="end">64,234,672</text>
-  <text x="180" y="278" text-anchor="middle">Base block</text>
+  <path d="M12 325H348" stroke="currentColor" stroke-opacity=".45"/>
+  <text x="12" y="353">Total fees / total gross WETH gain</text>
+  <text x="348" y="353" text-anchor="end" font-weight="bold">53.42%</text>
+  <text x="12" y="378">Median fee share per WETH loop</text>
+  <text x="348" y="378" text-anchor="end" font-weight="bold">86.16%</text>
 </svg>

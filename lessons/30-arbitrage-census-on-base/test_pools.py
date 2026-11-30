@@ -193,18 +193,28 @@ class StateReads(unittest.TestCase):
         block = {"number": 123, "hash": "0x" + word(777)}
         other = {"number": 123, "hash": "0x" + word(888)}
         # One positive emitter at the Aerodrome factory, one unknown emitter.
-        queries = []
+        # Each getter tuple occupies 160 bytes, including its padded selector.
+        getter_words = [32, 6, 192, 352, 512, 672, 832, 992]
+        for emitter in (103, 999):
+            for selector in (0xc45a0155, 0x0dfe1681, 0xd21220a7):  # factory, token0, token1
+                getter_words.extend((emitter, 1, 96, 4, selector << 224))
+        getters = "0x82ad56cb" + "".join(map(word, getter_words))
+        # isPool(address) takes a selector followed by the 32-byte emitter.
+        membership_words = (32, 1, 32, int(pools.AERODROME, 16), 1, 96, 36)
+        membership = ("0x82ad56cb" + "".join(map(word, membership_words))
+                      + ("5b16ebb7" + word(103)).ljust(128, "0"))
+        expected = iter((
+            (getters, [pools.AERODROME, TOKEN_B, TOKEN_C, None, None, None]),
+            (membership, [address(1)]),
+        ))
 
         def reply(calls):
-            queries.extend(calls)
-            method, (call, state) = calls[0]
+            (method, (call, state)), = calls
             self.assertEqual(method, "eth_call")
             self.assertEqual(state, {"blockHash": block["hash"], "requireCanonical": True})
-            self.assertEqual(call["to"], pools.MULTICALL3)
-            data = call["data"][10:]
-            count = int(data[64:128], 16)
-            answers = ([pools.AERODROME, TOKEN_B, TOKEN_C, None, None, None]
-                       if count == 6 else [address(1)])
+            calldata, answers = next(expected)
+            self.assertEqual(call, {"to": pools.MULTICALL3, "data": calldata})
+            count = len(answers)
             offsets, items = [], []
             offset = 32 * count
             for answer in answers:
@@ -218,10 +228,10 @@ class StateReads(unittest.TestCase):
 
         emitters = [PAIR_BC, address(999)]
         with tempfile.TemporaryDirectory() as tmp, patch.object(pools.chain, "DATA", Path(tmp)):
-            with patch.object(pools.chain, "rpc_batch", side_effect=reply):
+            with patch.object(pools.chain, "rpc_batch", side_effect=reply) as rpc:
                 observed = pools.get_pools(block, emitters)
             self.assertEqual(observed, {PAIR_BC: POOLS[PAIR_BC]})
-            self.assertEqual(len(queries), 2)
+            self.assertEqual(rpc.call_count, 2)
             self.assertEqual(pools.get_pools(block, emitters, offline=True), observed)
             with self.assertRaises(FileNotFoundError):
                 pools.get_pools(other, emitters, offline=True)

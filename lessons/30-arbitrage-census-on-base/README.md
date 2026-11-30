@@ -1,10 +1,9 @@
 # Lesson 30: a census of executed atomic arbitrage on Base
 
-In one minute on Base, four transactions closed a swap loop with a gain. Three
-left a surplus in USDC. The fourth gained 0.000002023264716533 WETH and spent
-97.87% of that gain on fees. The Ethereum window in lesson 21 had 12 matches
-in ten minutes. Both counts require the intermediate token amounts to match
-exactly within one successful transaction. [Ethereum census](../21-atomic-arbitrage-census/README.md)
+In one finalized minute on Base, 12 transactions met the swap-loop rule.
+Eight left a surplus in WETH and four in USDC. Each WETH loop gained more
+than its transaction fee. Together their fees consumed 53.42% of their
+gross WETH gain.
 
 ## Run it
 
@@ -15,12 +14,14 @@ the finalized Base window below.
 python3 lessons/30-arbitrage-census-on-base/census.py --summary
 ```
 
-Omit `--summary` for one JSON row per match, including addresses, directed
-swap legs, raw amounts, block position and fees. Use `--blocks FIRST LAST`
+Omit `--summary` to get one JSON object with a `transactions` array.
+Each match has one entry with addresses, directed swap legs, raw amounts,
+block position and fees. Use `--blocks FIRST LAST`
 for another inclusive finalized range. The free Base endpoint needs no
 account. The first run caches checked blocks and pool reads in this lesson's
 ignored `data/` directory. Later online runs check the chain, finality and
-window boundaries before reusing the cache. [Base endpoint](../../docs/protocol-facts.md#pf-63)
+window boundaries before reusing the cache. An older cache needs one online
+run with the corrected receipt check before offline replay. [Base endpoint](../../docs/protocol-facts.md#pf-63)
 
 ## What it does
 
@@ -28,15 +29,18 @@ window boundaries before reusing the cache. [Base endpoint](../../docs/protocol-
    pinned end hash. Match each receipt to its transaction hash and position.
    Check cumulative gas, block gas, log order and log identities. Compare
    receipt blooms to log presence and the combined bloom to the header. For
-   each block with logs, read the last log-bearing receipt separately and
-   compare its full log list. These checks run before filtering any events.
+   each block with logs, start at the last transaction hash in the header.
+   Read individual receipts backward until one contains logs. Compare its
+   identity and full log list with the last log-bearing receipt in the bulk
+   response. These checks run before filtering any events.
    [Receipt checks](../../docs/protocol-facts.md#pf-179)
 2. Examine every successful receipt with at least two recognized swaps.
    Use the pool types from lesson 17, including Aerodrome and PancakeSwap.
    Batch token and factory checks at the receipt's block hash. For Uniswap V4,
    require one official manager swap, one verified partner pool, and exactly
    three ERC-20 transfers that connect the target and both venues in the
-   amounts shown. Identify the V4 pool by its pool ID. [Base factories](../../docs/protocol-facts.md#pf-68) · [Swap events](../../docs/protocol-facts.md#pf-69) · [Multicall3](../../docs/protocol-facts.md#pf-22)
+   amounts shown. Ignore unrelated ERC-721 transfers. Identify the V4 pool
+   by its pool ID. [Base factories](../../docs/protocol-facts.md#pf-68) · [Swap events](../../docs/protocol-facts.md#pf-69) · [Multicall3](../../docs/protocol-facts.md#pf-22)
 3. Follow token flows through every recognized swap in the receipt. A match
    visits distinct pools and tokens, returns to the start and leaves a surplus
    in exactly one token. Each intermediate output must equal the next input
@@ -44,14 +48,16 @@ window boundaries before reusing the cache. [Base endpoint](../../docs/protocol-
    order. Apply lesson 21's same-block sandwich screen. It pairs a profitable
    reverse loop with a preceding losing loop when the outer transactions link
    by sender or by target and amount, and a third sender trades in the opening
-   direction on a shared pool between them. Use an opening at most once.
+   direction on a shared pool between them. For V2, use the net change in
+   each token's pool balance to identify the middle trade's direction.
+   Use an opening at most once.
    [Loop and sandwich rules](../21-atomic-arbitrage-census/README.md#what-it-does)
 4. Record gross gain in the surplus token and charge the full transaction's
    fee to that loop. Keep L2 execution, L1 data and operator fees separately.
    Compare WETH gain and ETH fees in equal base units. Count positions from
    one among all transactions, including deposits. Measure elapsed time from
-   the preceding header to the final included header, using milliseconds on
-   Base. [Fees](../../docs/protocol-facts.md#pf-64) · [Block timing](../../docs/protocol-facts.md#pf-66) · [Base token units](../../docs/protocol-facts.md#pf-181)
+   the preceding header to the final included header. If a post-Denim header
+   in that span lacks `timestampMs`, stop the scan. [Fees](../../docs/protocol-facts.md#pf-64) · [Block timing](../../docs/protocol-facts.md#pf-66) · [Base token units](../../docs/protocol-facts.md#pf-181)
 
 ## Observed
 
@@ -59,43 +65,51 @@ Base mainnet, November 30, 2026. The range was fixed before reading the swaps.
 
 | Boundary | Block | UTC | Block hash |
 | --- | ---: | --- | --- |
-| Preceding header | 64,234,372 | 11:14:10.000 | `0xf167ffbfa3085945a04282c089df19c8d1678f81eb24766a6bef6f65ce1c951b` |
-| First included | 64,234,373 | 11:14:10.200 | `0x46bc4aa2c72cfbbf6b4f699fde775adb4fd9dac92af738981c57c3092662b84c` |
-| Last included, selected at finality | 64,234,672 | 11:15:10.000 | `0x079af2f29ea3ef3fdbf3c998ddec2bf8a8cc648265e5f441ab40fae4d154d708` |
+| Preceding header | 64,255,483 | 12:24:32.200 | `0xffd97bf61dc078281fa40062a931d701ba74beebd84506a8ea1af7bacbccd24d` |
+| First included | 64,255,484 | 12:24:32.400 | `0xc8f8b8e3211d6da698bfb6eaae096d25406935a5b5489e51cb3b40f7b7dbf287` |
+| Last included, selected at finality | 64,255,783 | 12:25:32.200 | `0x9fdb6d537dd60e45fe262e1f93806cba542ab01c41cf0999e3d22a0e1490b045` |
 
-Of 6,917 receipts, 929 reported failure and 5,862 reported success with fewer than two
-recognized swaps. Of the 126 remaining candidates, 67 contained an unverified
-pool, 25 had an unresolved V4 route and 30 failed the simple-loop test. Four
-matched, each in a different block. The other 296 blocks had zero matches.
-The sandwich screen removed none.
+Of 7,892 receipts, 1,452 reported failure and 6,247 succeeded with fewer
+than two recognized swaps. Of the 193 remaining candidates, 105 contained
+an unverified pool, 46 had an unresolved V4 route and 28 did not form a
+simple cycle. One had mismatched intermediate amounts and one had a swap
+the leg decoder could not resolve. Twelve matched. The sandwich screen
+removed none. Nine blocks contained one match each, one block contained
+three and the other 290 contained none.
 
 | Base block · receipt | Position | Pools | Gross gain | L2 execution (wei) | L1 data (wei) | Total fee (wei) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [64,234,472](https://basescan.org/tx/0x8c659b5f02a0c8a022f854c6536eb7c69e5a9ea5f49d5d03c6aaa35a3223db6d) | 53/67 | 2 | 0.004957 USDC | 1,050,529,992,610 | 3,328,037,671 | 1,053,858,030,281 |
-| [64,234,473](https://basescan.org/tx/0x8f4b81dd694b3cd992fa4384d1bf50db398a21c966082dfd31f96625b261eead) | 19/28 | 3 | 0.000002023264716533 WETH | 1,976,320,551,680 | 3,868,807,013 | 1,980,189,358,693 |
-| [64,234,559](https://basescan.org/tx/0xa11fac716dc0bd3befa2f1aa242e1f073add6bf9d8c7661208dd8ef4f513695c) | 29/32 | 2 | 0.002432 USDC | 1,374,940,274,988 | 3,706,793,902 | 1,378,647,068,890 |
-| [64,234,649](https://basescan.org/tx/0x3d39c2a7ae899683589181f9a1f69c60271be9be04ec909160c2791b87cbbc16) | 21/26 | 3 | 0.006522 USDC | 1,748,960,400,000 | 6,521,604,761 | 1,755,482,004,761 |
+| [64,255,515](https://basescan.org/tx/0xf4bf5608177aaedcb39f2661d4e9bf5486305c46d414c612f4cc9258ffb3dbc8) | 116/129 | 2 | 0.000001259063567865 WETH | 1,201,534,780,896 | 2,834,815,245 | 1,204,369,596,141 |
+| [64,255,516](https://basescan.org/tx/0x2faeefe05c7baf5fb9924bab6bf0f70558866c95f5b971a1601ce48297b07849) | 17/62 | 2 | 0.000005538813778818 WETH | 3,921,551,925,508 | 2,876,281,993 | 3,924,428,207,501 |
+| [64,255,543](https://basescan.org/tx/0x5b95f18088bcedca5d9f7bd3f353653775c3576debd8d7944d64622907ef31d7) | 34/67 | 4 | 0.000016587963125775 WETH | 2,372,139,000,000 | 4,678,814,361 | 2,376,817,814,361 |
+| [64,255,544](https://basescan.org/tx/0xde593c2e92a6e0283b962c87754dbe299ea02ca505c1fdefa772fec5a651631d) | 26/32 | 2 | 0.004034 USDC | 2,082,384,683,400 | 2,720,424,601 | 2,085,105,108,001 |
+| [64,255,550](https://basescan.org/tx/0x7cab991dded986c8df6778fa512a3ab5cdc71af0fb22bbd9a22d72dbd98ad669) | 5/30 | 3 | 0.009445 USDC | 4,775,339,663,605 | 3,157,008,306 | 4,778,496,671,911 |
+| [64,255,550](https://basescan.org/tx/0xaf72778753c63f0a40c0c55ad36e95c6eeacf0a6e5bfdedb7ab8ae3208489e5a) | 9/30 | 3 | 0.00000368344440708 WETH | 3,243,054,477,467 | 3,369,063,248 | 3,246,423,540,715 |
+| [64,255,550](https://basescan.org/tx/0x123b7eb33fa94bec60070c6904cfef5e61a0c4b31c032316af1e9d71f8fc7dc5) | 21/30 | 2 | 0.000001193565254288 WETH | 1,107,973,660,128 | 2,583,212,580 | 1,110,556,872,708 |
+| [64,255,552](https://basescan.org/tx/0x04b903245f7e324c10ea875cb3e5184af0611d1647868de5e822825e484f13fa) | 34/39 | 2 | 0.000001861963775949 WETH | 1,564,935,274,592 | 2,558,264,940 | 1,567,493,539,532 |
+| [64,255,553](https://basescan.org/tx/0xa578a402fd2ab3cfff54e2654f262c38a4d86d97e9d411e0f4f52065a8a38e3a) | 11/25 | 3 | 0.005392 USDC | 2,876,883,697,590 | 3,356,589,428 | 2,880,240,287,018 |
+| [64,255,587](https://basescan.org/tx/0x76ca625a9fd1e9e403ae1a45997d3e8cc3ee0eb6f1ca7d298ea9e2eb31d3317c) | 8/13 | 2 | 0.002723 USDC | 1,449,765,496,548 | 2,392,920,148 | 1,452,158,416,696 |
+| [64,255,671](https://basescan.org/tx/0xf0a6adb4045199658b7f746496fecdfa8a5b928d8de73073e354a4954b1faf0c) | 14/83 | 3 | 0.000017567677177311 WETH | 11,069,840,880,640 | 3,345,352,773 | 11,073,186,233,413 |
+| [64,255,760](https://basescan.org/tx/0xbe5d65928f5aa113c8b80cec988337b1477cb441aca4089246886810868900d5) | 104/141 | 4 | 0.00000239086156877 WETH | 2,245,512,776,352 | 4,531,790,827 | 2,250,044,567,179 |
 
-The three USDC gains totaled 0.013911 USDC, with a median of 0.004957 USDC.
-Across all four matches, L2 execution cost 6,150,751,219,278 wei and L1
-data cost 17,425,243,347 wei. Each operator fee was zero. In block
-64,234,473 the WETH surplus exceeded the full fee by just 43,075,357,840 wei.
+The eight WETH gains totaled 0.000050083352655856 WETH, with
+26,753,320,371,550 wei spent on their fees. The four USDC gains totaled
+0.021594 USDC, with a median of 0.004713 USDC. Across all 12 matches,
+L2 execution cost 37,910,916,316,726 wei and L1 data cost 38,404,538,450 wei.
+The operator fee was zero on every match.
 
-![In Base blocks 64,234,373–64,234,672, three loops gained USDC. The one WETH loop spent 97.87% of its gross gain on fees.](figures/base-loops.svg)
+![Fees consumed 53.42% of the eight WETH loops' combined gain in Base blocks 64,255,484–64,255,783. The median fee share per loop was 86.16%.](figures/base-loops.svg)
 
-| Base block | Sender | Top-level target |
-| ---: | --- | --- |
-| 64,234,472 | [0x207c2407…](https://basescan.org/address/0x207c2407d487548738d69fb56e22f66e898f398b) | [0xecd4ccce…](https://basescan.org/address/0xecd4ccce64c13499895a61cf9f16bcf3280167cd) |
-| 64,234,473 | [0x36af22df…](https://basescan.org/address/0x36af22df5fd3cc170a80fbd7d4f33ecfb74b211d) | [0x066047b8…](https://basescan.org/address/0x066047b8798b2769aef52ac1acb5fb1c9f4a1d81) |
-| 64,234,559 | [0x0cc716de…](https://basescan.org/address/0x0cc716deb8317c54d02b5833c4a80108a5c1e587) | [0xecd4ccce…](https://basescan.org/address/0xecd4ccce64c13499895a61cf9f16bcf3280167cd) |
-| 64,234,649 | [0x4c51f6c4…](https://basescan.org/address/0x4c51f6c415f00f8fcf6d067b4ab5c3a5dce95b58) | [0xf76fe272…](https://basescan.org/address/0xf76fe2725ba63b9efb1732dd6fadb4ff8ad6fa22) |
+Eleven senders accounted for the 12 matches. One sender appeared twice.
+Two targets received five matches apiece. The other two received one each.
+The rule sets no minimum number of calls to a target. Each match uses
+swap logs from one receipt, factory reads at its block hash and the
+sandwich screen over the preceding receipts in that block.
+[First five-match target](https://basescan.org/address/0xee41571438c32bd9cc6e057549b622b3e90e3f09) · [Second five-match target](https://basescan.org/address/0x2c1198d3c540dbb993ec0b2800ed5f2aa15297e3)
 
-Each sender accounted for one of four matches (25%). Two senders called the
-same target, `0xecd4ccce…`, which accounted for half the matches. Lesson 17
-also saw silent calls and fills at this address. Here a target qualified on
-the evidence of each receipt alone. All four matches fell in the second half
-of their block. The first two positions in each of the 300 blocks were protocol
-deposits. [Lesson 17](../17-probes-on-base/README.md#observed) · [Base block layout](../../docs/protocol-facts.md#pf-66)
+Seven of the 12 matches fell in the second half of their block. In block
+64,255,550, matches occupied positions 5, 9 and 21 of 30. In all 300 blocks
+the first two transactions were deposits. [Base block layout](../../docs/protocol-facts.md#pf-66)
 
 ## Reading the result
 
@@ -104,33 +118,37 @@ Both windows are from November 30, 2026. Ethereum's included blocks ran from
 from that parent gives 600 seconds for 50 blocks, just as the Base parent
 gives 60 seconds for 300 blocks. The spans from first included header to
 last were 588 seconds and 59.8 seconds respectively. The Ethereum figures
-use lesson 21's published transactions. [Ethereum rows](../21-atomic-arbitrage-census/transactions.md) · [Ethereum preceding header](https://etherscan.io/block/26527424)
+come from the 12 rows published in lesson 21 at `272b8b7`. That window
+was never rescanned with the corrected tail check, so its count may omit
+matches. [Archived Ethereum rows](https://github.com/R1cK-ChaN/onchain-arb/blob/272b8b7f225ab57963e237c9da44d30bfd1b3662/lessons/21-atomic-arbitrage-census/transactions.md) · [Lesson 21's rescan](../21-atomic-arbitrage-census/README.md#reading-the-result) · [Ethereum preceding header](https://etherscan.io/block/26527424)
 
-| Metric | Base 64,234,373–64,234,672 | Ethereum 26,527,425–26,527,474 |
+| Metric | Base 64,255,484–64,255,783 | Ethereum 26,527,425–26,527,474 (archived) |
 | --- | ---: | ---: |
-| Matches / blocks / minutes | 4 / 300 / 1 | 12 / 50 / 10 |
-| Matches per block | 0.01333 | 0.24 |
-| Matches per minute | **4.00** | **1.20** |
-| WETH-gain transactions | 1 of 4 | 11 of 12 |
-| Median gross gain in WETH, WETH routes only | 0.000002023264716533 | 0.000129540121551214 |
-| Median fee in ETH, all matches | 0.0000015670645368255 | 0.000072633013425010 |
-| Total fees / total gross gain, WETH routes only | 97.87% | 33.34% |
-| Median of each WETH route's fee / gain | 97.87% | 54.96% |
+| Matches / blocks / minutes | 12 / 300 / 1 | 12 / 50 / 10 |
+| Matches per block | 0.04 | 0.24 |
+| Matches per minute | **12.00** | **1.20** |
+| WETH-gain transactions | 8 of 12 | 11 of 12 |
+| Median gross gain in WETH, WETH routes only | 0.000003037152987925 | 0.000129540121551214 |
+| Median fee in ETH, all matches | 0.000002313431190770 | 0.000072633013425010 |
+| Total fees / total gross gain, WETH routes only | 53.42% | 33.34% |
+| Median of each WETH route's fee / gain | 86.16% | 54.96% |
 
-![In the November 30 windows, Base had more matches per minute than Ethereum (4.00 versus 1.20) and fewer per block (0.01333 versus 0.24).](figures/match-rates.svg)
+![In the November 30 windows, Base recorded 12.00 matches per minute and 0.04 per block. The archived Ethereum rows give 1.20 and 0.24 respectively.](figures/match-rates.svg)
 
-The median fee uses the mean of the middle two fees for an even count. The
-fee on Base includes the L1 data charge. Ethereum uses lesson 21's execution
-fee. The WETH shares use only fees paid by the WETH-gain transactions. The
-three USDC gains on Base and the one USDT gain on Ethereum have no ETH price
-in this comparison.
+The two windows recorded the same number of matches. Base had more per
+minute, fewer per block and a lower median fee. Base fees include L1 data.
+Ethereum fees here cover execution. Five Base matches used only swap
+signatures that lesson 21 reads. One needed V4 and six used other Base
+signatures. Base also checks the emitter against its factory. Lesson 21
+accepts compatible emitters with usable token getters.
 
-The Base minute had more matches per minute and fewer per block. Its median
-fee was lower, yet the one WETH loop spent nearly its entire gain on fees.
-Coverage also differed. One of the four Base loops needed a V4 event. The
-other three used only the two signatures lesson 21 reads. Base checks the
-emitter against a known factory, while the Ethereum census accepts compatible
-emitters with usable token getters.
+The earlier Base minute at blocks 64,234,373–64,234,672 reported four
+matches. Its only WETH loop spent 97.87% of its gain on fees. In the new
+minute the eight WETH loops together spent 53.42%, and the median share
+per loop was 86.16%. The earlier minute has not been rescanned with the
+corrected checks, so the difference cannot be attributed to those changes.
+The four USDC gains on Base and the one USDT gain in the Ethereum rows
+have no ETH price in this comparison.
 
 ## What this lesson cannot tell
 
@@ -156,7 +174,7 @@ the individual matches.
 
 ```sh
 python3 -m unittest discover -s lessons/30-arbitrage-census-on-base -v
-python3 lessons/30-arbitrage-census-on-base/census.py --blocks 64234373 64234672 --offline
+python3 lessons/30-arbitrage-census-on-base/census.py --blocks 64255484 64255783 --offline
 ```
 
 Regenerate both figures with `python3 lessons/30-arbitrage-census-on-base/figures.py`.

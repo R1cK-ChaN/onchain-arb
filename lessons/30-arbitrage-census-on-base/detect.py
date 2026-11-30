@@ -100,7 +100,7 @@ def intervening_swap(receipts, pools, opening, outer_senders):
             else:
                 pool = log["address"].lower()
                 if pool in opening_legs:
-                    leg = decode_swap(log, pools[pool])
+                    leg = decode_swap(log, pools[pool], net_v2=True)
                     if leg and leg.token_in == opening_legs[pool].token_in:
                         return True
     return False

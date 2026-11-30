@@ -10,6 +10,8 @@ from unittest.mock import call, patch
 from urllib.error import HTTPError
 
 import chain
+from detect import classify_block
+from test_detect import POOLS, round_trip
 
 
 def digest(n):
@@ -17,7 +19,7 @@ def digest(n):
 
 
 def header(number):
-    ms = 100_000 + number * 200
+    ms = 1_796_037_250_000 + number * 200
     return {"number": hex(number), "hash": digest(number), "parentHash": digest(number - 1),
             "timestamp": hex(ms // 1000), "timestampMs": hex(ms),
             "transactions": [], "gasUsed": "0x0", "logsBloom": "0x0"}
@@ -46,7 +48,7 @@ class ReceiptTests(unittest.TestCase):
         h, receipts = with_receipts()
         result = chain.checked_block(2, h, receipts[::-1], receipts[1])
         self.assertEqual(result["number"], 2)
-        self.assertEqual(result["timestampMs"], 100_400)
+        self.assertEqual(result["timestampMs"], 1_796_037_250_400)
         self.assertEqual([r["transactionIndex"] for r in result["receipts"]], ["0x0", "0x1"])
         item = result["receipts"][0]
         for key in ("type", "l1Fee", "operatorFeeConstant", "operatorFeeScalar", "daFootprintGasScalar"):
@@ -88,9 +90,48 @@ class ReceiptTests(unittest.TestCase):
         h, receipts = with_receipts()
         h["logsBloom"] = "0x10"
         receipts[-1].update(logsBloom="0x0", logs=[])
-        with patch.object(chain, "rpc_batch", side_effect=[[h, receipts], [receipts[0]]]) as rpc:
+        with patch.object(chain, "rpc_batch", side_effect=[[h, receipts], [receipts[1]], [receipts[0]]]) as rpc:
             self.assertEqual(len(chain.download_blocks([2])[2]["receipts"]), 2)
-        rpc.assert_called_with([("eth_getTransactionReceipt", [digest(100)])])
+        self.assertEqual(rpc.call_args_list[1:], [
+            call([("eth_getTransactionReceipt", [digest(101)])]),
+            call([("eth_getTransactionReceipt", [digest(100)])]),
+        ])
+        wrong_empty = dict(receipts[-1], transactionHash=digest(999))
+        with patch.object(chain, "rpc_batch", side_effect=[[h, receipts], [wrong_empty]]):
+            with self.assertRaisesRegex(ValueError, "final log"):
+                chain.download_blocks([2])
+
+    def test_hidden_final_cycle_with_overlapping_blooms(self):
+        h, full = with_receipts()
+        route = round_trip(100, 101)["logs"]
+        for i, receipt in enumerate(full):
+            identity = {key: receipt[key] for key in
+                        ("blockHash", "blockNumber", "transactionHash", "transactionIndex")}
+            receipt["logs"] = [dict(log, **identity, logIndex=hex(i * 2 + j))
+                               for j, log in enumerate(route)]
+            # Both transactions use identical emitters and topics.
+            receipt["logsBloom"] = h["logsBloom"]
+        bulk = copy.deepcopy(full)
+
+        def reply(calls):
+            if calls[0][0] == "eth_getBlockByNumber":
+                return [h, bulk]
+            return [full[h["transactions"].index(params[0])] for _, params in calls]
+
+        with patch.object(chain, "rpc_batch", side_effect=reply):
+            checked = chain.download_blocks([2])[2]
+            self.assertEqual([reason for reason, _ in classify_block(checked["receipts"], POOLS)],
+                             ["arbitrage", "arbitrage"])
+            bulk[-1].update(logs=[], logsBloom="0x0")
+            with self.assertRaisesRegex(ValueError, "final log"):
+                chain.download_blocks([2])
+
+    def test_invalid_status_rejected_on_logless_receipt(self):
+        h, receipts = with_receipts()
+        receipts[-1].update(status="0x2", logs=[], logsBloom="0x0")
+        h["logsBloom"] = receipts[0]["logsBloom"]
+        with self.assertRaisesRegex(ValueError, "status"):
+            chain.checked_block(2, h, receipts, receipts[0])
 
 
 class WindowTests(unittest.TestCase):
@@ -128,7 +169,7 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(chain.load_window(2, 4, offline=True), observed)
             with self.assertRaisesRegex(ValueError, "end hash"):
                 chain.load_window(2, 4, offline=True, expected_end_hash=digest(9))
-            (self.root / "blocks" / "3.json.gz").unlink()
+            (self.root / chain.CACHE_VERSION / "blocks" / "3.json.gz").unlink()
             with self.assertRaises(FileNotFoundError):
                 chain.load_window(2, 4, offline=True)
 
@@ -144,11 +185,39 @@ class WindowTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             chain.load_window(2, 4, offline=True)
 
+    def test_missing_post_denim_parent_precision_stops_rate(self):
+        parent, child = header(4), header(5)
+        finalized = header(6)
+        del finalized["timestampMs"]  # Only the finalized height and hash establish the boundary.
+        anchor = [hex(8453), finalized, parent, child]
+        with patch.object(chain, "rpc_batch", side_effect=[anchor, [child, []]]):
+            previous, (block,) = chain.load_window(5, 5)
+            self.assertEqual(block["timestampMs"] - previous["timestampMs"], 200)
+        del parent["timestampMs"]
+        with patch.object(chain, "rpc_batch", return_value=anchor):
+            with self.assertRaisesRegex(ValueError, "timestampMs"):
+                chain.load_window(5, 5)
+
+    def test_pre_denim_header_has_whole_second_precision(self):
+        old = dict(header(2), timestamp=hex(chain.DENIM - 1))
+        del old["timestampMs"]
+        self.assertEqual(chain.compact_header(old)["timestampMs"], (chain.DENIM - 1) * 1000)
+
+    def test_legacy_window_and_blocks_require_a_fresh_read(self):
+        parent, end = [chain.compact_header(header(i)) for i in (1, 2)]
+        anchor = {"chainId": 8453, "finalized": end, "parent": parent, "end": end}
+        chain.save_cache(self.root / "window-2-2.json.gz", anchor)
+        chain.save_cache(self.root / "blocks" / "2.json.gz", dict(end, receipts=["unchecked"]))
+        with self.assertRaises(FileNotFoundError):
+            chain.load_window(2, 2, offline=True)
+        with patch.object(chain, "rpc_batch", side_effect=self.reply):
+            self.assertEqual(chain.load_window(2, 2)[1][0]["receipts"], [])
+
     def test_disconnected_cache_is_refetched_and_disconnect_in_live_data_fails(self):
         with patch.object(chain, "rpc_batch", side_effect=self.reply):
             parent, blocks = chain.load_window(2, 4)
             bad = dict(blocks[1], hash=digest(20))
-            chain.save_cache(self.root / "blocks" / "3.json.gz", bad)
+            chain.save_cache(self.root / chain.CACHE_VERSION / "blocks" / "3.json.gz", bad)
             with self.assertRaisesRegex(ValueError, "does not connect"):
                 chain.load_window(2, 4, offline=True)
             self.assertEqual(chain.load_window(2, 4), (parent, blocks))
