@@ -25,21 +25,24 @@ class RouteTests(unittest.TestCase):
         self.assertNotEqual(returned, self.curve.get_dy(DAI, USDC, dai))
         self.assertEqual(Route(self.curve, dai_reserve, 800, False).output(usdc), returned)
 
-    def test_one_micro_usdc_reverts_v2_first(self):
-        # Ethereum block 16805000, balances in each token's smallest unit.
-        curve = CurvePool(
-            (40_968_865_766_218_220_702_144_827, 333_638_659_030_681, 10_060_090_560_452),
-            2_000, 1_000_000,
-        )
+    def test_v2_first_dust_boundary(self):
+        # DAI and the V2 reserves stayed the same across the two blocks.
+        curve_dai = 40_968_865_766_218_220_702_144_827
         dai_reserve = 16_181_738_798_196_077_656_892_895
         usdc_reserve = 16_570_961_272_602
-        route = Route(curve, dai_reserve, usdc_reserve, False)
         dai = amount_out(1, usdc_reserve, dai_reserve)
         self.assertEqual(dai, 973_582_239_219)
-        self.assertEqual(curve.exchange_dy(DAI, USDC, dai), 0)
-        self.assertEqual(route.output(0), 0)
-        self.assertIsNone(route.output(1))
-        self.assertEqual(route.output(2), 1)
+        for block, curve_usdc, curve_usdt in (
+            (16_805_000, 333_638_659_030_681, 10_060_090_560_452),
+            (16_805_001, 333_691_002_889_518, 10_012_316_507_006),
+        ):
+            with self.subTest(block=block):
+                curve = CurvePool((curve_dai, curve_usdc, curve_usdt), 2_000, 1_000_000)
+                route = Route(curve, dai_reserve, usdc_reserve, False)
+                self.assertEqual(curve.exchange_dy(DAI, USDC, dai), 0)
+                self.assertEqual(route.output(0), 0)
+                self.assertIsNone(route.output(1))
+                self.assertEqual(route.output(2), 1)
 
     def test_ceiling_covers_smaller_inputs(self):
         for curve_first in (True, False):

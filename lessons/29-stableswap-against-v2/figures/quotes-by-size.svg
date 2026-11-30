@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="360" height="376" viewBox="0 0 360 376"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
-  <title id="title">Buying DAI with USDC</title>
+  <title id="title">Less DAI per USDC as swaps grow</title>
   <desc id="desc">At block 16805001, the Curve quote stays nearly flat through one million USDC while the Uniswap V2 quote falls. Spending 750.841279 USDC on the Curve-first round trip loses money even before gas.</desc>
   <style>
     :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
@@ -8,7 +8,7 @@
     .v2 { stroke: #ac651c; fill: none; stroke-dasharray: 5 3; }
     .v2-point { fill: #ac651c; }
   </style>
-  <text x="12" y="25" font-size="21" font-weight="bold">Buying DAI with USDC</text>
+  <text x="12" y="25" font-size="20" font-weight="bold">Less DAI per USDC as swaps grow</text>
   <text x="12" y="47">Ethereum block 16805001</text>
   <path d="M12 68h27" class="curve" stroke-width="2.5"/>
   <circle cx="25.5" cy="68" r="4" class="curve" stroke-width="2"/>

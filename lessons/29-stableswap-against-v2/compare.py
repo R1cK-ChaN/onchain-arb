@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare Curve 3pool with Uniswap V2 at the pinned Ethereum block."""
+"""Compare Curve 3pool with Uniswap V2 at either published Ethereum block."""
 
 import argparse
 import json
@@ -12,7 +12,7 @@ from pathlib import Path
 
 from curve_math import CurvePool, FEE_DENOMINATOR
 from routes import DAI, USDC, V2_FEE_DEN, V2_FEE_NUM, Route, amount_out
-from snapshot import DECIMALS, RPC, quote_inputs, snapshot
+from snapshot import BLOCK, BLOCK_HASHES, DECIMALS, RPC, quote_inputs, snapshot
 
 # Both fork tests check these settled gas counts at this block and input.
 FORK = json.loads(Path(__file__).with_name("fork-gas.json").read_text())
@@ -53,8 +53,8 @@ def gas_cost(gas, base_fee, usdc_weth):
 
 
 def report(state):
-    if state["block"] != FORK["block"]:
-        raise ValueError("snapshot and fork gas measurements must use the same block")
+    if (state["block"], state["block_hash"]) not in BLOCK_HASHES.items():
+        raise ValueError("expected a published block number and hash")
     pool = CurvePool(state["balances"], state["amplification"], state["fee"])
     check_quotes(pool, state["quotes"])
     dai, usdc = state["dai_usdc"]
@@ -97,12 +97,14 @@ def report(state):
                 print(f"  input {x} -> reverts (input retained before gas)")
             else:
                 print(f"  input {x} -> profit {back - x} (micro-USDC)")
-        back = route.output(FORK_INPUT)
-        cost = gas_cost(FORK_GAS[curve_first], base_fee, state["usdc_weth"])
-        print(
-            f"  Fork at {token(FORK_INPUT)} USDC: returned {token(back)}, "
-            f"gas {FORK_GAS[curve_first]} = {token(cost)} USDC, net {token(back - FORK_INPUT - cost)} USDC"
-        )
+        if state["block"] == FORK["block"]:
+            back = route.output(FORK_INPUT)
+            gas = FORK_GAS[curve_first]
+            cost = gas_cost(gas, base_fee, state["usdc_weth"])
+            print(
+                f"  Fork at {token(FORK_INPUT)} USDC: returned {token(back)}, "
+                f"gas {gas} = {token(cost)} USDC, net {token(back - FORK_INPUT - cost)} USDC"
+            )
     # PF-121: allow the maximum refund even on the intrinsic base alone.
     minimum_cost = Fraction(16_800 * base_fee * ru, rw)
     if best_gross < minimum_cost:
@@ -114,9 +116,13 @@ def report(state):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--block", type=int, choices=BLOCK_HASHES, default=BLOCK,
+        help="published comparison block (default: %(default)s)",
+    )
     parser.add_argument("--offline", action="store_true", help="require the existing block cache")
     args = parser.parse_args()
-    state = snapshot(url=os.environ.get("RPC_URL", RPC), offline=args.offline)
+    state = snapshot(url=os.environ.get("RPC_URL", RPC), offline=args.offline, block=args.block)
     report(state)
 
 

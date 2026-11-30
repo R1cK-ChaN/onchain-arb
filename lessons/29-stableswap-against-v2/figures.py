@@ -30,7 +30,7 @@ def y_position(rate):
 
 
 def quotes_by_size():
-    title = "Buying DAI with USDC"
+    title = "Less DAI per USDC as swaps grow"
     parts = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="360" height="376" viewBox="0 0 360 376"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
   <title id="title">{title}</title>
@@ -41,7 +41,7 @@ def quotes_by_size():
     .v2 {{ stroke: #ac651c; fill: none; stroke-dasharray: 5 3; }}
     .v2-point {{ fill: #ac651c; }}
   </style>
-  <text x="12" y="25" font-size="21" font-weight="bold">{title}</text>
+  <text x="12" y="25" font-size="20" font-weight="bold">{title}</text>
   <text x="12" y="47">Ethereum block {BLOCK}</text>
   <path d="M12 68h27" class="curve" stroke-width="2.5"/>
   <circle cx="25.5" cy="68" r="4" class="curve" stroke-width="2"/>

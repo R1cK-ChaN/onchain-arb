@@ -14,12 +14,17 @@ library and a free Ethereum RPC that serves historical state. The default is
 
 ```bash
 python3 lessons/29-stableswap-against-v2/compare.py
+python3 lessons/29-stableswap-against-v2/compare.py --block 16805000
 ```
 
-The first run fetches block 16805001 and saves the inputs and reference
-quotes in `data/16805001.json` under this lesson. Later runs reuse that
-file. The gas measurement used Forge 1.10.0 and solc 0.8.30 on a local
-fork. The command uses the installed compiler and reads fork state from the RPC.
+The first command reads block 16805001 by default. The second reads the
+preceding block and reports its maximum gross profit and gas cost lower
+bound. Each block's inputs and reference quotes are cached under this lesson
+in `data/16805001.json` or `data/16805000.json`.
+
+Route gas was measured at block 16805001 with Forge 1.10.0 and solc 0.8.30
+on a local fork. The command uses the installed compiler and reads fork state
+from the RPC.
 
 ```bash
 ~/.foundry/bin/forge test --offline --root lessons/29-stableswap-against-v2 --threads 1 \
@@ -30,8 +35,8 @@ fork. The command uses the installed compiler and reads fork state from the RPC.
 
 1. Check the historical block hash. Get the two V2 pair addresses from
    the factory, then batch the reads of token order, decimals, balances,
-   reserves, A, fee and reference quotes. This takes one block-header
-   request and two Multicall3 calls (PF-2, PF-22, PF-25, PF-116).
+   reserves, A, fee and reference quotes. Each uncached block takes one
+   block-header request and two Multicall3 calls (PF-2, PF-22, PF-25, PF-116).
    [Protocol facts and sources](../../docs/protocol-facts.md#pf-116)
 2. Scale the three balances to the same precision. Solve for the invariant
    D once. For each input, hold D fixed and solve for the output balance.
@@ -45,10 +50,11 @@ fork. The command uses the installed compiler and reads fork state from the RPC.
    each leg (PF-23, PF-116). A smaller payout reverts the whole trade.
    Count zero input as abstaining. Search in units of 0.000001 USDC and
    check the neighboring inputs.
-5. Run both orders on separate copies of the fork. Measure the whole route
+5. At block 16805001, run both orders on separate copies of the fork. Measure the whole route
    and the Curve call inside it. Price gas at the block's base fee with a
    zero tip. Convert ETH to USDC at the same block's V2 USDC/WETH reserve
-   ratio and round the cost up to one micro-USDC (PF-6).
+   ratio and round the cost up to one micro-USDC (PF-6). At each block,
+   compare the maximum gross profit with that block's gas cost lower bound (PF-121).
 
 **How the size search finds a maximum.** Rounded profits can tie at several
 inputs. A ternary search finds an initial candidate. The final pool's USDC
@@ -152,8 +158,9 @@ to 0.40455 DAI per USDC, with only about 41 million DAI in the pool at
 the start. Both pool depth and curve shape contribute to these differences.
 
 At block 16805000 the spread exceeded the fee threshold by 0.91626 basis
-points. A Curve-first trade earned at most 0.034278 USDC, below the gas
-cost lower bound of 1.358894 USDC (PF-121). Twelve seconds later, at block
+points. An input of 750.841279 USDC on the Curve-first route earned the
+maximum gross profit of 0.034278 USDC, below the gas cost lower bound of
+1.358894 USDC (PF-121). Twelve seconds later, at block
 16805001, the spread fell short of the same threshold by 0.02817 basis
 points. Neither direction earned a positive gross profit at any size.
 Leaving the USDC in place gave the best net result at both blocks.
@@ -166,8 +173,9 @@ token was worth in dollars. The fork measures gas for a prefunded direct
 route. Acquiring the starting balance, approving the pool, borrowing, paying
 a priority fee and competing for block position would change the cost.
 The fork covered the published input in both orders and the two smallest
-positive V2-first inputs. The size search used integer arithmetic. Other
-venues and USDT round trips were not tested.
+positive V2-first inputs. The size search used integer arithmetic. All round
+trips followed USDC → DAI → USDC through these two venues. The comparisons
+involving USDT covered individual swaps.
 
 ## Offline checks
 
@@ -178,12 +186,14 @@ python3 -m unittest discover -s lessons/29-stableswap-against-v2
 ~/.foundry/bin/forge fmt --root lessons/29-stableswap-against-v2 --check
 ```
 
-The Python tests check the one-micro-USDC revert at block 16805000,
-the quote direction on an imbalanced pool, both encoded Multicall3 requests
-and the refund subtraction for each route. Small synthetic pools let the
-tests compare the search with every integer input. To replay the report
-after the first run, use the cached snapshot.
+The Python tests check the V2-first revert at one micro-USDC and the exact
+payout at two micro-USDC at both blocks. They check the quote direction on an
+imbalanced pool, both Multicall3 requests at each block, and each route's
+charged gas, gas cost and net result in the block 16805001 report. Small
+synthetic pools let the tests compare the search with every integer input.
+After fetching both snapshots, replay either report offline.
 
 ```bash
 python3 lessons/29-stableswap-against-v2/compare.py --offline
+python3 lessons/29-stableswap-against-v2/compare.py --block 16805000 --offline
 ```

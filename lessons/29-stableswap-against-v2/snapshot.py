@@ -10,6 +10,10 @@ from pathlib import Path
 
 BLOCK = 16_805_001
 BLOCK_HASH = "0x3502352d500eb22e3bdf067741a7680510a090e3f51ef30a99ad983266270939"
+BLOCK_HASHES = {
+    16_805_000: "0x90be845712cebb68dabee3094dd5568869c0fc879ae7613de4522e1a89f3f404",
+    BLOCK: BLOCK_HASH,
+}
 RPC = "https://eth.drpc.org"
 DATA = Path(__file__).resolve().parent / "data"
 DAI = "0x6b175474e89094c44da98b954eedeac495271d0f"
@@ -109,10 +113,9 @@ def quote_inputs():
                     yield i, j, dx
 
 
-def read_snapshot(url):
-    block = BLOCK
+def read_snapshot(url, block=BLOCK):
     header = rpc(url, "eth_getBlockByNumber", [hex(block), False])
-    if not header or int(header["number"], 16) != block or header["hash"] != BLOCK_HASH:
+    if not header or int(header["number"], 16) != block or header["hash"] != BLOCK_HASHES[block]:
         raise ValueError(f"unexpected header for Ethereum block {block}")
 
     # Resolve the valuation pair on this chain and check the PF-25 pair at this block.
@@ -159,17 +162,17 @@ def read_snapshot(url):
     )
 
 
-def snapshot(url=RPC, data=DATA, offline=False):
+def snapshot(url=RPC, data=DATA, offline=False, block=BLOCK):
     """Cache complete reads by block. Atomic replacement also permits concurrent readers."""
-    path = data / f"{BLOCK}.json"
+    path = data / f"{block}.json"
     if path.is_file():
         state = json.loads(path.read_text())
-        if state["block"] != BLOCK or state["block_hash"] != BLOCK_HASH:
+        if state["block"] != block or state["block_hash"] != BLOCK_HASHES[block]:
             raise ValueError(f"wrong block in {path}")
         return state
     if offline:
         raise FileNotFoundError(f"no cached snapshot at {path}. Run once without --offline.")
-    state = read_snapshot(url)
+    state = read_snapshot(url, block)
     data.mkdir(exist_ok=True, parents=True)
     with tempfile.NamedTemporaryFile(mode="w", dir=data, delete=False) as f:
         json.dump(state, f, indent=2)

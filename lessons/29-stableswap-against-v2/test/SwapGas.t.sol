@@ -90,13 +90,17 @@ contract SwapGasTest {
         _measure(false);
     }
 
-    function test_oneMicroUsdcV2FirstReverts() public {
+    function test_v2FirstDustBoundary() public {
         uint256 usdcBefore = USDC.balanceOf(address(this));
         uint256 daiBefore = DAI.balanceOf(address(this));
         vm.expectRevert(abi.encodeWithSignature("Error(string)", "Exchange resulted in fewer coins than expected"));
         this.roundTrip(false, 1);
         require(USDC.balanceOf(address(this)) == usdcBefore, "USDC balance changed");
         require(DAI.balanceOf(address(this)) == daiBefore, "DAI balance changed");
+
+        this.roundTrip(false, 2);
+        require(USDC.balanceOf(address(this)) == usdcBefore - 2 + 1, "expected one micro-USDC back");
+        require(DAI.balanceOf(address(this)) == daiBefore, "DAI left over");
     }
 
     function _measure(bool curveFirst) private {
