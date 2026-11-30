@@ -45,6 +45,8 @@ python3 lessons/06-pool-vs-exchange/markout.py --to-block 26499413
 | 后 1 min | 388.64 | +86.93 | 约 271 |
 | 后 5 min | 622.55 | +320.83 | 约 596 |
 
+![区块 26490414–26499413 中的 883 笔兑换，按各自区块前 12 秒的 Binance 价格估值，池子赚 2,047.42 USDC。按区块时间戳的价格估值，池子赚 301.72 USDC，按后 12 秒的价格估值则亏 18.31 USDC。](figures/price-read-time.svg)
+
 | 按区块时间戳估值 | 兑换笔数 | 成交额占比 | 盈亏（USDC） |
 |---|---|---|---|
 | 池子亏损的兑换 | 324 (36.7%) | 74.5% | -942.62 |
@@ -79,3 +81,5 @@ python3 lessons/06-pool-vs-exchange/markout.py --to-block 26499413
 ```bash
 python3 -m unittest discover -s lessons/06-pool-vs-exchange
 ```
+
+运行 `python3 lessons/06-pool-vs-exchange/figures.py` 可重新生成这张图。

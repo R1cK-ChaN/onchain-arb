@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320"
+     role="img" aria-labelledby="title desc" font-family="Roboto, sans-serif" font-size="14"
+     color="#1f2328" fill="currentColor">
+  <title id="title">Twelve seconds change the sign</title>
+  <desc id="desc">The same swaps show a pool gain at the block timestamp and a loss at the Binance price twelve seconds later.</desc>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      svg { color: #e6edf3; }
+      .paper { fill: #0d1117; }
+    }
+  </style>
+  <rect class="paper" width="320" height="320" fill="white"/>
+  <text x="16" y="27" font-size="19" font-weight="bold">Twelve seconds change the sign</text>
+  <text x="16" y="49">Blocks 26490414–26499413</text>
+  <text x="16" y="69">883 swaps over 30.0 hours</text>
+  <text x="16" y="96" font-weight="bold">Binance price read</text>
+  <text x="304" y="96" text-anchor="end" font-weight="bold">Pool result (USDC)</text>
+  <text x="16" y="119">12 s before</text>
+  <text x="304" y="119" text-anchor="end">+2,047.42</text>
+  <path d="M48 124v12" stroke="currentColor"/>
+  <path d="M48 130H293.69" stroke="#307da2" stroke-width="3"/>
+  <circle cx="293.69" cy="130" r="4" fill="#307da2"/>
+  <text x="16" y="157">At block time</text>
+  <text x="304" y="157" text-anchor="end">+301.72</text>
+  <path d="M48 162v12" stroke="currentColor"/>
+  <path d="M48 168H84.21" stroke="#307da2" stroke-width="3"/>
+  <circle cx="84.21" cy="168" r="4" fill="#307da2"/>
+  <text x="16" y="195">12 s after</text>
+  <text x="304" y="195" text-anchor="end">−18.31</text>
+  <path d="M48 200v12" stroke="currentColor"/>
+  <path d="M48 206H45.80" stroke="#ae702d" stroke-width="3"/>
+  <circle cx="45.80" cy="206" r="4" fill="#ae702d"/>
+  <text x="16" y="233">1 min after</text>
+  <text x="304" y="233" text-anchor="end">+388.64</text>
+  <path d="M48 238v12" stroke="currentColor"/>
+  <path d="M48 244H94.64" stroke="#307da2" stroke-width="3"/>
+  <circle cx="94.64" cy="244" r="4" fill="#307da2"/>
+  <text x="16" y="271">5 min after</text>
+  <text x="304" y="271" text-anchor="end">+622.55</text>
+  <path d="M48 276v12" stroke="currentColor"/>
+  <path d="M48 282H122.71" stroke="#307da2" stroke-width="3"/>
+  <circle cx="122.71" cy="282" r="4" fill="#307da2"/>
+  <path d="M16 295h288 M48 295v5 M168 295v5 M288 295v5" fill="none" stroke="currentColor"/>
+  <text x="48" y="314" text-anchor="middle">0</text>
+  <text x="168" y="314" text-anchor="middle">1,000</text>
+  <text x="288" y="314" text-anchor="middle">2,000</text>
+</svg>

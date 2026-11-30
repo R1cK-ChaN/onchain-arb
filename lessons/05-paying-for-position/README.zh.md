@@ -46,6 +46,8 @@ priority fees + withdrawals + direct payments - what the recipient itself sent
 - 这些区块前三个位置上共有 79 笔交易没付优先费，其中 64 笔来自三个发送方。
 - 逐对比较相邻交易的 gas 单价。在 79.4% 的交易组合中，前一笔的单价大于或等于后一笔。
 
+![在区块 26499312–26499401，费用接收方收到的 ETH 中有 38.0% 来自直接付款。各区块的前三笔交易中有 29.3% 没付优先费，后续交易中这一比例为 2.8%。](figures/payments-and-position.svg)
+
 ## 如何解读结果
 
 - **gas 价格只反映了出价的一部分**。在这个样本中，交易回执里查不到的金额远超费用接收方总收款的三分之一。如果只根据优先费估算“抢到机会的人付了多少钱”，就会低估实际支出。这正是第 2 课回测时没能算出的一项。
@@ -66,3 +68,5 @@ priority fees + withdrawals + direct payments - what the recipient itself sent
 ```bash
 python3 -m unittest discover -s lessons/05-paying-for-position
 ```
+
+运行 `python3 lessons/05-paying-for-position/figures.py` 可重新生成这张图。

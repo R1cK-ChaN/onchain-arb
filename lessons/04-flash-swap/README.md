@@ -62,6 +62,8 @@ the round trip is still worked out beforehand, with the same formula.
 
 Each gas figure excludes the 21,000 every transaction pays.
 
+![On fork block 26499359, the zero-balance flash swap earned the same WETH before gas as the self-funded trade. The flash swap used 247,252 gas and the self-funded trade used 156,185.](figures/funding-and-gas.svg)
+
 ## Reading the result
 
 - **Capital is not what limits this trade.** The profit is identical with
@@ -88,3 +90,7 @@ the same transaction. That allows trades whose first step is not a V2 swap.
 The mechanism is the same: money out, a callback, a balance check, a revert
 if the check fails. No lending protocol is used here, and none of their
 terms are recorded in `docs/protocol-facts.md`.
+
+## Offline checks
+
+Regenerate the figure with `python3 lessons/04-flash-swap/figures.py`.

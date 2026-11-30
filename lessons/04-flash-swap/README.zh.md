@@ -50,6 +50,8 @@ FORK_BLOCK=26499359 ~/.foundry/bin/forge test --root lessons/04-flash-swap -vv
 
 表中两项 gas 用量都不含每笔交易固定消耗的 21,000 gas。
 
+![在区块 26499359 的本地 fork 上，扣除 gas 前，零余额闪电兑换和自有资金交易赚到的 WETH 相同。闪电兑换消耗 247,252 gas，自有资金交易消耗 156,185 gas。](figures/funding-and-gas.svg)
+
 ## 如何解读结果
 
 - **这笔交易不受本金限制。** 自己出资和借钱交易的利润完全相同。交易者要发现价差、算出投入量，还要让自己的交易排在别人前面。人人都能做这三件事，竞争也就转向了交易排序（第 5 课）。
@@ -60,3 +62,7 @@ FORK_BLOCK=26499359 ~/.foundry/bin/forge test --root lessons/04-flash-swap -vv
 ## 闪电兑换与闪电贷
 
 本课向参与交易的两个池子之一借款。闪电贷则向第三方借贷协议借款，在同一笔交易中还款并支付手续费。这样，即使第一步不是 V2 兑换，也能使用借来的资金。机制相同，都是先放款，再回调，然后检查余额，检查失败就回滚。本课没有使用借贷协议，`docs/protocol-facts.md` 也没有记录这些协议的借款条款。
+
+## 离线检查
+
+运行 `python3 lessons/04-flash-swap/figures.py` 可重新生成这张图。

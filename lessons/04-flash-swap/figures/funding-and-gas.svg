@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 280"
+     role="img" aria-labelledby="title desc" font-family="Roboto, sans-serif" font-size="14"
+     color="#1f2328" fill="currentColor">
+  <title id="title">Same profit, more gas</title>
+  <desc id="desc">The zero-balance flash swap earns the same WETH before gas as the self-funded trade, but uses more gas.</desc>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      svg { color: #e6edf3; }
+      .paper { fill: #0d1117; }
+    }
+  </style>
+  <rect class="paper" width="320" height="280" fill="white"/>
+  <text x="16" y="27" font-size="20" font-weight="bold">Same profit, more gas</text>
+  <text x="16" y="49">Fork of block 26499359</text>
+  <text x="16" y="80">Profit before gas on either trade</text>
+  <text x="16" y="104" font-size="20" font-weight="bold">0.326701945663677274 WETH</text>
+  <text x="16" y="135" font-weight="bold">Gas used per call</text>
+  <text x="16" y="157">Own funds (50 WETH at start)</text>
+  <text x="304" y="157" text-anchor="end">156,185</text>
+  <rect x="16" y="164" width="179.93" height="11" fill="#307da2"/>
+  <text x="16" y="199">Flash swap (0 WETH at start)</text>
+  <text x="304" y="199" text-anchor="end">247,252</text>
+  <rect x="16" y="206" width="284.83" height="11" fill="#307da2"/>
+  <path d="M16 234v-5h288v5 M160 229v5" fill="none" stroke="currentColor"/>
+  <text x="16" y="249">0</text>
+  <text x="160" y="249" text-anchor="middle">125,000</text>
+  <text x="304" y="249" text-anchor="end">250,000</text>
+  <text x="16" y="272">Excludes the 21,000 gas per transaction.</text>
+</svg>

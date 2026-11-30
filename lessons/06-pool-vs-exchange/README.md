@@ -57,6 +57,8 @@ added or removed) were left out.
 | 1 min after | 388.64 | +86.93 | about 271 |
 | 5 min after | 622.55 | +320.83 | about 596 |
 
+![For the 883 swaps in blocks 26490414–26499413, the pool result was +2,047.42 USDC using Binance prices 12 seconds before each block, +301.72 USDC at block time and −18.31 USDC 12 seconds after.](figures/price-read-time.svg)
+
 | At the block's timestamp | Swaps | Share of volume | Result (USDC) |
 |---|---|---|---|
 | Swaps the pool lost on | 324 (36.7%) | 74.5% | -942.62 |
@@ -119,3 +121,5 @@ the 30 hours.
 ```bash
 python3 -m unittest discover -s lessons/06-pool-vs-exchange
 ```
+
+Regenerate the figure with `python3 lessons/06-pool-vs-exchange/figures.py`.

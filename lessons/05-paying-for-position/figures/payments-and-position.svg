@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 324"
+     role="img" aria-labelledby="title desc" font-family="Roboto, sans-serif" font-size="14"
+     color="#1f2328" fill="currentColor">
+  <title id="title">What priority fees miss</title>
+  <desc id="desc">Direct payments account for 38.0% of recipient income. Zero priority fees are more common in the first three positions.</desc>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      svg { color: #e6edf3; }
+      .paper { fill: #0d1117; }
+    }
+  </style>
+  <rect class="paper" width="320" height="324" fill="white"/>
+  <text x="16" y="27" font-size="20" font-weight="bold">What priority fees miss</text>
+  <text x="16" y="49">Blocks 26499312–26499401</text>
+  <text x="16" y="80" font-weight="bold">ETH received by fee recipients</text>
+  <text x="16" y="106">Priority fees</text>
+  <text x="304" y="106" text-anchor="end">Direct payments</text>
+  <text x="16" y="126">2.8355 ETH</text>
+  <text x="304" y="126" text-anchor="end">1.7413 ETH</text>
+  <rect x="16" y="136" width="178.43" height="16" fill="#307da2"/>
+  <rect x="194.43" y="136" width="109.57" height="16" fill="#ae702d"/>
+  <path d="M194.43 136v16" stroke="currentColor"/>
+  <path d="M194.43 157v5H304v-5" fill="none" stroke="currentColor"/>
+  <text x="249.21" y="180" text-anchor="middle">38.0% of total</text>
+  <text x="16" y="211" font-weight="bold">Transactions with no priority fee (%)</text>
+  <text x="16" y="236">First three positions</text>
+  <text x="304" y="236" text-anchor="end">29.3%</text>
+  <rect x="16" y="242" width="84.38" height="10" fill="#307da2"/>
+  <text x="16" y="272">All later positions</text>
+  <text x="304" y="272" text-anchor="end">2.8%</text>
+  <rect x="16" y="278" width="8.06" height="10" fill="#307da2"/>
+  <path d="M16 301v-5h288v5 M160 296v5" fill="none" stroke="currentColor"/>
+  <text x="16" y="315">0%</text>
+  <text x="160" y="315" text-anchor="middle">50%</text>
+  <text x="304" y="315" text-anchor="end">100%</text>
+</svg>

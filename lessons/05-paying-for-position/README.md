@@ -63,6 +63,8 @@ below it was zero to the last wei in 10 blocks.
 - In 79.4% of neighbouring pairs the earlier transaction paid at least as
   much per gas as the later one.
 
+![In blocks 26499312–26499401, direct payments made up 38.0% of the ETH fee recipients received. In the first three positions, 29.3% of transactions paid no priority fee, compared with 2.8% in later positions.](figures/payments-and-position.svg)
+
 ## Reading the result
 
 - **The gas price is not the whole bid.** Well over a third of what was paid
@@ -109,3 +111,5 @@ below it was zero to the last wei in 10 blocks.
 ```bash
 python3 -m unittest discover -s lessons/05-paying-for-position
 ```
+
+Regenerate the figure with `python3 lessons/05-paying-for-position/figures.py`.
