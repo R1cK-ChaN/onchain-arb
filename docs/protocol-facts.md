@@ -506,6 +506,72 @@ transaction in this lesson.
 
 - **Source:** [EIP-1559, specification](https://eips.ethereum.org/EIPS/eip-1559#specification),
   [EIP-3529, refund cap](https://eips.ethereum.org/EIPS/eip-3529#specification).
+### PF-80
+
+Uniswap V2 pairs emit `Swap` with four unsigned amounts in the data, in
+the order `amount0In`, `amount1In`, `amount0Out`, `amount1Out`. The taker
+receives output minus input on each side. In V3 the first two data words of
+`Swap` are signed changes in the pool's balances. Negating them gives the
+taker's two legs. V4 has a different `Swap` topic emitted by its PoolManager.
+ERC-20 transfers and approvals, WETH deposits and withdrawals, and a V2
+pair's `Sync` (PF-5) have separate event signatures.
+
+- **Source:** [V2 pair](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol),
+  [V3 pool events](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/pool/IUniswapV3PoolEvents.sol),
+  [V4 PoolManager](https://github.com/Uniswap/v4-core/blob/main/src/interfaces/IPoolManager.sol),
+  [ERC-20 events](https://eips.ethereum.org/EIPS/eip-20#events),
+  [WETH9](https://github.com/gnosis/canonical-weth/blob/master/contracts/WETH9.sol).
+  Lesson 22 matched the V2 and V3 pool logs to receipts on blocks
+  26526888..26527187. It used the V4 topic only to count additional swaps.
+- **Checked:** 2026-11-30
+
+### PF-81
+
+USDT is `0xdac17f958d2ee523a2206206994597c13d831ec7` and has 6 decimals.
+The Uniswap V3 factory at `0x1f98431c8ad98523631ae4a59f267346ea31f984`
+returns a pool by token pair and fee tier. Tier 500 means 0.05%. These
+factory results and token orders were read at block 26527187.
+
+| Pool | Address | token0 | token1 |
+|---|---|---|---|
+| Uniswap V2 USDC/WETH | `0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc` | USDC | WETH |
+| Uniswap V3 USDC/WETH 500 | `0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640` | USDC | WETH |
+| Uniswap V3 WETH/USDT 500 | `0x11b815efb8f581194ae79006d24e0d814b7697f6` | WETH | USDT |
+
+- **Source:** [Tether supported protocols](https://tether.to/en/supported-protocols/),
+  [Uniswap V3 deployments](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments),
+  [V3 factory interface](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/IUniswapV3Factory.sol).
+  Lesson 22 read `getPair` (PF-2), `getPool`, both token slots of each pool,
+  and `decimals()` for the three tokens together through PF-22.
+- **Checked:** 2026-11-30
+
+### PF-82
+
+In execution RPC results, `receipt.from` identifies the transaction sender.
+`receipt.logs` includes events emitted during the whole transaction.
+`logIndex` gives the log position in the block, and `transactionIndex` gives
+the zero-based transaction position. The block's `miner` is its execution
+fee recipient. Its `extraData` is arbitrary data and can include a label.
+
+- **Source:** [Execution API receipts](https://github.com/ethereum/execution-apis/blob/main/src/schemas/receipt.yaml),
+  [block schema](https://github.com/ethereum/execution-apis/blob/main/src/schemas/block.yaml),
+  [Ethereum JSON-RPC](https://ethereum.org/en/developers/apis/json-rpc/).
+  Lesson 22 checked receipt transaction hashes, indices and block hashes
+  against the selected pool logs on blocks 26526888..26527187.
+- **Checked:** 2026-11-30
+
+### PF-83
+
+For a Fulu block, the Beacon API's `GET /eth/v1/beacon/blinded_blocks/{slot}`
+returns the validator's `proposer_index` and the execution payload header's
+`block_hash` in the same block message. On mainnet in the lesson 22 window,
+`(timestamp - genesis_time) / SECONDS_PER_SLOT` gave the slot, with genesis
+time 1606824023 and 12 seconds per slot.
+
+- **Source:** [Beacon API blinded block](https://github.com/ethereum/beacon-APIs/blob/master/apis/beacon/blocks/blinded_block.yaml),
+  [consensus slot clock](https://github.com/ethereum/consensus-specs/blob/master/specs/bellatrix/beacon-chain.md#compute_timestamp_at_slot).
+  Lesson 22 read `/eth/v1/beacon/genesis` and `/eth/v1/config/spec` and
+  matched all 65 candidate-bearing execution hashes on blocks 26526888..26527187.
 - **Checked:** 2026-11-30
 
 ## Polymarket
@@ -1143,4 +1209,21 @@ price or customer transaction list.
 - **Source:** [Controller event](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol#L106-L121),
   [initial assignment](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L354-L371)
   and [transfer logic](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L522-L559).
+## Binance
+
+### PF-84
+
+For the spot REST klines in PF-19, column 6 is the inclusive close time and
+column 8 is the number of trades (zero-based columns, default timestamps
+in milliseconds). The one-second candle opening at Unix second `s` closes
+at `1000*s + 999` milliseconds. Its close can first be used at the next
+whole second. The spot `bookTicker` request takes symbols and returns the
+current best bid and ask. It has no historical-time parameter. Binance's
+documented public spot archive lists trades, aggregate trades and klines.
+
+- **Source:** [Binance spot market data](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#market-data-endpoints),
+  [Binance public archive](https://github.com/binance/binance-public-data#spot).
+  Lesson 22 checked both timestamps on 3,599 consecutive one-second candles
+  per symbol for ETHUSDC and ETHUSDT, opening 2026-11-30 08:26:58 through
+  09:26:56 UTC.
 - **Checked:** 2026-11-30
