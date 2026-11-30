@@ -57,6 +57,23 @@ def report(events, parent, base_fees, receipt_prices):
 
 
 class HistoryTest(unittest.TestCase):
+    def test_receipt_fee_includes_blob_gas(self):
+        receipt = {
+            "type": "0x3",
+            "from": "sender",
+            "to": "target",
+            "gasUsed": hex(21_000),
+            "effectiveGasPrice": hex(10**9),
+            "blobGasUsed": hex(131_072),
+            "blobGasPrice": hex(10**9),
+            "logs": [],
+        }
+        rpc = Mock()
+        rpc.call.side_effect = [receipt, {"baseFeePerGas": hex(10**9)}]
+        reserves = (2000 * 10**6, 10**18)  # 2,000 USDC per ETH
+        info = replay.describe_transaction(rpc, {"tx": "blob", "block": 100}, reserves)
+        self.assertEqual(info["fee"], 304_144)  # micro-USDC
+
     def test_same_sender_pairs_can_have_intervening_transactions(self):
         depth = 1000 * 10**18
         stable = 2000 * 1000 * 10**6
@@ -102,3 +119,25 @@ class HistoryTest(unittest.TestCase):
         self.assertIn("0.016708 USDC", output)  # 200,000 gas at the profit peak
         self.assertIn("fee 0.021993 USDC", output)
         self.assertIn("fee 0.010187 USDC", output)
+
+    def test_repeated_reserves_do_not_count_as_changes(self):
+        stable, depth = 2000 * 10**6, 10**18
+        parent = {pool: (stable, depth) for pool in replay.POOLS}
+        events = [
+            event(10, 1, 0, replay.UNI, stable, depth),
+            event(10, 1, 1, replay.SUSHI, stable, depth),
+        ]
+        output = report(events, parent, {}, {})
+        for pool in parent:
+            self.assertRegex(output, rf"{pool}\s+0 reserve changes")
+        self.assertIn("0 transactions, 0 of them change both pools", output)
+
+        events.extend([
+            event(10, 2, 2, replay.SUSHI, stable + 1, depth),
+            event(10, 3, 3, replay.SUSHI, stable + 1, depth),
+            event(10, 3, 4, replay.UNI, stable, depth + 1),
+        ])
+        output = report(events, parent, {}, {})
+        for pool in parent:
+            self.assertRegex(output, rf"{pool}\s+1 reserve changes")
+        self.assertIn("2 transactions, 0 of them change both pools", output)

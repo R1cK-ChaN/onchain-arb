@@ -31,7 +31,7 @@ def parent_state(sushi_price=2000):
 class ReplayTest(unittest.TestCase):
     def test_first_249_quiet_blocks_count_toward_the_distribution(self):
         first, last = 26490264, 26499263
-        events = [event(first, 0, UNI, 2000), event(first + 249, 0, SUSHI, 2002)]
+        events = [event(first + 249, 0, SUSHI, 2002)]
         gaps, _ = replay(events, parent_state(), first)
         total, *_ = time_weighted_quantiles(gaps, last)
         self.assertEqual(total, 9000)

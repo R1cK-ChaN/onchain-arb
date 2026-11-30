@@ -4,11 +4,11 @@ from pathlib import Path
 
 
 # README.md, "Observed". Gaps are in tenths of a basis point.
-FIRST_BLOCK, LAST_BLOCK = 26_518_411, 26_527_410
+FIRST_BLOCK, LAST_BLOCK = 26_518_762, 26_527_761
 HOURS = "30.1"
 BLOCK_ENDS, OUTSIDE_BAND = 9_000, 3
 EXCURSIONS, CLOSED_IN_SAME_BLOCK = 6, 3
-GAPS = (("Median", 26), ("90th pct.", 111), ("99th pct.", 399), ("Maximum", 808))
+GAPS = (("Median", 25), ("90th pct.", 112), ("99th pct.", 399), ("Maximum", 808))
 
 
 def gap_position(tenths):

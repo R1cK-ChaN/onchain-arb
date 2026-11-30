@@ -1,19 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="400" height="365" viewBox="0 0 320 292"
      role="img" aria-labelledby="title desc" font-family="Roboto, Arial, sans-serif" font-size="15" fill="currentColor">
   <title id="title">Price gap at block end</title>
-  <desc id="desc">Blocks 26518411–26527410. 3 of 9,000 block ends outside the fee band. 3 of 6 excursions closed in the same block.</desc>
+  <desc id="desc">Blocks 26518762–26527761. 3 of 9,000 block ends outside the fee band. 3 of 6 excursions closed in the same block.</desc>
   <style>
     svg { color: #20262e; background: #fff; }
     @media (prefers-color-scheme: dark) { svg { color: #e7edf3; background: #151a20; } }
   </style>
   <text x="12" y="26" font-size="20" font-weight="bold">Price gap at block end</text>
-  <text x="12" y="47">Blocks 26518411–26527410 (30.1 hours)</text>
+  <text x="12" y="47">Blocks 26518762–26527761 (30.1 hours)</text>
   <text x="12" y="85">Median</text>
   <rect x="84" y="75" width="5" height="10" fill="#237f78"/>
-  <text x="95" y="85">2.6</text>
+  <text x="95" y="85">2.5</text>
   <text x="12" y="111">90th pct.</text>
   <rect x="84" y="101" width="22" height="10" fill="#237f78"/>
-  <text x="112" y="111">11.1</text>
+  <text x="112" y="111">11.2</text>
   <text x="12" y="137">99th pct.</text>
   <rect x="84" y="127" width="80" height="10" fill="#237f78"/>
   <text x="170" y="137">39.9</text>

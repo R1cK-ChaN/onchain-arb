@@ -29,7 +29,7 @@ from tempfile import NamedTemporaryFile
 DEFAULT_RPC_URL = "https://ethereum-rpc.publicnode.com"
 DEFAULT_STATE_RPC_URL = "https://eth.drpc.org"
 
-# PF-2, PF-3: the USDC/WETH pair of each factory. token0 is USDC in both.
+# PF-103 gives both pair addresses. PF-3 identifies USDC as token0 in each.
 POOLS = {
     "Uniswap V2": "0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc",
     "SushiSwap": "0x397ff1542f962076d0bfe58ea045ffa2d347aca0",
@@ -263,7 +263,8 @@ def replay(events, parent_state, first_block):
                 current["peak_gap"] = gap
             if profit > current["profit"]:
                 current.update(input=best_input, profit=profit,
-                               peak_block=block, uni_at_peak=state[UNI])
+                               peak_block=block, peak_event=event,
+                               gap_at_peak=gap, uni_at_peak=state[UNI])
         elif current is not None:
             current["close"] = event
             current["uni_at_close"] = state[UNI]
@@ -296,9 +297,9 @@ def time_weighted_quantiles(block_gaps, last_block):
     return total, [percentile(p) for p in (50, 90, 99)], weighted[-1][0], outside
 
 
-def fee_usdc(gas_used, price, uni_reserves):
+def fee_usdc(fee_wei, uni_reserves):
     """Convert the gas fee in wei to micro-USDC at this event's reserves."""
-    return gas_used * price * uni_reserves[0] // uni_reserves[1]
+    return fee_wei * uni_reserves[0] // uni_reserves[1]
 
 
 def describe_transaction(rpc, event, uni_reserves):
@@ -308,13 +309,16 @@ def describe_transaction(rpc, event, uni_reserves):
     gas_used = int(receipt["gasUsed"], 16)
     price = int(receipt["effectiveGasPrice"], 16)
     base_fee = int(block["baseFeePerGas"], 16)
+    fee_wei = gas_used * price
+    if receipt.get("type") == "0x3" or receipt.get("blobGasUsed") is not None:
+        fee_wei += int(receipt["blobGasUsed"], 16) * int(receipt["blobGasPrice"], 16)
 
     return {
         "from": receipt["from"],
         "to": receipt["to"],
         "gas_used": gas_used,
         "logs": len(receipt["logs"]),
-        "fee": fee_usdc(gas_used, price, uni_reserves),
+        "fee": fee_usdc(fee_wei, uni_reserves),
         "base_fee_gwei": base_fee / 1e9,
         "priority_gwei": (price - base_fee) / 1e9,
     }
@@ -329,7 +333,7 @@ def print_transaction(label, event, info):
         return
     print(
         f"            from {info['from']} to {info['to']}\n"
-        f"            {info['gas_used']:,} gas, {info['logs']} logs,"
+        f"            {info['gas_used']:,} execution gas, {info['logs']} logs,"
         f" fee {usdc(info['fee'], 6)} USDC,"
         f" base fee {info['base_fee_gwei']:.4f} gwei,"
         f" priority fee {info['priority_gwei']:.9f} gwei"
@@ -383,9 +387,16 @@ def main():
     events = fetch_events(rpc, first_block, last_block, args.chunk)
     block_gaps, excursions = replay(events, initial, first_block)
 
+    previous = initial.copy()
+    changes = dict.fromkeys(POOLS, 0)
     pools_by_tx = {}
     for event in events:
-        pools_by_tx.setdefault(event["tx"], set()).add(event["pool"])
+        pool = event["pool"]
+        reserves = event["usdc"], event["weth"]
+        if reserves != previous[pool]:
+            previous[pool] = reserves
+            changes[pool] += 1
+            pools_by_tx.setdefault(event["tx"], set()).add(pool)
     both = {tx for tx, pools in pools_by_tx.items() if len(pools) == 2}
 
     def timestamp(block):
@@ -393,8 +404,7 @@ def main():
 
     hours = (timestamp(last_block) - timestamp(first_block)) / 3600
     print(f"blocks {first_block}..{last_block} ({args.blocks:,} blocks, {hours:.1f} hours)")
-    for name in POOLS:
-        count = sum(1 for e in events if e["pool"] == name)
+    for name, count in changes.items():
         print(f"  {name:<11} {count:5d} reserve changes")
     print(f"  {len(pools_by_tx):,} transactions, {len(both)} of them change both pools")
     print()
@@ -434,10 +444,16 @@ def main():
             return info
 
         peak_block = excursion["peak_block"]
+        peak_event = excursion["peak_event"]
+        if peak_event is None:
+            position = f"entry to block {peak_block}"
+        else:
+            position = f"block {peak_block} tx #{peak_event['tx_index']} log #{peak_event['log_index']}"
+        print(f"    profit peak at {position}, gap {float(excursion['gap_at_peak']):+.1f} bps")
         try:
             header = rpc.call("eth_getBlockByNumber", [hex(peak_block), False])
             base_fee = int(header["baseFeePerGas"], 16)
-            standalone = fee_usdc(args.gas_units, base_fee, excursion["uni_at_peak"])
+            standalone = fee_usdc(args.gas_units * base_fee, excursion["uni_at_peak"])
             print(f"    {args.gas_units:,} gas at the profit peak in block {peak_block}"
                   f" would cost {usdc(standalone, 6)} USDC at the base fee")
         except (RuntimeError, KeyError, TypeError) as error:
