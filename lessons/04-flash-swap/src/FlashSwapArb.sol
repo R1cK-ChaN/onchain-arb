@@ -21,7 +21,7 @@ library V2Math {
     }
 }
 
-/// The round trip of lesson 3, without the caller owning anything.
+/// The round trip of lesson 3, without the caller supplying swap principal.
 ///
 /// Lesson 3:  pay `amountIn` into `first`, take the middle token out,
 ///            swap it in `second`, keep what comes back.
@@ -30,8 +30,8 @@ library V2Math {
 ///            of what came back, keep the rest.
 ///
 /// `first` ends up with exactly the input it would have received in lesson 3,
-/// so the profit is the same number. If the round trip does not cover the
-/// repayment, the call reverts and `first` never paid anything out.
+/// so the gross profit is the same. If repayment would leave zero profit or
+/// a loss, the call reverts and both pools' transfers are undone.
 ///
 /// This is a lesson, not something to deploy: anyone can call it, and it
 /// trusts whatever pair addresses it is given.
@@ -40,7 +40,7 @@ contract FlashSwapArb {
     error Unauthorized();
     error TransferFailed();
 
-    /// The pair whose callback is expected right now, or zero.
+    /// The caller-supplied pair whose callback is expected right now, or zero.
     address private activePair;
 
     function flashRoundTrip(IPair first, IPair second, address tokenIn, uint256 amountIn)

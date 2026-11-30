@@ -392,6 +392,14 @@ top-level value debits and credits the same balance.
 - **Source:** [EIP-658, receipt status](https://eips.ethereum.org/EIPS/eip-658),
   [EIP-140, rollback](https://eips.ethereum.org/EIPS/eip-140),
   [Geth, `Transfer`](https://github.com/ethereum/go-ethereum/blob/v1.15.11/core/evm.go).
+### PF-137
+
+Before an EIP-1559 transaction executes, the sender must have enough ETH for
+the value it sends plus `gas_limit * max_fee_per_gas`. ETH or tokens earned
+during execution cannot fund this upfront check.
+
+- **Source:** [EIP-1559 specification](https://eips.ethereum.org/EIPS/eip-1559#specification),
+  sender balance checks before `execute_transaction`.
 - **Checked:** 2026-11-30
 
 ## Polymarket

@@ -2,6 +2,8 @@
 pragma solidity 0.8.30;
 
 import {FlashSwapArb, IPair, IERC20, V2Math} from "../src/FlashSwapArb.sol";
+import {FundedRoundTrip, IFundedToken} from "./FundedRoundTrip.sol";
+import {Sizing} from "./Sizing.sol";
 
 interface IWETH is IERC20 {
     function deposit() external payable;
@@ -9,13 +11,14 @@ interface IWETH is IERC20 {
 
 /// The Foundry cheatcodes this lesson uses. They exist only on the local fork.
 interface Vm {
-    function createSelectFork(string calldata url) external returns (uint256);
     function createSelectFork(string calldata url, uint256 blockNumber) external returns (uint256);
     function envOr(string calldata name, string calldata defaultValue) external view returns (string memory);
     function envOr(string calldata name, uint256 defaultValue) external view returns (uint256);
     function deal(address account, uint256 newBalance) external;
     function prank(address sender) external;
     function expectRevert(bytes calldata revertData) external;
+    function snapshotState() external returns (uint256);
+    function revertToState(uint256 snapshotId) external returns (bool);
 }
 
 /// Borrows USDC from a pair and pays back whatever WETH it is told to.
@@ -36,9 +39,24 @@ contract Borrower {
     }
 }
 
-/// Runs against a local copy of Ethereum mainnet. Nothing here reaches a
-/// live network: the accounts are made up and their ETH is conjured by
-/// `vm.deal`.
+/// A test double that calls back during swap with a different sender argument.
+contract WrongSenderPair {
+    address public immutable token0;
+
+    constructor(address usdc) {
+        token0 = usdc;
+    }
+
+    function getReserves() external pure returns (uint112, uint112, uint32) {
+        return (2, 1, 0);
+    }
+
+    function swap(uint256 amount0, uint256 amount1, address to, bytes calldata data) external {
+        FlashSwapArb(to).uniswapV2Call(address(0), amount0, amount1, data);
+    }
+}
+
+/// The fork reads mainnet state over RPC. All calls and balance changes run locally.
 contract FlashSwapArbTest {
     Vm private constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
@@ -48,7 +66,7 @@ contract FlashSwapArbTest {
     IPair private constant UNI = IPair(0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc);
     IPair private constant SUSHI = IPair(0x397FF1542f962076d0BFE58eA045FfA2d347ACa0);
 
-    /// Owns no WETH, no USDC and no ETH, and has approved nothing.
+    /// The flash test checks this address's starting balances at the pinned block.
     address private constant TRADER = address(0xA11CE);
     address private constant WHALE = address(0xCAFE);
 
@@ -62,9 +80,8 @@ contract FlashSwapArbTest {
 
     function setUp() public {
         string memory url = vm.envOr("RPC_URL", string("https://ethereum-rpc.publicnode.com"));
-        uint256 forkBlock = vm.envOr("FORK_BLOCK", uint256(0));
-        if (forkBlock == 0) vm.createSelectFork(url);
-        else vm.createSelectFork(url, forkBlock);
+        uint256 forkBlock = vm.envOr("FORK_BLOCK", uint256(26527219));
+        vm.createSelectFork(url, forkBlock);
 
         arb = new FlashSwapArb();
         _giveWeth(WHALE, WHALE_SELLS);
@@ -73,43 +90,67 @@ contract FlashSwapArbTest {
 
     // ---- Scenario 1 -------------------------------------------------------
 
-    function test_WithNothing_FlashRoundTripEarnsTheLesson3Profit() public {
-        require(IERC20(WETH).balanceOf(TRADER) == 0 && TRADER.balance == 0, "the trader should start with nothing");
+    function test_FlashAndFundedRoutesMatch() public {
+        require(
+            IERC20(WETH).balanceOf(TRADER) == 0 && IERC20(USDC).balanceOf(TRADER) == 0 && TRADER.balance == 0,
+            "the flash trader must start with zero WETH, USDC and ETH"
+        );
         _whaleSellsIntoSushi();
 
-        // The same input and the same prediction as lesson 3.
-        uint256 amountIn = _bestInput(UNI, SUSHI);
-        require(amountIn > 0, "the large trade did not open a profitable gap");
-        uint256 predictedProfit = _quote(UNI, SUSHI, amountIn) - amountIn;
+        (uint256 uniUsdc, uint256 uniWeth) = _reserves(UNI);
+        (uint256 sushiUsdc, uint256 sushiWeth) = _reserves(SUSHI);
+        uint256 amountIn = Sizing.candidate(uniUsdc, uniWeth, sushiUsdc, sushiWeth);
+        uint256 amountBack = _quote(UNI, SUSHI, amountIn);
+        require(amountBack > amountIn, "the chosen size must earn a profit after the sale");
+        uint256 snapshot = vm.snapshotState();
 
         vm.prank(TRADER);
         uint256 gasBefore = gasleft();
         uint256 profit = arb.flashRoundTrip(UNI, SUSHI, WETH, amountIn);
-        uint256 gasUsed = gasBefore - gasleft();
+        uint256 flashGas = gasBefore - gasleft();
 
-        require(profit == predictedProfit, "profit differs from the off-chain prediction");
-        require(IERC20(WETH).balanceOf(TRADER) == predictedProfit, "trader balance does not show the profit");
+        require(profit == amountBack - amountIn, "profit differs from the integer quote");
+        require(IERC20(WETH).balanceOf(TRADER) == profit, "flash trader did not receive the profit");
         require(
             IERC20(WETH).balanceOf(address(arb)) == 0 && IERC20(USDC).balanceOf(address(arb)) == 0,
             "the contract kept tokens"
         );
 
-        emit log_named_decimal_uint("trader's WETH before", 0, 18);
+        bytes32 flashReserves = _reservesHash();
+        require(vm.revertToState(snapshot), "could not restore the post-sale state");
+        uint256 fundedGas = _runFundedControl(amountIn, profit);
+        require(_reservesHash() == flashReserves, "final pool reserves differ");
+
+        (uint256 finalUniUsdc,) = _reserves(UNI);
         emit log_named_decimal_uint("round-trip size (WETH)", amountIn, 18);
-        emit log_named_decimal_uint("predicted profit (WETH)", predictedProfit, 18);
-        emit log_named_decimal_uint("trader's WETH after", IERC20(WETH).balanceOf(TRADER), 18);
-        emit log_named_uint("gas used by the call, without the 21,000 base", gasUsed);
+        emit log_named_decimal_uint("USDC from Uniswap", uniUsdc - finalUniUsdc, 6);
+        emit log_named_decimal_uint("WETH back from SushiSwap", amountBack, 18);
+        emit log_named_decimal_uint("gross profit on each route (WETH)", profit, 18);
+        emit log_named_uint("funded call gas", fundedGas);
+        emit log_named_uint("flash call gas", flashGas);
+    }
+
+    function _runFundedControl(uint256 amountIn, uint256 expectedProfit) private returns (uint256 gasUsed) {
+        FundedRoundTrip funded = new FundedRoundTrip();
+        uint256 start = 50 ether;
+        _giveWeth(TRADER, start);
+        vm.prank(TRADER);
+        require(IFundedToken(WETH).approve(address(funded), type(uint256).max), "WETH approval failed");
+
+        vm.prank(TRADER);
+        uint256 gasBefore = gasleft();
+        uint256 profit = funded.roundTrip(UNI, SUSHI, WETH, amountIn);
+        gasUsed = gasBefore - gasleft();
+        require(profit == expectedProfit, "funded and flash profits differ");
+        require(IERC20(WETH).balanceOf(TRADER) == start + profit, "funded trader did not receive the profit");
     }
 
     // ---- Scenario 2 -------------------------------------------------------
 
-    function test_InsideFeeBand_FlashRoundTripRevertsAndChangesNothing() public {
-        require(
-            _bestInput(UNI, SUSHI) == 0 && _bestInput(SUSHI, UNI) == 0,
-            "this fork block already holds a real gap; run again at another block"
-        );
+    function test_LosingQuoteRevertsAndPreservesReserves() public {
         uint256 amountIn = 1 ether;
         uint256 wouldComeBack = _quote(UNI, SUSHI, amountIn);
+        require(wouldComeBack < amountIn, "the untouched pools must quote a loss at this size");
         bytes32 reservesBefore = _reservesHash();
 
         vm.expectRevert(abi.encodeWithSelector(FlashSwapArb.NotProfitable.selector, amountIn, wouldComeBack));
@@ -117,7 +158,22 @@ contract FlashSwapArbTest {
         arb.flashRoundTrip(UNI, SUSHI, WETH, amountIn);
 
         require(_reservesHash() == reservesBefore, "a reverted round trip changed pool reserves");
-        emit log_named_decimal_uint("1 WETH borrowed would return (WETH)", wouldComeBack, 18);
+        emit log_named_decimal_uint("WETH back for a 1 WETH repayment", wouldComeBack, 18);
+    }
+
+    function test_ExactRepaymentRevertsAndPreservesReserves() public {
+        _whaleSellsIntoSushi();
+        // On this fork the WETH paid for one micro-USDC buys that same unit back.
+        (uint256 usdc, uint256 weth) = _reserves(SUSHI);
+        uint256 amountIn = V2Math.amountOut(1, usdc, weth);
+        require(amountIn > 0 && _quote(UNI, SUSHI, amountIn) == amountIn, "expected a break-even quote");
+        bytes32 reservesBefore = _reservesHash();
+
+        vm.expectRevert(abi.encodeWithSelector(FlashSwapArb.NotProfitable.selector, amountIn, amountIn));
+        vm.prank(TRADER);
+        arb.flashRoundTrip(UNI, SUSHI, WETH, amountIn);
+
+        require(_reservesHash() == reservesBefore, "a break-even round trip changed pool reserves");
     }
 
     // ---- Scenario 3 -------------------------------------------------------
@@ -148,6 +204,12 @@ contract FlashSwapArbTest {
         bytes memory data = abi.encode(SUSHI, WETH, USDC, uint256(1 ether), address(this));
         vm.expectRevert(abi.encodeWithSelector(FlashSwapArb.Unauthorized.selector));
         arb.uniswapV2Call(address(arb), 1, 0, data);
+    }
+
+    function test_ActivePairWithWrongSenderReverts() public {
+        IPair first = IPair(address(new WrongSenderPair(USDC)));
+        vm.expectRevert(abi.encodeWithSelector(FlashSwapArb.Unauthorized.selector));
+        arb.flashRoundTrip(first, SUSHI, WETH, 1 ether);
     }
 
     // ---- Helpers ----------------------------------------------------------
@@ -184,29 +246,5 @@ contract FlashSwapArbTest {
         (uint256 usdc1, uint256 weth1) = _reserves(first);
         (uint256 usdc2, uint256 weth2) = _reserves(second);
         return V2Math.amountOut(V2Math.amountOut(amountIn, weth1, usdc1), usdc2, weth2);
-    }
-
-    /// The WETH input with the largest round-trip profit, or 0 if there is none.
-    /// Same formula as lessons 1 and 3.
-    function _bestInput(IPair first, IPair second) private view returns (uint256) {
-        (uint256 usdc1, uint256 weth1) = _reserves(first);
-        (uint256 usdc2, uint256 weth2) = _reserves(second);
-        uint256 a = 997 * 997 * usdc1 * weth2;
-        uint256 b = 1000 * 1000 * weth1 * usdc2;
-        uint256 c = 997 * (1000 * usdc2 + 997 * usdc1);
-        if (a <= b) return 0;
-        uint256 root = _sqrt(a) * _sqrt(b);
-        if (root <= b) return 0;
-        return (root - b) / c;
-    }
-
-    function _sqrt(uint256 x) private pure returns (uint256 y) {
-        if (x == 0) return 0;
-        uint256 z = (x + 1) / 2;
-        y = x;
-        while (z < y) {
-            y = z;
-            z = (x / z + z) / 2;
-        }
     }
 }

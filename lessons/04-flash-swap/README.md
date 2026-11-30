@@ -1,96 +1,106 @@
-# Lesson 4: the same trade with nothing in hand
+# Lesson 4: the same trade without supplying swap principal
 
-In lesson 3 the trader owned the 4.4 WETH that went around the loop. Here the
-trader owns nothing: no WETH, no USDC, no ETH. The first pool hands over its
-output before it is paid, and gets paid out of the proceeds a moment later,
-inside the same transaction.
-
-Nothing here reaches a live network. See lesson 3 for how the fork works.
+How can a trader sell USDC on SushiSwap before paying Uniswap for it?
+Uniswap sends the USDC first. During its callback, the contract sells that
+USDC for WETH, repays Uniswap in WETH and sends the surplus to the trader.
+The two swaps and the repayment happen in one call (PF-9).
 
 ## Run it
 
-```bash
-~/.foundry/bin/forge test --root lessons/04-flash-swap -vv
-```
-
-Pin the fork block to compare with the numbers below, while the public
-endpoint still keeps that block's state:
+From the repository root, with Foundry installed:
 
 ```bash
-FORK_BLOCK=26499359 ~/.foundry/bin/forge test --root lessons/04-flash-swap -vv
+FORK_BLOCK=26527219 ~/.foundry/bin/forge test --root lessons/04-flash-swap -vv
 ```
 
-## How it differs from lesson 3
+The test defaults to this block. Foundry reads missing mainnet state from a
+free public RPC endpoint and executes all swaps and reverts locally. Set
+`RPC_URL` to a free Ethereum endpoint that serves the pinned block if needed.
 
-| Step | Lesson 3 | Lesson 4 |
+## What it does
+
+1. Check that the flash trader starts with zero ETH, WETH and USDC. On the
+   fork, sell 5 WETH into SushiSwap to open a gap. For the return
+   trade, estimate the USDC quantity near the peak of the unrounded profit
+   curve. Quote two adjacent micro-USDC amounts. For each, round the WETH
+   input up to the first wei that buys at least that much USDC. Compare the
+   profits after both swaps have rounded down (PF-1, PF-4).
+2. Save the post-sale state. Use `vm.prank` to call as the flash trader.
+   The callback sells the USDC, repays the first pool and pays the trader. Check the
+   received WETH against the quote and both token balances of the contract
+   against zero.
+3. Restore the snapshot. Give the same trader 50 WETH on the fork and approve
+   the self-funded contract from lesson 3. Run the same size, paying Uniswap
+   before the swap. Compare the trader's WETH gain and all four final pool
+   reserves with the flash run.
+4. Exercise the repayment and callback checks separately. The trading contract
+   reverts on a loss or an exact break-even. A separate borrower repays too
+   little and then tries again in full. The trading contract also rejects an
+   idle callback and an active pair that passes the wrong `sender`.
+
+The funding paths are in [FlashSwapArb.sol](src/FlashSwapArb.sol) and
+[FundedRoundTrip.sol](test/FundedRoundTrip.sol). The pool rules are in the
+[protocol facts](../../docs/protocol-facts.md).
+
+## Observed on a fork of block 26527219
+
+Both runs started from the same pool reserves after the local sale of 5 WETH.
+
+| | Self-funded | Flash swap |
 |---|---|---|
-| 1 | Pay WETH into the first pool | Ask the first pool for USDC, paying nothing yet |
-| 2 | First pool sends USDC to the second pool | First pool sends USDC to the contract and calls it back (PF-9) |
-| 3 | Second pool sends WETH to the trader | Contract swaps the USDC in the second pool for WETH |
-| 4 | Revert if the trader got back less than it paid | Revert if the WETH does not cover what the first pool is owed |
-| 5 | | Pay the first pool its WETH, send the rest to the trader |
+| Trader's WETH before | 50 | 0 |
+| WETH paid to Uniswap | 4.406744034496239460 | 4.406744034496239460 |
+| USDC from Uniswap | 7,262.568333 | 7,262.568333 |
+| WETH from SushiSwap | 4.727696776328325214 | 4.727696776328325214 |
+| Trader's WETH gain before gas | 0.320952741832085754 | 0.320952741832085754 |
+| Gas measured around the call | 148,634 | 247,339 |
 
-The first pool receives the same WETH and gives the same USDC in both
-lessons, only in the opposite order. Both pools end in the same state, so
-the profit is the same number.
+![At block 26527219 both routes earned the same WETH before gas. The self-funded call used 148,634 gas and the flash call used 247,339.](figures/funding-and-gas.svg)
 
-[src/FlashSwapArb.sol](src/FlashSwapArb.sol) is the contract. The size of
-the round trip is still worked out beforehand, with the same formula.
-
-## The four scenarios
-
-1. **Starting with nothing.** After the same made-up 5 WETH sale as in
-   lesson 3, a trader with zero balances calls the contract and ends up
-   holding the profit. The contract itself holds nothing afterwards.
-2. **Inside the fee band.** The borrowed round trip does not cover the
-   repayment, the call reverts, and the pool reserves are unchanged.
-3. **The pool protects itself.** A separate borrower takes USDC and repays
-   1% too little WETH. The pool reverts with `UniswapV2: K` and the borrower
-   is left with no USDC. Repaying in full is accepted, and is then just an
-   ordinary swap done in a different order.
-4. **The callback is a public function.** Called by anyone other than the
-   pool the contract is currently borrowing from, it reverts.
-
-## Observed on a fork of block 26499359
-
-| | Lesson 3 | Lesson 4 |
-|---|---|---|
-| Trader's WETH before | 50 (4.411704 used) | 0 |
-| Round-trip size | 4.411703929376820811 WETH | 4.411703929376820811 WETH |
-| Profit | 0.326701945663677274 WETH | 0.326701945663677274 WETH |
-| Gas used by the call | 156,185 | 247,252 |
-
-Each gas figure excludes the 21,000 every transaction pays.
-
-![On fork block 26499359, the zero-balance flash swap earned the same WETH before gas as the self-funded trade. The flash swap used 247,252 gas and the self-funded trade used 156,185.](figures/funding-and-gas.svg)
+Before the local sale, the USDC borrowed against a 1 WETH repayment
+would have sold for only 0.978646505254588776 WETH. That call reverted.
+In a separate test at the same block, Uniswap sent 1,649.176913 USDC. Repaying 0.99 WETH reverted
+with `UniswapV2: K` and rolled back the transfer. Repaying 1 WETH succeeded.
 
 ## Reading the result
 
-- **Capital is not what limits this trade.** The profit is identical with
-  and without owning the money. What a trader needs is to see the gap, to
-  compute the size, and to get the transaction placed before anyone else's.
-  All three are open to everyone, which is why the competition moves to the
-  ordering of transactions (lesson 5).
-- **The lender takes no risk, so it asks for no collateral.** The pool does
-  not need to know who is borrowing. It checks its own balances at the end,
-  and if they fall short the loan never happened (PF-9).
-- **Borrowing costs gas, not interest.** The pool charges its usual 0.3%
-  swap fee, which lesson 3 paid as well. The extra cost here is about 91,000
-  gas for the callback, the extra token transfers and the bookkeeping that
-  guards the callback.
-- **A contract that can be called back must check who is calling.** Scenario
-  4 exists because a callback that pays out to whoever calls it is a classic
-  way to lose everything a contract holds.
+The first pool received the same WETH for the same USDC in both runs.
+Changing when it got paid let the trader keep the same gross profit without
+putting up swap principal. The test supplies the caller identity through
+`vm.prank`. Sending an ordinary transaction from that address would also
+require ETH for gas before the swaps could run (PF-137).
 
-## Flash swaps and flash loans
+Rounding matters even when the two routes agree. At the earlier fork block
+26499359, the published input of 4.411703929376820811 WETH bought
+7,479.709944 USDC. An input of 4.411703929230475491 WETH bought the same
+amount. The smaller payment raised gross profit by 146,345,320 wei on either
+route. The sizing tests verify the maximum gross profit in whole wei for
+these two recorded states using an independent upper bound.
 
-This lesson borrows from one of the two pools being traded. A flash loan
-borrows from a third party, a lending protocol, and repays it with a fee in
-the same transaction. That allows trades whose first step is not a V2 swap.
-The mechanism is the same: money out, a callback, a balance check, a revert
-if the check fails. No lending protocol is used here, and none of their
-terms are recorded in `docs/protocol-facts.md`.
+At block 26527219 the flash call used 98,705 more gas in this comparison.
+The original tests at block 26499359 gave a difference of 91,067 gas.
+In the new test both timers surround the contract call. The funded trader
+starts with WETH and an approval, and the setup touches different balances
+and storage before each timer starts.
+
+## What this lesson cannot tell
+
+The test did not measure fees on standalone transaction receipts, isolate the
+gas cost of the callback, supply a gas payer, or test transaction placement.
+The sizing rule checks two nearby quotes and has no general optimality
+guarantee. The contract trusts the pools passed to it. The callback checks
+the active pair and the original swap caller (PF-9). The repayment test used
+Uniswap as the lender. A third-party flash loan and its terms are outside
+this experiment.
 
 ## Offline checks
 
-Regenerate the figure with `python3 lessons/04-flash-swap/figures.py`.
+With Foundry and solc 0.8.30 installed, run from the repository root:
+
+```bash
+python3 -B -m unittest discover -s lessons/04-flash-swap -v
+python3 lessons/04-flash-swap/figures.py
+```
+
+The tests use saved reserve values to check sizing and reproduce the SVG
+byte for byte. The swap scenarios also need the pinned fork state.

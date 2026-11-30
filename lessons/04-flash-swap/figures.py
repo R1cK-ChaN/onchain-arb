@@ -4,14 +4,13 @@ from pathlib import Path
 
 WETH = 10**18
 
-# README.md, "Observed on a fork of block 26499359". Balances and profit are in wei.
-BLOCK = 26_499_359
-PROFIT_WEI = 326_701_945_663_677_274
+# README.md, "Observed on a fork of block 26527219". Balances and profit are in wei.
+BLOCK = 26_527_219
+PROFIT_WEI = 320_952_741_832_085_754
 TRADES = (
-    ("Own funds", 50 * WETH, 156_185),
-    ("Flash swap", 0, 247_252),
+    ("Own funds", 50 * WETH, 148_634),
+    ("Flash swap", 0, 247_339),
 )
-BASE_GAS_EXCLUDED = 21_000
 
 
 def render():
@@ -24,12 +23,12 @@ def render():
   <text x="304" y="{label_y}" text-anchor="end">{gas:,}</text>
   <rect x="16" y="{label_y + 7}" width="{width:.2f}" height="11" fill="#307da2"/>''')
     bars = "\n".join(rows)
-    title = "Same profit, more gas"
+    title = "Same gross profit on both routes"
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 280"
      role="img" aria-labelledby="title desc" font-family="Roboto, sans-serif" font-size="14"
      color="#1f2328" fill="currentColor">
   <title id="title">{title}</title>
-  <desc id="desc">The zero-balance flash swap earns the same WETH before gas as the self-funded trade, but uses more gas.</desc>
+  <desc id="desc">On the recorded fork both routes earn the same WETH before gas. The bars show gas measured around each contract call.</desc>
   <style>
     @media (prefers-color-scheme: dark) {{
       svg {{ color: #e6edf3; }}
@@ -37,7 +36,7 @@ def render():
     }}
   </style>
   <rect class="paper" width="320" height="280" fill="white"/>
-  <text x="16" y="27" font-size="20" font-weight="bold">{title}</text>
+  <text x="16" y="27" font-size="18" font-weight="bold">{title}</text>
   <text x="16" y="49">Fork of block {BLOCK}</text>
   <text x="16" y="80">Profit before gas on either trade</text>
   <text x="16" y="104" font-size="20" font-weight="bold">{whole}.{fraction:018d} WETH</text>
@@ -47,7 +46,7 @@ def render():
   <text x="16" y="249">0</text>
   <text x="160" y="249" text-anchor="middle">125,000</text>
   <text x="304" y="249" text-anchor="end">250,000</text>
-  <text x="16" y="272">Excludes the {BASE_GAS_EXCLUDED:,} gas per transaction.</text>
+  <text x="16" y="272">Timers cover the contract calls only.</text>
 </svg>
 '''
 
