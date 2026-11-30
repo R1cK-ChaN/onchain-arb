@@ -56,7 +56,7 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(actor_flows(self.receipt, trace, [BOT]), {WETH: 100, "ETH": -136})
         self.assertEqual(actor_flows(self.receipt, None, [BOT]), {WETH: 100, "ETH": None})
 
-    def test_unpriced_asset_raw_units_internal_transfer_and_external_payout(self):
+    def test_raw_units_internal_transfer_and_external_payout(self):
         amount = 2**240 + 1
         self.receipt["logs"] = [
             log(TOKEN, TRANSFER, [BOT, POOL], amount), log(TOKEN, TRANSFER, [SENDER, BOT], amount),

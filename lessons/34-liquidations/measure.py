@@ -81,6 +81,8 @@ def mark_event(event, quotes, history):
 def measure_transaction(rpc, trace_rpc, block, market, events, history):
     tx_hash = events[0]["tx_hash"]
     receipt = rpc("eth_getTransactionReceipt", [tx_hash])
+    if receipt["transactionHash"].lower() != tx_hash:
+        raise ValueError("Receipt hash disagrees with the requested transaction hash")
     check_receipt_events(receipt, events)
     if block["hash"].lower() != events[0]["block_hash"]:
         raise ValueError(f"Unexpected block for {tx_hash}")
@@ -98,6 +100,8 @@ def measure_transaction(rpc, trace_rpc, block, market, events, history):
     if trace:
         try:
             replay = trace_rpc("trace_replayTransaction", [tx_hash, ["stateDiff"]])
+            if replay.get("stateDiff") is None:
+                raise ReadError("trace_replayTransaction returned no stateDiff")
         except ReadError as exc:
             missing.append(str(exc))
         else:

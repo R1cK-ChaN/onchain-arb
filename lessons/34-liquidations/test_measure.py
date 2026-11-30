@@ -1,10 +1,12 @@
 import unittest
 
+from flows import TRANSFER
 from measure import check_receipt_events, measure_transaction, summarize
 from receipts import LIQUIDATION_CALL, V3_SWAP_CALL, V3_SWAP_CALLBACK
 from rpc import ReadError
 from state import POOL, WETH, decode_event
-from test_state import DEBT, USER, make_log
+from test_flows import log as flow_log
+from test_state import DEBT, LIQUIDATOR, USER, make_log
 
 
 class MeasurementTest(unittest.TestCase):
@@ -30,7 +32,7 @@ class MeasurementTest(unittest.TestCase):
         }}
         self.history = {(20_460_019, USER): {"status": "lookback_limit"}}
 
-    def measure_payment(self, payment, missing=None):
+    def measure_payment(self, payment, missing=None, *, replay=None):
         def call(path, children, sender, target, selector="", wei=0):
             return {"traceAddress": path, "subtraces": children, "type": "call",
                     "action": {"from": sender, "to": target, "callType": "call",
@@ -48,6 +50,8 @@ class MeasurementTest(unittest.TestCase):
                     call([1], 0, DEBT, WETH, wei=payment),
                 ]
             self.assertEqual(method, "trace_replayTransaction")
+            if replay is not None:
+                return replay
             return {"stateDiff": {USER: {"nonce": {"*": {"from": "0x2", "to": "0x3"}}},
                                   WETH: {"balance": {"+": hex(8 + payment)}}}}
 
@@ -93,6 +97,34 @@ class MeasurementTest(unittest.TestCase):
         self.assertEqual(tx["actor_net_usd8"], -28)
         self.assertFalse(tx["balance_checked"])
         self.assertEqual(tx["missing_reads"], ["trace_replayTransaction unavailable"])
+
+    def test_null_state_diff_preserves_trace_and_reports_missing_check(self):
+        payment = 1_409_567_822_943_707
+        control = self.measure_payment(payment)
+        tx = self.measure_payment(payment, replay={"stateDiff": None})
+        for field in ("direct_wei", "residual_usd8", "actor_net_usd8", "v3_swap_callback_liquidation"):
+            self.assertEqual(tx[field], control[field])
+        self.assertFalse(tx["balance_checked"])
+        self.assertEqual(summarize([tx])["balance_checks"], 0)
+        self.assertIn("stateDiff", tx["missing_reads"][0])
+
+    def test_receipt_hash_must_match_requested_hash_even_if_block_slot_agrees(self):
+        other_hash = "0x" + "ef" * 32
+        self.receipt["transactionHash"] = other_hash
+        self.block["transactions"][25] = other_hash
+        with self.assertRaisesRegex(ValueError, "hash"):
+            self.measure_payment(3)
+
+    def test_unpriced_nonzero_transfer_makes_transaction_and_window_net_unknown(self):
+        priced = self.measure_payment(3)
+        self.assertEqual(priced["actor_net_usd8"], -28)
+        asset = "0x" + "55" * 20
+        self.logs.append(flow_log(asset, TRANSFER, [LIQUIDATOR, POOL], 11))
+        tx = self.measure_payment(3)
+        self.assertEqual(tx["actor_flows_raw"][asset], -11)
+        self.assertIsNone(tx["actor_flows_usd8"][asset])
+        self.assertIsNone(tx["actor_net_usd8"])
+        self.assertIsNone(summarize([priced, tx])["actor_net_usd8"])
 
     def test_matching_range_and_receipt_logs_must_agree_with_receipt_index(self):
         self.receipt["logs"][1]["transactionIndex"] = hex(26)

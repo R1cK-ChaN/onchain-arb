@@ -84,6 +84,14 @@ class ReceiptTest(unittest.TestCase):
         ]
         self.assertEqual(r.receipt_evidence(logs), ([], []))
 
+    def test_pancake_v3_swap_log_requires_seven_words(self):
+        # Pool log 226 at 20460189/61 and log 86 at 20460190/4 share this layout.
+        topic = "0x19b47279256b2a23a1665c810c8d55a1758940ee09377d4f8d26497a3577dc83"
+        amounts = [4, 2**256 - 3, 1, 2, 0, 1, 0]
+        self.assertEqual(r.receipt_evidence([event(topic, ROUTER, 2, amounts)]), ([], ["V3-style Swap"]))
+        for indexed, words in [(1, amounts), (2, amounts[:5])]:
+            self.assertEqual(r.receipt_evidence([event(topic, ROUTER, indexed, words)]), ([], []))
+
     def test_sums_committed_values_and_rejects_missing_or_mismatched_trace(self):
         frames = [
             parity_call([], 6, sender=SENDER, to=ROUTER),
@@ -129,6 +137,28 @@ class ReceiptTest(unittest.TestCase):
         siblings = [frames[0], {**frames[1], "subtraces": 2}, {**frames[2], "subtraces": 0},
                     {**frames[3], "traceAddress": [0, 1]}]
         self.assertIs(observed(siblings), False)
+
+    def test_pancake_callback_and_overlapping_callbacks(self):
+        # Relevant committed calls from 20460189/61 and 20460190/4.
+        def call(src, dst, selector):
+            return {"type": "call", "action": {"callType": "call", "from": src, "to": dst, "input": selector}}
+
+        frames = {
+            (0,): call(ROUTER, RECIPIENT, r.V3_SWAP_CALL),
+            (0, 3): call(RECIPIENT, ROUTER, "0x23a69e75"),
+            (0, 3, 1): call(ROUTER, r.POOL, r.LIQUIDATION_CALL),
+        }
+        self.assertIs(r.v3_callback_liquidation(frames), True)
+
+        # At 20460032/2 a Pancake callback was nested inside a Uniswap callback.
+        nested = {
+            (1,): call(ROUTER, SENDER, r.V3_SWAP_CALL),
+            (1, 2): call(SENDER, ROUTER, r.V3_SWAP_CALLBACK),
+            (1, 2, 0): frames[(0,)],
+            (1, 2, 0, 4): frames[(0, 3)],
+            (1, 2, 0, 4, 0): frames[(0, 3, 1)],
+        }
+        self.assertIs(r.v3_callback_liquidation(nested), True)
 
 if __name__ == "__main__":
     unittest.main()

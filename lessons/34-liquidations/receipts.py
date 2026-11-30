@@ -14,9 +14,11 @@ MORPHO_FLASH = "0xc76f1b4fe4396ac07a9fa55a415d4ca430e72651d37d3401f3bed7cb13fc4f
 V3_FLASH = "0xbdbdb71d7860376ba52b25a5028beea23581364a40522f6bcfb86bb1f2dca633"
 V2_SWAP = "0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822"
 V3_SWAP = "0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67"
+PANCAKE_V3_SWAP = "0x19b47279256b2a23a1665c810c8d55a1758940ee09377d4f8d26497a3577dc83"
 BALANCER_SWAP = "0x2170c741c41531aec20e7c107c24eecfdd15e69c9bb0a8dd37b1840b9e0b207b"
 V3_SWAP_CALL = "0x128acb08"
 V3_SWAP_CALLBACK = "0xfa461e33"
+PANCAKE_V3_SWAP_CALLBACK = "0x23a69e75"
 LIQUIDATION_CALL = "0x00a718a9"
 
 # A fixed emitter identifies that deployment. A "style" label identifies
@@ -31,6 +33,7 @@ FLASH_EVENTS = {
 SWAP_EVENTS = {
     V2_SWAP: ("V2-style Swap", None, 3, 4),
     V3_SWAP: ("V3-style Swap", None, 3, 5),
+    PANCAKE_V3_SWAP: ("V3-style Swap", None, 3, 7),
     BALANCER_SWAP: ("Balancer V2", BALANCER_VAULT, 4, 2),
 }
 
@@ -40,7 +43,7 @@ def quantity(value):
 
 
 def receipt_evidence(logs):
-    """Return distinct matching flash loans and swaps in this receipt."""
+    """Return distinct labels for matching flash-loan and swap logs in this receipt."""
     flash, swaps = set(), set()
     for log in logs:
         topics = log["topics"]
@@ -134,7 +137,7 @@ def v3_callback_liquidation(frames):
         selector = action.get("input", "")[:10].lower()
         if selector == LIQUIDATION_CALL and action["to"].lower() == POOL:
             liquidations.append(path)
-        if selector == V3_SWAP_CALLBACK and path:
+        if selector in (V3_SWAP_CALLBACK, PANCAKE_V3_SWAP_CALLBACK) and path:
             swap = calls.get(path[:-1])
             if (swap and swap.get("input", "")[:10].lower() == V3_SWAP_CALL
                     and swap["to"].lower() == action["from"].lower()
