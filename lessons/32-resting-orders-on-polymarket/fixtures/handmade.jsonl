@@ -1,0 +1,13 @@
+{"type":"header","version":1,"interval_ms":5000,"markets":[{"id":"A","question":"Handmade near market?","yes_token":"101","condition_id":"near","end_ms":1704070800000,"min_size":5000000},{"id":"B","question":"Handmade distant market?","yes_token":"201","condition_id":"distant","end_ms":1705276800000,"min_size":5000000}]}
+{"type":"poll","start_ms":1704067200000,"read_ms":1704067200100,"books":{"A":{"bid":490000,"ask":510000,"hash":"a0","book_ms":1704067199990},"B":{"bid":300000,"ask":310000,"hash":"b0","book_ms":1704067199990}}}
+{"type":"trade","market":"A","timestamp_ms":1704067200600,"read_ms":1704067200640,"side":"SELL","price":490000,"size":5000000,"tx_hash":"handmade-0-600"}
+{"type":"trade","market":"A","timestamp_ms":1704067201200,"read_ms":1704067201240,"side":"SELL","price":480000,"size":5000000,"tx_hash":"handmade-0-1200"}
+{"type":"trade","market":"B","timestamp_ms":1704067201800,"read_ms":1704067201840,"side":"BUY","price":320000,"size":5000000,"tx_hash":"handmade-0-1800"}
+{"type":"poll","start_ms":1704067205000,"read_ms":1704067205100,"books":{"A":{"bid":460000,"ask":480000,"hash":"a1","book_ms":1704067204990},"B":{"bid":325000,"ask":335000,"hash":"b1","book_ms":1704067204990}}}
+{"type":"trade","market":"B","timestamp_ms":1704067206200,"read_ms":1704067206240,"side":"BUY","price":345000,"size":1000000,"tx_hash":"handmade-1-1200"}
+{"type":"poll","start_ms":1704067210000,"read_ms":1704067210100,"books":{"A":{"bid":450000,"ask":470000,"hash":"a2","book_ms":1704067209990},"B":{"bid":300000,"ask":310000,"hash":"b2","book_ms":1704067209990}}}
+{"type":"poll","start_ms":1704067215000,"read_ms":1704067215100,"books":{"A":{"bid":470000,"ask":490000,"hash":"a3","book_ms":1704067214990},"B":{"bid":320000,"ask":330000,"hash":"b3","book_ms":1704067214990}}}
+{"type":"poll","start_ms":1704067220000,"read_ms":1704067220100,"books":{"A":{"bid":500000,"ask":520000,"hash":"a4","book_ms":1704067219990},"B":{"bid":295000,"ask":305000,"hash":"b4","book_ms":1704067219990}}}
+{"type":"trade","market":"A","timestamp_ms":1704067221800,"read_ms":1704067221840,"side":"SELL","price":490000,"size":5000000,"tx_hash":"handmade-4-1800"}
+{"type":"poll","start_ms":1704067225000,"read_ms":1704067225100,"books":{"A":{"bid":495000,"ask":515000,"hash":"a5","book_ms":1704067224990},"B":{"bid":290000,"ask":300000,"hash":"b5","book_ms":1704067224990}}}
+{"type":"end","start_ms":1704067199000,"end_ms":1704067225110}

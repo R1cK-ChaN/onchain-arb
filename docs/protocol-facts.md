@@ -1241,6 +1241,37 @@ See also PF-95, PF-96.
   market's deployed oracle settings.
 - **Checked:** 2026-11-30
 
+### PF-193
+
+The public market WebSocket at
+`wss://ws-subscriptions-clob.polymarket.com/ws/market` accepts a
+`market` subscription with a list of outcome token IDs in `assets_ids`.
+A `last_trade_price` message reports an execution. It identifies the
+outcome by `asset_id` and gives the execution `price`, `size` and Unix
+`timestamp` in milliseconds. Its `side` is the taker's side for that
+outcome. A `BUY` means the taker bought the reported token.
+
+The channel's `book` message gives total bid and ask size at each price.
+A `price_change` message gives updated level sizes. Neither message
+identifies individual orders waiting at a level, so the public book
+cannot establish a particular maker's place in line.
+
+- **Source:** [Polymarket market WebSocket schema](https://docs.polymarket.com/asyncapi.json)
+  and [Real-Time Data](https://docs.polymarket.com/market-data/realtime-data.md).
+- **Checked:** 2026-11-30
+
+### PF-194
+
+For a resting limit order, Polymarket's order-placement guide gives the
+CLOB book field `min_order_size` in shares of the outcome. Gamma also
+publishes a field called `orderMinSize`. Its market-details guide gives
+that field in USDC. The book therefore supplies the share quantity used
+to size a hypothetical limit order in lesson 32.
+
+- **Source:** [Place a Limit Order](https://docs.polymarket.com/trading/place-orders.md#place-a-limit-order),
+  [Market Details, Trading Constraints](https://docs.polymarket.com/market-data/market-details.md#trading-constraints).
+- **Checked:** 2026-11-30
+
 ## Kalshi
 
 ### PF-97
