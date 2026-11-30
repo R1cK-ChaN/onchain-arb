@@ -1,0 +1,8 @@
+[profile.default]
+libs = []
+solc = "0.8.30"
+optimizer = true
+optimizer_runs = 200
+# Split and convert share the warm accounts and storage of one local execution.
+isolate = false
+fs_permissions = [{ access = "read", path = "./data" }]

@@ -389,3 +389,64 @@ row.
   consecutive seconds, no gaps, 495 with zero volume) and not compared with
   the documentation's response example.
 - **Checked:** 2026-11-26
+
+### PF-38
+
+On Polygon (chain ID 137), a CTF negative-risk event can use pUSD through
+the following contracts. Conditional Tokens holds the outcome balances.
+For Protocol V2 markets, PositionManager holds them and NegRiskModule
+handles negative-risk positions. Both systems use pUSD.
+
+| Contract in the CTF path | Polygon address |
+|---|---|
+| pUSD (proxy) | `0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB` |
+| CollateralOnramp | `0x93070a847efEf7F70739046A929D47a521F5B8ee` |
+| NegRiskCtfCollateralAdapter (pUSD entry point) | `0xadA2005600Dec949baf300f4C6120000bDB6eAab` |
+| Neg Risk Adapter (converts positions) | `0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296` |
+| Conditional Tokens | `0x4D97DCd97eC945f40cF65F87097ACe5EA0476045` |
+
+The pUSD entry point unwraps pUSD into USDC.e for a split and wraps
+returned USDC.e into pUSD on conversion. The underlying Neg Risk Adapter
+reports USDC.e as `col()` (`0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174`)
+and its wrapped collateral as `wcol()`
+(`0x3A3BD7bb9528E159577F7C2e685CC81A765002E2`).
+
+- **Source:** [Polymarket contract deployments](https://docs.polymarket.com/resources/contracts.md)
+  for the table and the two position systems. The underlying tokens also
+  match the [adapter's Polygon deployment file](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/addresses.json).
+  The [split](https://github.com/Polymarket/ctf-exchange-v2/blob/ccc0596074f4dfd62c944fbca4de252893b82b4b/src/adapters/CtfCollateralAdapter.sol#L54-L75)
+  and [conversion](https://github.com/Polymarket/ctf-exchange-v2/blob/ccc0596074f4dfd62c944fbca4de252893b82b4b/src/adapters/NegRiskCtfCollateralAdapter.sol#L57-L90)
+  show how pUSD moves. At block 98215913 the pUSD adapter's getters matched
+  Conditional Tokens, the Neg Risk Adapter, pUSD and both underlying tokens.
+  The pUSD proxy reported six decimals.
+- **Checked:** 2026-11-30
+
+### PF-39
+
+A CTF negative-risk market ID has a zero low byte. Setting that byte to
+the question index gives its question ID. Bit `i` of the conversion mask
+selects the NO of question `i`. The Neg Risk Adapter derives the binary
+condition ID using its own address as the oracle. It derives the YES and
+NO token IDs using its wrapped collateral.
+
+- **Source:** [NegRiskIdLib](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/src/libraries/NegRiskIdLib.sol),
+  [NegRiskAdapter ID functions](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/src/NegRiskAdapter.sol#L70-L92).
+  For Gamma event 770450 at block 98215913, the question count, all five
+  condition IDs and all ten position IDs matched the adapter.
+- **Checked:** 2026-11-30
+
+### PF-40
+
+For a CTF conversion of `a` smallest units of NO in each of `k` distinct
+questions, let `fee = (a * getFeeBips(marketId)) // 10_000`, rounded down.
+The adapter delivers `a - fee` YES units of each remaining question. It
+also releases `(k - 1) * (a - fee)` collateral units. When the fee is
+positive, the vault receives the withheld shares and collateral.
+
+- **Source:** [NegRiskAdapter.convertPositions](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/src/NegRiskAdapter.sol#L212-L322).
+  At Polygon block 98215913 the adapter returned zero fee bps for Gamma
+  event 770450. Fork conversions with one and two NO positions each left
+  one full YES share in all five questions after the initial splits. The
+  conversions returned zero and one pUSD respectively. A positive fee was
+  checked in source only.
+- **Checked:** 2026-11-30
