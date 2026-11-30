@@ -1,0 +1,129 @@
+# Lesson 26: four ways to fund the same round trip
+
+Lesson 3 paid WETH into Uniswap before taking out USDC. Lesson 4 took the
+same USDC first and paid Uniswap from the proceeds. This lesson adds two
+outside lenders. The price gap, both swaps and the trade size stay the same.
+Only the source of funds changes.
+
+## Run it
+
+From the repository root, with Foundry 1.10.0 and Solidity 0.8.30:
+
+```bash
+cd lessons/26-flash-loan-providers
+mkdir -p data
+set -o pipefail
+FORK_BLOCK=26527187 ~/.foundry/bin/forge test --threads 1 \
+  --fork-retries 5 --fork-retry-backoff 2000 -vv | tee data/fork.txt
+```
+
+The default is a local fork of Ethereum block 26527187. Forge reads state
+from the free dRPC endpoint and caches it by block. The command saves the
+readings under the lesson's ignored `data/` directory. All token transfers
+take place inside Forge. `RPC_URL` selects another free endpoint with state
+for that block. PublicNode served the initial run and later returned HTTP
+403 for the same historical state. A different `FORK_BLOCK` gives a new
+comparison.
+
+## What it does
+
+The test wraps locally supplied ETH and sells 5 WETH into the SushiSwap
+WETH/USDC pool, just as in lessons 3 and 4. WETH becomes cheaper there.
+Each trial starts just after that sale and uses the 4.411703929376820811
+WETH input recorded in lesson 4. It sells WETH on Uniswap V2 and buys it
+back with USDC on SushiSwap. The self-funded trader starts with the input.
+The other trader starts with zero WETH and zero USDC.
+[Lesson 3](../03-atomic-arb/) and [lesson 4](../04-flash-swap/).
+
+| Funding | What arrives first | How the trade settles |
+|---|---|---|
+| Own WETH | The trader already holds WETH | Pay Uniswap, send its USDC output straight to SushiSwap and keep the WETH that comes back. |
+| Uniswap V2 flash swap | Uniswap sends the first leg's USDC to the trader | During the callback, swap the USDC at SushiSwap and send the WETH input to Uniswap. |
+| Aave V3 Core | Aave lends WETH | Make both swaps, approve the Pool, then let it collect WETH plus its premium. |
+| Balancer V2 Vault | The Vault lends WETH | Make both swaps and transfer WETH plus the fee to the Vault before the callback returns. |
+
+Each trial checks both pools' final reserves against the same two integer
+quotes. It measures profit from the trader's WETH balance and checks how
+much WETH the lenders and fee collector actually kept. See the
+[four routes](src/FundingComparison.sol) and [fork tests](test/FundingComparison.t.sol).
+Pool addresses, fees and callback rules are in [PF-4](../../docs/protocol-facts.md#pf-4),
+[PF-9](../../docs/protocol-facts.md#pf-9) and
+[PF-103 through PF-105](../../docs/protocol-facts.md#pf-103).
+
+## Observed on a fork of block 26527187
+
+At this block (2026-11-30 09:26:47 UTC), the simulated 5 WETH sale paid
+7,667.011989 USDC. In each trial, Uniswap then sent 7,270.682712 USDC and
+SushiSwap returned 4.732389126040677427 WETH. Aave's Pool reported a
+5 basis point premium. The Vault's fee collector reported zero.
+
+| Funding | Extra lender fee (WETH) | Profit after fee, before gas (WETH) | Gas used |
+|---|---:|---:|---:|
+| Own WETH | 0 | 0.320685196663856616 | 135,849 |
+| Uniswap V2 flash swap | 0 | 0.320685196663856616 | 162,544 |
+| Aave V3 Core | 0.002205851964688411 | 0.318479344699168205 | 266,341 |
+| Balancer V2 Vault | 0 | 0.320685196663856616 | 192,151 |
+
+Both swap fees are already in the outputs. Uniswap is also the lender in
+the flash-swap row. It receives exactly the same WETH for the same USDC as
+in the self-funded row. The first swap's 0.3% fee amounts to about
+0.01323511 WETH on this input, in every row. Aave's extra fee is visible
+as an increase in the WETH held by its reserve's aToken. [PF-103](../../docs/protocol-facts.md#pf-103)
+and [PF-104](../../docs/protocol-facts.md#pf-104).
+
+Gas is for one isolated `run` transaction in Foundry 1.10.0. The number
+includes intrinsic gas and calldata, with transaction refunds applied.
+Deployment, wrapping WETH, the made-up sale and the test assertions are
+outside that measurement. [Foundry gas snapshots](https://getfoundry.sh/reference/cheatcodes/gas-snapshots/).
+
+## Reading the result
+
+The three lenders can let the trader spend the money without posting
+collateral because each still controls whether the transaction completes.
+In the three unpaid trials at block 26527187, each callback made the
+swaps, skipped repayment and returned control to its lender.
+
+- **Uniswap** looked for input and found that no WETH had arrived. It
+  reverted with `UniswapV2: INSUFFICIENT_INPUT_AMOUNT`. If input arrives,
+  the pair also checks the fee-adjusted product of its balances.
+  [PF-7](../../docs/protocol-facts.md#pf-7) and [PF-9](../../docs/protocol-facts.md#pf-9).
+- **Aave** received a successful callback and tried to pull principal plus
+  premium. The trader had the WETH but had given no allowance. The test
+  observed the Pool's `transferFrom` for the full amount and an empty
+  WETH9 revert. [PF-104](../../docs/protocol-facts.md#pf-104).
+- **Balancer** compared its WETH balance with the one recorded before the
+  loan. The missing principal triggered `BAL#515`. A successful repayment
+  must also cover the fee. [PF-105](../../docs/protocol-facts.md#pf-105).
+
+After each revert, both pools had their post-sale reserves, the lenders
+had their pre-loan WETH balances and the borrower held neither token.
+The earlier 5 WETH sale remained in place.
+
+A small gap pays only if the gain after both swap fees covers the lender
+fee **and** gas. The offline check uses the same block and input but cuts
+the made-up sale to 2.5 WETH. The two swaps then earn
+0.001884119428790362 WETH. Aave's premium exceeds that by
+0.000321732535898049 WETH before gas. Balancer leaves the whole gain to
+pay for gas. For example, at an assumed 1 gwei per gas, the 192,151 gas
+measured above would cost 0.000192151 ETH. At that price and gas use,
+the smaller gap still covers Balancer. [PF-6](../../docs/protocol-facts.md#pf-6).
+
+## What this lesson cannot tell
+
+The sale is invented. This block does not establish how often a gap occurs
+or what it costs to win its position. The comparison holds the input fixed
+and does not optimize it for each lender. The 2.5 WETH example is an
+integer quote. Gas was measured for the 5 WETH experiment only.
+
+## Offline checks
+
+From the lesson directory, with Solidity 0.8.30 already installed:
+
+```bash
+~/.foundry/bin/forge fmt --check
+~/.foundry/bin/forge test --offline --match-contract FundingMathTest -vv
+```
+
+The pure test replays the smaller sale from the recorded reserves and
+checks which lender fee the gain covers. The four funding trials and the
+three repayment failures use the fork.

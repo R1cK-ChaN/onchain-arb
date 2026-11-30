@@ -306,6 +306,76 @@ therefore cannot give the transaction total on its own.
 - **Source:** [EIP-1559, specification](https://eips.ethereum.org/EIPS/eip-1559#specification),
   [EIP-2929, storage read changes](https://eips.ethereum.org/EIPS/eip-2929#storage-read-changes),
   [EIP-3529, backwards compatibility](https://eips.ethereum.org/EIPS/eip-3529#backwards-compatibility).
+### PF-103
+
+For the tokens in PF-1, the USDC/WETH pair is
+`0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc` on Uniswap V2 and
+`0x397FF1542f962076d0BFE58eA045FfA2d347ACa0` on SushiSwap V2. Taking
+USDC from the Uniswap pair and paying it back in WETH during the callback
+(PF-9) costs the ordinary swap price (PF-4). The input already covers the
+pair's fee. The pair adds no separate borrowing charge.
+
+- **Source:** [Circle's mainnet USDC addresses](https://developers.circle.com/stablecoins/usdc-contract-addresses)
+  and the [verified WETH9 deployment](https://eth.blockscout.com/address/0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2?tab=contract)
+  confirm the tokens in PF-1. WETH9's `deposit` shows the wrapping operation
+  in PF-8. See `swap` at the [Uniswap pair](https://eth.blockscout.com/address/0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc?tab=contract)
+  and the [SushiSwap pair](https://eth.blockscout.com/address/0x397FF1542f962076d0BFE58eA045FfA2d347ACa0?tab=contract)
+  for the verified fee checks, and [Uniswap's cross-token flash swap guide](https://developers.uniswap.org/docs/protocols/v2/guides/flash-swaps#multi-token)
+  for the repayment price.
+- **Checked:** 2026-11-30
+
+### PF-104
+
+The Aave V3 Ethereum Core Pool is
+`0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2`.
+`flashLoanSimple` sends the asset from its reserve's aToken to the receiver.
+The Pool then calls `executeOperation(asset, amount, premium, initiator, params)`
+on the receiver. It requires a true return value and pulls the principal plus
+the premium from the receiver into the aToken with `transferFrom`. The
+receiver must have the balance and approve the Pool by the time the callback
+returns. Insufficient WETH allowance makes WETH9 revert with empty data.
+The Pool propagates that failure, reverting the loan and the work done in
+the callback. This form of loan requires no collateral and opens no debt
+position.
+
+At block 26527187, the Pool's `FLASHLOAN_PREMIUM_TOTAL()` returned 5 basis
+points. For a WETH amount in wei, the premium in wei is
+`amount * premiumBps / 10000`, rounded up. `getReserveAToken(asset)`
+returns the repayment destination.
+
+- **Source:** [Aave Ethereum address book](https://github.com/aave-dao/aave-address-book/blob/638316332f5dbf5ac7ad16383bcd9b6d7ff6c4bf/src/AaveV3Ethereum.sol),
+  [Aave flash loan guide](https://aave.com/docs/aave-v3/guides/flash-loans),
+  [verified Pool implementation](https://eth.blockscout.com/address/0x4295Fe69b3e978Eb511e4558B4407AD871612fCb?tab=contract),
+  [simple loan and repayment logic](https://github.com/aave-dao/aave-v3-origin/blob/8305565ae342f1773c42cd2e4593f175fe5968a0/src/contracts/protocol/libraries/logic/FlashLoanLogic.sol#L167-L244)
+  and [verified WETH9 source](https://eth.blockscout.com/address/0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2?tab=contract).
+  The Pool's premium getter and its proxy implementation slot were read at
+  block 26527187. The slot pointed to the implementation linked above.
+- **Checked:** 2026-11-30
+
+### PF-105
+
+The Balancer V2 Vault is `0xBA12222222228d8Ba445958a75a0704d566BF2C8`.
+In `flashLoan`, the Vault records its balance of each token and sends each
+principal to the receiver. It passes all the amounts and fees to
+`receiveFlashLoan(tokens, amounts, feeAmounts, userData)`. The receiver
+transfers the principal and fee back to the Vault inside the callback.
+On return, the Vault first checks that each balance reached its starting
+balance (error `BAL#515`), then that the increase covers the fee (error
+`BAL#602`). Either failure reverts the loan and its callback. The Vault can
+therefore lend without collateral.
+
+For a WETH amount in wei, the fee in wei is
+`amount * getFlashLoanFeePercentage() / 10^18`, rounded up.
+At block 26527187, the Vault's `getProtocolFeesCollector()`
+returned `0xce88686553686DA562CE7Cea497CE749DA109f9F` and that contract's
+`getFlashLoanFeePercentage()` returned zero.
+
+- **Source:** [Balancer V2 Ethereum deployment](https://github.com/balancer/balancer-deployments/blob/b55dc2b8a46bce8f27aed5a3b03f719f662f860a/v2/tasks/20210418-vault/output/mainnet.json),
+  [Vault repayment checks](https://github.com/balancer/balancer-v2-monorepo/blob/e91a2b643a49856f51a648d175667c1b48cf3377/pkg/vault/contracts/FlashLoans.sol#L47-L82),
+  [Vault fee calculation](https://github.com/balancer/balancer-v2-monorepo/blob/e91a2b643a49856f51a648d175667c1b48cf3377/pkg/vault/contracts/Fees.sol#L55-L61),
+  [fixed-point multiplication](https://github.com/balancer/balancer-v2-monorepo/blob/e91a2b643a49856f51a648d175667c1b48cf3377/pkg/solidity-utils/contracts/math/FixedPoint.sol)
+  and [Balancer error codes](https://github.com/balancer/balancer-v2-monorepo/blob/e91a2b643a49856f51a648d175667c1b48cf3377/pkg/interfaces/contracts/solidity-utils/helpers/BalancerErrors.sol).
+  Collector and rate read at block 26527187.
 - **Checked:** 2026-11-30
 
 ## Polymarket
