@@ -45,6 +45,7 @@ which blocks or over which window, and what it could not tell.
 | 27 | [Paying the builder from profit](lessons/27-paying-the-builder-from-profit/) | Python 3, Foundry | ready |
 | 28 | [The gas of a round trip](lessons/28-gas-of-a-round-trip/) | Python 3, Foundry | ready |
 | 29 | [Curve StableSwap against Uniswap V2](lessons/29-stableswap-against-v2/) | Python 3, Foundry | ready |
+| 30 | [A census of executed atomic arbitrage on Base](lessons/30-arbitrage-census-on-base/) | Python 3 | ready |
 
 Protocol facts the lessons rely on are in
 [docs/protocol-facts.md](docs/protocol-facts.md). Terms are in the
