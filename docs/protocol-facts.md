@@ -1235,6 +1235,33 @@ the operating system. It discards extra data that exceeds the size limit.
 - **Source:** [Geth v1.17.3, `makeExtraData`](https://github.com/ethereum/go-ethereum/blob/v1.17.3/eth/backend.go#L375-L389).
 - **Checked:** 2026-11-30
 
+### PF-296
+
+A canonical V3 pool can initialize only once. Initialization unlocks the
+pool. Mint, burn and collect all require that lock to be open. At the
+`Initialize` event (PF-273), every position therefore has zero liquidity
+and zero tokens owed. Later events in that pool can change the balance
+before the mint being measured.
+
+- **Source:** [Pool lock](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L91-L99),
+  [initialize](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L248-L265)
+  and [mint, collect and burn](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L419-L497).
+- **Checked:** 2026-11-30
+
+### PF-297
+
+At Ethereum block 20002247 the PF-55 factory confirmed the WETH/USDT
+500, USDC/WETH 500 and PEW/WETH 3000 pools listed in PF-275. It also
+confirmed WETH/USDT 100 at `0xc7bbec68d12a0d1830360f8ec58fa599ba1b0e9b`
+and TURBO/WETH 3000 at `0x8107fca5494375fc743a9fc4d4844353a1af3d94`.
+Fee tiers are in millionths. At that block, token0 of the latter pool
+(`0xa35923162c49cf95e6bf26623385eb431ad920d3`) returned `TURBO` from
+`symbol()` and 18 from `decimals()`.
+
+- **Source:** Lesson 33 read the pool fields, factory `getPool` and token
+  metadata through PF-22 at [block 20002247](https://etherscan.io/block/20002247).
+- **Checked:** 2026-11-30
+
 ## Polymarket
 
 These entries are about Polymarket, whose order book is kept off-chain by an
