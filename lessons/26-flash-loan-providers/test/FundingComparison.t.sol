@@ -22,6 +22,7 @@ interface Vm {
     function deal(address account, uint256 newBalance) external;
     function expectRevert(bytes calldata reason) external;
     function expectCall(address callee, bytes calldata data) external;
+    function mockCall(address callee, bytes calldata data, bytes calldata returnData) external;
     function snapshotGasLastFrame(string calldata name) external returns (uint256 gasUsed);
 }
 
@@ -29,10 +30,27 @@ interface IWethDeposit {
     function deposit() external payable;
 }
 
-contract FundingComparisonTest {
-    Vm private constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
+abstract contract FundingFork {
+    Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
+    uint256 internal constant RECORDED_BLOCK = 26_527_187;
+    uint256 internal constant PRINCIPAL = 4.411703929376820811 ether; // Lesson 4's WETH input.
+
+    function _selectFork(uint256 forkBlock) internal {
+        string memory url = vm.envOr("RPC_URL", string("https://eth.drpc.org"));
+        vm.createSelectFork(url, forkBlock);
+        require(block.chainid == 1 && block.number == forkBlock, "expected pinned Ethereum fork");
+    }
+
+    function _sellWethIntoSushi(uint256 wethIn) internal returns (uint256 usdcOut) {
+        (uint112 usdc, uint112 weth,) = SUSHI.getReserves();
+        usdcOut = V2Math.amountOut(wethIn, weth, usdc);
+        require(WETH.transfer(address(SUSHI), wethIn), "fund whale sale");
+        SUSHI.swap(usdcOut, 0, address(this), "");
+    }
+}
+
+contract FundingComparisonTest is FundingFork {
     uint256 private constant WHALE_SALE = 5 ether;
-    uint256 private constant PRINCIPAL = 4.411703929376820811 ether; // Lesson 4's WETH input.
 
     struct Reserves {
         uint256 usdc;
@@ -56,10 +74,7 @@ contract FundingComparisonTest {
     event log_named_uint(string key, uint256 val);
 
     function setUp() public {
-        string memory url = vm.envOr("RPC_URL", string("https://eth.drpc.org"));
-        uint256 forkBlock = vm.envOr("FORK_BLOCK", uint256(26_527_187));
-        vm.createSelectFork(url, forkBlock);
-        require(block.chainid == 1 && block.number == forkBlock, "expected pinned Ethereum fork");
+        _selectFork(vm.envOr("FORK_BLOCK", RECORDED_BLOCK));
 
         ownFunds = new FundingComparison();
         borrower = new FundingComparison();
@@ -68,10 +83,7 @@ contract FundingComparisonTest {
         require(WETH.transfer(address(ownFunds), PRINCIPAL), "fund own-capital route");
         require(WETH.balanceOf(address(borrower)) == 0 && USDC.balanceOf(address(borrower)) == 0, "borrower funded");
 
-        Reserves memory sushi = _reserves(SUSHI);
-        uint256 whaleUsdc = V2Math.amountOut(WHALE_SALE, sushi.weth, sushi.usdc);
-        require(WETH.transfer(address(SUSHI), WHALE_SALE), "fund whale sale");
-        SUSHI.swap(whaleUsdc, 0, address(this), "");
+        uint256 whaleUsdc = _sellWethIntoSushi(WHALE_SALE);
 
         // All four test calls start from this post-sale state. Quote and take
         // the before balances in setUp, outside the measured call.
@@ -118,6 +130,15 @@ contract FundingComparisonTest {
     function test_BalancerFlashLoan() public {
         _measure(borrower, Funding.Balancer, 0, balancerFee, "Balancer flash loan");
         _assertLenderBalances(0, balancerFee);
+    }
+
+    function test_BalancerPaysRoundedFeeToCollector() public {
+        // Override only the rate getter. The forked Vault computes and collects the fee.
+        vm.mockCall(address(collector), abi.encodeCall(IFeeCollector.getFlashLoanFeePercentage, ()), abi.encode(1e14));
+        uint256 expectedFee = 441_170_392_937_683; // One basis point of PRINCIPAL, rounded up to wei.
+        borrower.run(Funding.Balancer, PRINCIPAL, true);
+        _assertLenderBalances(0, expectedFee);
+        require(WETH.balanceOf(address(borrower)) == wethBack - PRINCIPAL - expectedFee, "profit after Vault fee");
     }
 
     function _measure(
@@ -192,6 +213,23 @@ contract FundingComparisonTest {
     function _reserves(IPair pair) private view returns (Reserves memory) {
         (uint112 usdc, uint112 weth,) = pair.getReserves();
         return Reserves(usdc, weth);
+    }
+}
+
+contract FundingSmallGapTest is FundingFork {
+    function test_SmallerGapRejectsAaveAndPaysZeroFeeBalancer() public {
+        _selectFork(RECORDED_BLOCK);
+        uint256 sale = 2.5 ether;
+        vm.deal(address(this), sale);
+        IWethDeposit(address(WETH)).deposit{value: sale}();
+        _sellWethIntoSushi(sale);
+
+        FundingComparison borrower = new FundingComparison();
+        vm.expectRevert(bytes("no WETH profit"));
+        borrower.run(Funding.Aave, PRINCIPAL, true);
+
+        borrower.run(Funding.Balancer, PRINCIPAL, true);
+        require(WETH.balanceOf(address(borrower)) == 1_884_119_428_790_362, "smaller sale profit before gas");
     }
 }
 

@@ -23,15 +23,15 @@ readings under the lesson's ignored `data/` directory. All token transfers
 take place inside Forge. `RPC_URL` selects another free endpoint with state
 for that block. PublicNode served the initial run and later returned HTTP
 403 for the same historical state. A different `FORK_BLOCK` gives a new
-comparison.
+four-route comparison. The smaller-gap test always uses block 26527187.
 
 ## What it does
 
 The test wraps locally supplied ETH and sells 5 WETH into the SushiSwap
 WETH/USDC pool, just as in lessons 3 and 4. WETH becomes cheaper there.
-Each trial starts just after that sale and uses the 4.411703929376820811
-WETH input recorded in lesson 4. It sells WETH on Uniswap V2 and buys it
-back with USDC on SushiSwap. The self-funded trader starts with the input.
+Each of the four trials starts just after that sale and uses the
+4.411703929376820811 WETH input recorded in lesson 4. It sells WETH on
+Uniswap V2 and buys it back with USDC on SushiSwap. The self-funded trader starts with the input.
 The other trader starts with zero WETH and zero USDC.
 [Lesson 3](../03-atomic-arb/) and [lesson 4](../04-flash-swap/).
 
@@ -82,31 +82,43 @@ outside that measurement. [Foundry gas snapshots](https://getfoundry.sh/referenc
 
 The three lenders can let the trader spend the money without posting
 collateral because each still controls whether the transaction completes.
-In the three unpaid trials at block 26527187, each callback made the
-swaps, skipped repayment and returned control to its lender.
+The three unpaid trials at block 26527187 show where each lender checked
+repayment.
 
-- **Uniswap** looked for input and found that no WETH had arrived. It
+- **Uniswap** sent USDC to the trader before calling it back. In the
+  callback, the trader sent that USDC to SushiSwap, made the second swap
+  and returned without paying WETH. The original Uniswap swap then
   reverted with `UniswapV2: INSUFFICIENT_INPUT_AMOUNT`. If input arrives,
   the pair also checks the fee-adjusted product of its balances.
   [PF-7](../../docs/protocol-facts.md#pf-7) and [PF-9](../../docs/protocol-facts.md#pf-9).
-- **Aave** received a successful callback and tried to pull principal plus
-  premium. The trader had the WETH but had given no allowance. The test
-  observed the Pool's `transferFrom` for the full amount and an empty
-  WETH9 revert. [PF-104](../../docs/protocol-facts.md#pf-104).
-- **Balancer** compared its WETH balance with the one recorded before the
-  loan. The missing principal triggered `BAL#515`. A successful repayment
-  must also cover the fee. [PF-105](../../docs/protocol-facts.md#pf-105).
+- **Aave** lent WETH. The trader made both swaps in the callback and had
+  enough WETH to repay, but returned without approving the Pool. The Pool
+  called `transferFrom` for principal plus premium. WETH9 reverted with
+  empty data. [PF-104](../../docs/protocol-facts.md#pf-104).
+- **Balancer** lent WETH. The trader made both swaps in the callback and
+  returned without repaying the Vault. The Vault compared its WETH balance
+  with the one recorded before the loan. The missing principal triggered
+  `BAL#515`. A successful repayment must also cover the fee.
+  [PF-105](../../docs/protocol-facts.md#pf-105).
 
 After each revert, both pools had their post-sale reserves, the lenders
 had their pre-loan WETH balances and the borrower held neither token.
 The earlier 5 WETH sale remained in place.
 
+A separate test repeated the 5 WETH experiment on the same fork with the
+Vault fee getter set to 1 basis point. The Vault rounded the fee up to
+441,170,392,937,683 wei of WETH. The collector's WETH balance rose by
+exactly that amount, and the Vault ended with its starting WETH balance.
+The table uses the block's observed rate of zero.
+
 A small gap pays only if the gain after both swap fees covers the lender
-fee **and** gas. The offline check uses the same block and input but cuts
-the made-up sale to 2.5 WETH. The two swaps then earn
-0.001884119428790362 WETH. Aave's premium exceeds that by
-0.000321732535898049 WETH before gas. Balancer leaves the whole gain to
-pay for gas. For example, at an assumed 1 gwei per gas, the 192,151 gas
+fee **and** gas. A fork test at block 26527187 kept the same input and
+cut the made-up sale to 2.5 WETH. The two swap quotes gave a gain of
+0.001884119428790362 WETH. Aave's premium exceeded that by
+0.000321732535898049 WETH before gas. The trader reverted with
+`no WETH profit` before calling the second swap. From the same post-sale
+reserves, the zero-fee Balancer route paid back the Vault and kept the
+quoted gain. For example, at an assumed 1 gwei per gas, the 192,151 gas
 measured above would cost 0.000192151 ETH. At that price and gas use,
 the smaller gap still covers Balancer. [PF-6](../../docs/protocol-facts.md#pf-6).
 
@@ -114,8 +126,8 @@ the smaller gap still covers Balancer. [PF-6](../../docs/protocol-facts.md#pf-6)
 
 The sale is invented. This block does not establish how often a gap occurs
 or what it costs to win its position. The comparison holds the input fixed
-and does not optimize it for each lender. The 2.5 WETH example is an
-integer quote. Gas was measured for the 5 WETH experiment only.
+and does not optimize it for each lender. Gas was measured for the
+5 WETH comparison only.
 
 ## Offline checks
 
@@ -127,7 +139,7 @@ From the lesson directory, with Solidity 0.8.30 already installed:
 ```
 
 The pure test replays the smaller sale from the recorded reserves and
-checks which lender fee the gain covers. The four funding trials and the
-three repayment failures use the fork.
+checks which lender fee the gain covers. The four funding trials, three
+unpaid trials, smaller-gap execution and nonzero Vault fee test use the fork.
 
 Run `python3 figures.py` from this directory to regenerate the figure.
