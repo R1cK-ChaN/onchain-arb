@@ -4,7 +4,7 @@ from pathlib import Path
 # README.md, "Observed": UTC windows, clock slots and wins by bidder in 2026.
 WINDOWS = (
     ("Jan 18, full day", 1_440, {"Selini": 636, "Wintermute": 592, "Kairos": 32, "Unattributed": 5}),
-    ("Mar 1, 00:00–01:00", 60, {"Selini": 3, "Wintermute": 6, "Kairos": 51}),
+    ("Mar 1, 00:00–02:00", 120, {"Selini": 11, "Wintermute": 9, "Kairos": 100}),
     ("Sep 22, full day", 1_440, {"Kairos": 268}),
     ("Nov 30, 00:00–09:00", 540, {}),
 )

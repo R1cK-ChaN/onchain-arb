@@ -23,7 +23,7 @@ DATA = Path(__file__).resolve().parent / "data"
 WINDOWS = {
     "2026-11-30": (528690975, 528801271, 9),
     "2026-09-22": (507605739, 507945587, 24),
-    "2026-03-01": (437024755, 437039731, 1),
+    "2026-03-01": (437024755, 437054250, 2),
     "2026-01-18": (422470807, 422816395, 24),
 }
 CHUNK = 10000
@@ -306,11 +306,13 @@ def report(cache, day, per_round, check_logs):
     if check_logs:
         other = cache.logs(first, last, cross_check=True)
         if sorted(map(log_identity, logs)) != sorted(map(log_identity, other)):
-            raise ValueError(f"{day}: RPCs disagree on event identities or contents")
-        print(f"{day}: {len(logs)} raw logs match across RPCs")
+            raise ValueError(f"{day}: RPCs disagree on event identities or payloads")
+        print(f"{day}: event identities and payloads match across RPCs ({len(logs)} logs)")
     wins = read_wins(logs, slots, settings)
     if wins and max(wins) > settings.last_resolved:
         raise ValueError("a winning round is newer than the contract's last settlement")
+    if settings.last_resolved in slots and settings.last_resolved not in wins:
+        raise ValueError(f"round {settings.last_resolved}: latest settlement at block {last} is missing from logs")
 
     print(f"\nRound starts [{utc(start)}, {utc(stop)}) UTC | Arbitrum One blocks {first}..{last}")
     print(f"Auction clock slots {len(slots)} ({slots.start}..{slots.stop - 1}) | "
@@ -357,7 +359,7 @@ def main():
     parser.add_argument("--window", choices=WINDOWS, help="UTC date (default: all pinned windows)")
     parser.add_argument("--rounds", action="store_true", help="also print each clock slot and its price in wei")
     parser.add_argument("--offline", action="store_true", help="use cached reads only")
-    parser.add_argument("--check-logs", action="store_true", help="compare logs against the archive RPC")
+    parser.add_argument("--check-logs", action="store_true", help="compare event identities and payloads across RPCs")
     args = parser.parse_args()
     cache = Cache(args.offline)
     try:

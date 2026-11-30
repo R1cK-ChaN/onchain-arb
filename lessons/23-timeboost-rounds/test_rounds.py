@@ -3,10 +3,10 @@
 import io
 import unittest
 import urllib.error
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import rounds
 
@@ -24,19 +24,69 @@ def log(topic, indexed, data, index, block=900, tx=1000):
         return f"{int(value, 16) if isinstance(value, str) else value:064x}"
 
     return {
-        "address": rounds.AUCTION, "blockNumber": hex(block), "logIndex": hex(index),
+        "address": rounds.AUCTION, "blockNumber": hex(block), "blockHash": "0x" + encode(block),
+        "logIndex": hex(index),
         "transactionHash": "0x" + encode(tx),
         "topics": [topic] + ["0x" + encode(value) for value in indexed],
         "data": "0x" + "".join(encode(value) for value in data),
     }
 
 
-def award(round_id=120, bidder=BIDDER, controller=OTHER, bid=2**200, paid=2**100 + 1):
-    start = 51 + round_id * 60
+def award(round_id=120, bidder=BIDDER, controller=OTHER, bid=2**200, paid=2**100 + 1,
+          offset=51, block=900):
+    start = offset + round_id * 60
     return [
-        log(rounds.CONTROLLER, [ZERO, controller, ZERO], [round_id, start, start + 59], 3),
-        log(rounds.RESOLVED, [1, bidder, controller], [round_id, bid, paid, start, start + 59], 4),
+        log(rounds.CONTROLLER, [ZERO, controller, ZERO],
+            [round_id, start, start + 59], 3, block, tx=round_id),
+        log(rounds.RESOLVED, [1, bidder, controller],
+            [round_id, bid, paid, start, start + 59], 4, block, tx=round_id),
     ]
+
+
+class ReportTest(unittest.TestCase):
+    # September 22 has slots 805803..807242. The ending getter named 807239.
+    offset = 1741687071
+
+    def report(self, rows, last_resolved, other=None):
+        cache = Mock(spec=rounds.Cache)
+        cache.settings.return_value = rounds.Settings(self.offset, 60, 10**15, 10**15, last_resolved)
+        cache.header.side_effect = [{"timestamp": "0x6ab1c4b8"}, {"timestamp": "0x6ab316d0"}]
+        archive_rows = rows if other is None else other
+        cache.logs.side_effect = lambda first, last, cross_check=False: archive_rows if cross_check else rows
+        with redirect_stdout(io.StringIO()) as output:
+            rounds.report(cache, "2026-09-22", per_round=False, check_logs=True)
+        return output.getvalue()
+
+    def test_missing_latest_settlement_in_both_rpc_streams(self):
+        earlier = award(807235, offset=self.offset, paid=10**15)
+        latest = award(807239, offset=self.offset, paid=10**15, block=901)
+        self.assertIn("settled 2 |", self.report(earlier + latest, 807239))
+        for rows in (earlier, []):
+            with self.subTest(rows=len(rows)), self.assertRaisesRegex(ValueError, "807239"):
+                self.report(rows, 807239)
+
+    def test_latest_settlement_outside_the_window(self):
+        self.assertIn("settled 0 |", self.report([], 805802))
+        self.assertIn("settled 1 |", self.report(award(807235, offset=self.offset), 807243))
+        with self.assertRaisesRegex(ValueError, "newer"):
+            self.report(award(807239, offset=self.offset), 807235)
+
+    def test_rpc_timestamp_differences_preserve_round_start_hour(self):
+        # The two rounds start at 00:59:51 and 01:00:51 UTC.
+        rows = award(805862, offset=self.offset, paid=10**15)
+        rows += award(805863, offset=self.offset, paid=2 * 10**15, block=901)
+        primary = [dict(row, blockTimestamp="0x0") for row in rows]
+        archive = [dict(row, blockTimestamp="0x6ab1c5da") for row in reversed(rows)]
+        output = self.report(primary, 805863, archive)
+        self.assertIn("event identities and payloads", output)
+        self.assertIn("00 | 1 | 0.001 | 0.001 | 0.001\n", output)
+        self.assertIn("01 | 1 | 0.002 | 0.002 | 0.002\n", output)
+
+    def test_rpc_disagreement_on_log_identity_or_payload_fails(self):
+        rows = award(807239, offset=self.offset)
+        for change in ({"logIndex": "0x5"}, {"data": rows[0]["data"]}):
+            with self.subTest(field=next(iter(change))), self.assertRaisesRegex(ValueError, "RPCs disagree"):
+                self.report(rows, 807239, [rows[0], dict(rows[1], **change)])
 
 
 class AuctionTest(unittest.TestCase):
@@ -113,6 +163,25 @@ class AuctionTest(unittest.TestCase):
         self.assertEqual(rounds.share(1, len(wins)), "50.00%")
         self.assertEqual(rounds.share(1, len(SLOTS)), "33.33%")
         self.assertEqual(rounds.share(0, 0), "n/a")
+
+
+class SettingsTest(unittest.TestCase):
+    def test_decodes_six_getters_and_uses_the_newest_resolved_round(self):
+        results = (
+            (2**256 - 9, 60, 15, 10),  # Sign-extended offset of -9 seconds.
+            (10**15,), (10**14,), (int(rounds.WETH, 16),),
+            (int(BIDDER, 16), 807239, int(OTHER, 16), 807235), (18,),
+        )
+        offsets, items = [], []
+        for result in results:
+            offsets.append(32 * (len(results) + len(items)))
+            # Each successful result is a (bool, bytes) tuple.
+            items.extend((1, 64, 32 * len(result), *result))
+        encoded = "0x" + "".join(map(rounds.word, [32, len(results), *offsets, *items]))
+        self.assertEqual(rounds.decode_settings(encoded),
+                         rounds.Settings(-9, 60, 10**15, 10**14, 807239))
+        with self.assertRaisesRegex(ValueError, "incomplete Multicall3 result"):
+            rounds.decode_settings(encoded[:-2])
 
 
 class CacheTest(unittest.TestCase):

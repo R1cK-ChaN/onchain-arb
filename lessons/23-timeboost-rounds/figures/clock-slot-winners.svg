@@ -25,11 +25,11 @@
   <rect x="295.711" y="139" width="7.289" height="14" fill="#7f6cb5"/>
   <rect x="303.000" y="139" width="1.139" height="14" fill="#718296"/>
   <rect x="16" y="139" width="328" height="14" fill="none" stroke="currentColor"/>
-  <text x="16" y="177">Mar 1, 00:00–01:00</text>
-  <text x="344" y="177" text-anchor="end">60 / 60</text>
-  <rect x="16.000" y="183" width="16.400" height="14" fill="#168579"/>
-  <rect x="32.400" y="183" width="32.800" height="14" fill="#a56a2a"/>
-  <rect x="65.200" y="183" width="278.800" height="14" fill="#7f6cb5"/>
+  <text x="16" y="177">Mar 1, 00:00–02:00</text>
+  <text x="344" y="177" text-anchor="end">120 / 120</text>
+  <rect x="16.000" y="183" width="30.067" height="14" fill="#168579"/>
+  <rect x="46.067" y="183" width="24.600" height="14" fill="#a56a2a"/>
+  <rect x="70.667" y="183" width="273.333" height="14" fill="#7f6cb5"/>
   <rect x="16" y="183" width="328" height="14" fill="none" stroke="currentColor"/>
   <text x="16" y="221">Sep 22, full day</text>
   <text x="344" y="221" text-anchor="end">268 / 1,440</text>
