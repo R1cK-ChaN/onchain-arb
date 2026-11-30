@@ -216,20 +216,39 @@ def _liquidity_delta(event):
     return 0
 
 
-def closed_before_burn(candidate, block_events, opening):
-    """A prior complete burn breaks continuity, even if the key is later reused."""
-    if opening is None:
-        return False
+def _opening_state(mint, block_events, parent):
+    if parent is None and any(e.kind == "Initialize" and e.pool == mint.pool
+                              and e.block == mint.block and e.index < mint.index for e in block_events):
+        return (0, 0, 0)
+    return parent
+
+
+def completed_cycle(candidate, block_events, opening, closing):
+    """Count the mint that opens an empty key and the first burn that empties it."""
     mint, burn = candidate.mint, candidate.burn
-    liquidity = opening[0]
-    for event in _ordered(block_events):
-        if event.block != mint.block or event.position != mint.position or event.index >= burn.index:
-            continue
+    events = _ordered(block_events)
+    opening = _opening_state(mint, events, opening)
+    edits = [e for e in events if e.block == mint.block and e.position == mint.position
+             and e.kind in ("Mint", "Burn") and e.liquidity]
+    net = sum(_liquidity_delta(e) for e in edits)
+    if opening is not None:
+        liquidity = opening[0]
+        if closing is not None and liquidity + net != closing[0]:
+            return False
+    elif closing is not None:
+        liquidity = closing[0] - net
+    else:
+        return False
+    for event in edits:
+        if event == mint and liquidity != 0:
+            return False
         liquidity += _liquidity_delta(event)
         if liquidity < 0:
             raise ValueError("position liquidity below zero in block prefix")
+        if event == burn:
+            return liquidity == 0
         if event.index > mint.index and liquidity == 0:
-            return True
+            return False
     return False
 
 
@@ -273,14 +292,17 @@ def position_account(candidate, block_events, opening, closing, swept=()):
     the parent and at block end. Position balances are fungible within a key.
     """
     mint, burn = candidate.mint, candidate.burn
-    same_key = [e for e in _ordered(block_events)
-                if e.block == mint.block and e.position == mint.position]
+    events = _ordered(block_events)
+    opening = _opening_state(mint, events, opening)
+    same_key = [e for e in events if e.block == mint.block and e.position == mint.position]
     changes = [e for e in same_key if e.kind in ("Mint", "Burn") and e.liquidity]
     next_change = next((e.index for e in changes if e.index > burn.index), None)
     collects = [e for e in same_key if e.kind == "Collect" and e.index > mint.index
                 and (next_change is None or e.index < next_change)]
     collected = [sum(e.amount0 for e in collects), sum(e.amount1 for e in collects)]
-    above_principal = [collected[0] - burn.amount0, collected[1] - burn.amount1]
+    burns = [e for e in changes if e.kind == "Burn" and mint.index < e.index <= burn.index]
+    above_principal = [collected[0] - sum(e.amount0 for e in burns),
+                       collected[1] - sum(e.amount1 for e in burns)]
 
     reasons = []
     if mint.liquidity != burn.liquidity:

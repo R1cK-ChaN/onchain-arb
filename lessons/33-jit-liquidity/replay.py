@@ -234,7 +234,10 @@ def compare_swap(rpc, events, mint, swap, *, amount_specified=None, price_limit=
 
 
 def compare_episode(rpc, events, mint, swaps, arguments):
-    """Carry pool state through every intervening swap using fixed pool-call arguments."""
+    """Carry the alternate state through verified calls with matching fills.
+
+    After the path breaks, compare each later call from its observed pre-swap price.
+    """
     targets = {s.index for s in swaps}
     if not targets:
         return {}

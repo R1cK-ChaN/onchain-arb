@@ -1,11 +1,12 @@
 import unittest
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from events import (BURN, COLLECT, INITIALIZE, MINT, SWAP, closed_before_burn, decode_log,
+from events import (BURN, COLLECT, INITIALIZE, MINT, SWAP, completed_cycle, decode_log,
                     external_swaps, find_candidates, position_account, position_key,
                     position_states, swept_collections)
+from scan import analyze_block, summarize
 
 
 POOL = "0x" + "aa" * 20
@@ -62,6 +63,52 @@ class DecodeTests(unittest.TestCase):
 
 
 class MatchingTests(unittest.TestCase):
+    def assert_counted_cycles(self, edits, expected, missing_parent=False):
+        logs = []
+        receipts = {}
+        for topic, index, owner, amount in edits:
+            if topic == SWAP:
+                log = raw(SWAP, index, [2, 3], [-11, 41, 1 << 96, 1000, -5])
+            else:
+                data = [amount, 10, 20]
+                log = raw(topic, index, [owner, -120, 60], [2, *data] if topic == MINT else data)
+            log["blockHash"] = "0x" + word(42)
+            logs.append(log)
+            receipts[log["transactionHash"]] = {"from": ROUTER if topic == SWAP else OWNER, "logs": [log]}
+        header = {"hash": logs[0]["blockHash"], "miner": OWNER}
+        candidates = find_candidates(map(decode_log, logs))
+
+        def states(rpc, number, mints):
+            if missing_parent and number == 41:
+                raise RuntimeError("parent position state unavailable")
+            return [(0, 0, 0)] * len(mints)
+
+        def comparisons(rpc, events, mint, swaps, args):
+            return {s.index: dict(steps=[{"share": [1, 10]}], comparisons=[],
+                                  mode_source="fixture", path_reason=None) for s in swaps}
+
+        with (patch("scan.fetch_cost_block", return_value=(header, receipts, 0)),
+              patch("scan.position_states", side_effect=states),
+              patch("scan.transaction_costs", return_value={"cost_wei": None, "shared_hashes": []}),
+              patch("scan.swap_call", return_value=None), patch("scan.compare_episode", comparisons)):
+            rows = analyze_block(None, 42, logs, candidates, {POOL: {"token0": OWNER, "token1": ROUTER}})
+        self.assertEqual([(r["mint"]["index"], r["burn"]["index"]) for r in rows], expected)
+        totals = summarize(rows)
+        self.assertEqual(totals["episodes"], len(expected))
+        self.assertEqual(totals["positions_active_in_verified_paid_steps"], len(expected))
+
+    def test_split_burn_counts_one_completed_position(self):
+        self.assert_counted_cycles([(MINT, 10, 1, 100), (SWAP, 20, 0, 0),
+                                    (BURN, 25, 1, 60), (BURN, 30, 1, 40)], [(10, 30)])
+
+    def test_reused_range_counts_three_positions_with_missing_parent_read(self):
+        # Log indices from the example at block 20,000,864. The last key is distinct.
+        self.assert_counted_cycles([
+            (MINT, 9, 1, 100), (SWAP, 20, 0, 0), (BURN, 60, 1, 100),
+            (MINT, 69, 1, 200), (SWAP, 80, 0, 0), (BURN, 98, 1, 200),
+            (MINT, 107, 2, 100), (SWAP, 110, 0, 0), (BURN, 120, 2, 100),
+        ], [(9, 60), (69, 98), (107, 120)], missing_parent=True)
+
     def test_requires_same_key_and_block_and_swap_between(self):
         mint, swap, burn, collect = example()
         for miss in [replace(burn, pool=OWNER), replace(burn, block=43),
@@ -105,14 +152,31 @@ class MatchingTests(unittest.TestCase):
         later = [replace(e, index=e.index + 40) for e in example()]
         logs = [mint, swap, partial, finish, collect, *later]
         pairs = {(c.mint.index, c.burn.index): c for c in find_candidates(logs)}
-        self.assertTrue(closed_before_burn(pairs[10, 70], logs, (0, 0, 0)))
-        self.assertFalse(closed_before_burn(pairs[10, 70], logs, (1, 0, 0)))
-        self.assertFalse(closed_before_burn(pairs[10, 70], logs, None))
-        self.assertFalse(closed_before_burn(pairs[10, 30], logs, (0, 0, 0)))
-        self.assertFalse(closed_before_burn(pairs[50, 70], logs, (0, 0, 0)))
+        zero = (0, 0, 0)
+        for opening, closing in [(zero, zero), (zero, None), (None, zero)]:
+            with self.subTest(opening=opening, closing=closing):
+                self.assertEqual([key for key, c in pairs.items() if completed_cycle(c, logs, opening, closing)],
+                                 [(10, 30), (50, 70)])
+        for opening, closing in [(None, None), ((1, 0, 0), (1, 0, 0)), (zero, (1, 0, 0))]:
+            with self.subTest(opening=opening, closing=closing):
+                self.assertFalse(any(completed_cycle(c, logs, opening, closing) for c in pairs.values()))
 
 
 class PositionAccountingTests(unittest.TestCase):
+    def test_initialize_establishes_empty_position_before_mint(self):
+        logs = example()
+        candidate, = find_candidates(logs)
+        init = decode_log(raw(INITIALIZE, 1, [], [1 << 96, -1]))
+        initialized = [init, *logs]
+        self.assertEqual(position_account(candidate, initialized, None, (0, 0, 0))["fees"], [0, 6])
+        self.assertTrue(completed_cycle(candidate, initialized, None, None))
+        for wrong in [replace(init, pool=OWNER), replace(init, block=41), replace(init, index=25)]:
+            with self.subTest(wrong=wrong):
+                self.assertIsNone(position_account(candidate, [wrong, *logs], None, (0, 0, 0))["fees"])
+                self.assertFalse(completed_cycle(candidate, [wrong, *logs], None, None))
+        prior_mint = replace(logs[0], index=5)
+        self.assertIsNone(position_account(candidate, [init, prior_mint, *logs], None, (100, 0, 0))["fees"])
+
     def test_another_cycle_can_start_empty_after_proven_collection(self):
         first = example()
         second = [replace(e, index=e.index + 40, tx="0x" + word(e.index + 100)) for e in example()]
@@ -164,6 +228,16 @@ class PositionAccountingTests(unittest.TestCase):
         self.assertEqual(account["principal_delta"], [-10, 30])
         self.assertEqual(account["collects"], [logs[-1]])
         self.assertEqual(account["reasons"], [])
+
+    def test_split_burn_subtracts_all_burned_principal(self):
+        mint, swap, burn, collect = example()
+        partial = replace(burn, index=25, liquidity=60, amount0=6, amount1=138)
+        finish = replace(burn, liquidity=40, amount0=4, amount1=92)
+        logs = [mint, swap, partial, finish, collect]
+        candidate = next(c for c in find_candidates(logs) if c.burn == finish)
+        account = position_account(candidate, logs, (0, 0, 0), (0, 0, 0))
+        self.assertEqual(account["collect_less_burn"], [0, 6])
+        self.assertIsNone(account["fees"])
 
     def test_split_collections_with_poke_and_later_unrelated_activity(self):
         mint, swap, burn, collect = example()

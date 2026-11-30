@@ -1,6 +1,6 @@
 # Lesson 33: Just-in-time liquidity on Uniswap V3
 
-A liquidity provider can open a narrow range before a swap and close it after the swap in the same block. Across the five busiest Uniswap V3 pools in this sample, **102 positions surrounded a swap, 101 supplied liquidity during a fill, and 62 of the 96 positions with individually measurable costs ended below break-even**. The [position and swap tables](observations.md) give every result.
+In Ethereum blocks 20,002,048–20,002,247, one position in the five busiest Uniswap V3 pools opened before an external swap and closed after it. It supplied **55.3042% of the active liquidity** during that fill. Its fees and change in principal left **−0.040998961 WETH** after charging both LP transactions in full. Both transactions also swapped in the same pool. [Position and swap tables](observations.md).
 
 ## Run it
 
@@ -10,91 +10,70 @@ From the repository root, with Python 3.10 or later:
 python3 lessons/33-jit-liquidity/scan.py
 ```
 
-The default is Ethereum mainnet blocks 20,000,000 through 20,002,047 inclusive, ranked by swap count. To change the cohort, pass `--first`, `--last` and `--top`. The script reads the free public dRPC endpoint. It checks finality, asks for logs in batches of 100 blocks, batches contract reads with Multicall3 (PF-22), and backs off on rate limits. It saves the RPC evidence and a per-position JSON report under the ignored `data/` directory. A cold run needs historical pool state and transaction traces.
+The default is Ethereum mainnet blocks 20,002,048 through 20,002,247 inclusive, ranked by swap count. To change the cohort, pass `--first`, `--last` and `--top`. The script reads the free public dRPC endpoint. It checks finality, asks for logs in batches of 100 blocks, batches contract reads with Multicall3 (PF-22), and backs off on rate limits. It saves the RPC evidence and a per-position JSON report under the ignored `data/` directory. A cold run needs historical pool state and transaction traces.
 
 ## What it does
 
-1. Count Swap logs for all emitting addresses in the window. In descending count order, verify each contender's token pair and fee with the canonical factory at the final block. Break ties by ascending pool address. This filters out other contracts with the same event signature. See PF-55, PF-75 and PF-275.
-2. Order each selected pool's logs by block and log index. Match a positive Mint and Burn for the same owner and ticks. Require an enclosed same-pool Swap whose **transaction sender** differs from both LP transaction senders. The transactions can have other transactions between them. Check the parent position and replay changes to exclude already-closed positions. Verify the selected logs against receipts in candidate blocks. See PF-82, PF-179 and PF-270 through PF-272.
-3. Sum collections for that position from mint through the next change after burn, or block end. Subtract the principal credited at burn. Check for old liquidity, unpaid balances and intervening position changes before assigning fees. Value the signed change in principal, burn amounts less mint amounts, at the price immediately after the last enclosed swap (PF-56). All amounts are integers in raw token units. All five pools here contain WETH (PF-1 and PF-275).
-4. Add the fees and principal changes in each token, then convert the combined amount to WETH and round down once. Deduct full receipt gas and net ETH sent to the fee recipient in the mint, burn and collect transactions. Traces locate the direct payments. As in lesson 27, a second calculation reconciles the recipient's balances and priority fees across the whole block, including withdrawals and gas the recipient paid. A separate field keeps that block-wide figure. Shared transactions are charged once across the positions that used them. See PF-6 and PF-274.
-5. Rebuild the pool immediately before the swap from the parent block and earlier logs. Measure the position's share at entry and at each paid step. Replay the traced direction, signed amount and price limit. Require the observed input, output, ending price, tick and active liquidity to match the Swap event. Remove the mint, rebuild its tick boundaries, and repeat the same pool call. For successive swaps, carry the alternate state forward. Compare output for equal input, or input for equal output. See PF-56 through PF-58, PF-75 and PF-273.
+1. Count Swap logs by emitter. In descending count order, verify each contender's token pair and fee with the canonical factory at the final block. Break ties by ascending pool address. See PF-55, PF-75 and PF-297.
+2. Order pool logs by block and log index. For one owner and tick range, count the Mint that opens an empty liquidity balance and the first Burn that returns it to zero. Partial burns belong to that same position. Require an enclosed same-pool Swap whose transaction sender differs from both the opening and closing senders. Check candidate-block logs against receipts. Use the parent liquidity, or work back from the ending liquidity through all the block's edits. An earlier Initialize in the same pool also establishes an empty starting account. Skip pairs whose opening or closure cannot be established. See PF-82, PF-179, PF-270, PF-271 and PF-296.
+3. Sum collections from the mint until the next liquidity change after closure, or block end. Subtract the principal credited by the burns. For a single mint and burn, value the signed change in principal at the price just after the last enclosed swap. Assign collected fees only when the opening account and the intervening edits allow it. Inferring opening liquidity alone leaves the old amounts owed unknown. All amounts are integers in raw token units. See PF-56 and PF-272.
+4. Add fees to the change in principal in each token. Convert the combined amount to WETH and round down once for these WETH pools. Deduct the full receipt gas and net ETH paid to the fee recipient for each distinct mint, burn and collect transaction, including a separate zero-liquidity burn that updates fees. When several positions share a receipt, report their combined remainder and charge it once. Keep the whole-block recipient balance reconciliation separate. See PF-1, PF-6, PF-271 and PF-274.
+5. Rebuild the pool from its parent state and earlier logs. Replay each traced swap with its direction, signed amount and price limit. Check input, output, ending price, tick and active liquidity against the Swap event. Measure the minted share at entry and at each paid step. Remove the mint and replay the same call. Carry the alternate state forward while the calls are verified and fill the same fixed input or output. If a fill changes, later swaps start at their observed pre-swap prices. Label those comparisons conditional and exclude them from the better, worse and equal counts. See PF-56 through PF-58, PF-75 and PF-273.
 
 ## Observed
 
-The 2,048 consecutive blocks ran from **2024-06-01 22:36:47 UTC to 2024-06-02 05:27:59 UTC**. The last block hash was `0xcb1b1c96f2addbf42e8626cbd88de1c1a08d7d043cbad3185fa951a629a1ef20`. The node's finalized head was at 26,527,984 when sampled. The window began at a round block number chosen before counting.
+The **200 blocks from 20,002,048 through 20,002,247** ran from **2024-06-02 05:28:11 to 06:08:35 UTC**. The last block hash was `0x196eecc925ae65a4ca57205cd87177272ebf71d3482670869df128c21346cced`. The cached finalized head was 26,527,984. The topic search returned 1,705 Swap logs from 377 emitters. The top five factory-verified pools accounted for **427 swaps**.
 
-The topic search returned 20,892 Swap logs from 1,184 emitters. The top five factory-verified pools accounted for **5,785 swaps**. The same-block screen found **102 mint/burn round trips across 97 blocks and all five pools**, enclosing **123 distinct external swaps**. At block 20,000,864 the same owner closed and reopened the same range. Those were two round trips. Pairing the first mint with the second burn would have added a spurious third one.
-
-| Pool in swap-count order (PF-275) | Swaps | Round trips | Distinct enclosed swaps |
+| Pool in swap-count order (PF-297) | Swaps | Completed positions | Distinct enclosed external swaps |
 |---|---:|---:|---:|
-| PEW / WETH, 1% | 1,522 | 71 | 89 |
-| USDC / WETH, 0.05% | 1,491 | 10 | 10 |
-| WETH / USDT, 0.05% | 982 | 3 | 3 |
-| PEPEW / WETH, 1% | 943 | 7 | 8 |
-| PEW / WETH, 0.30% | 847 | 11 | 13 |
+| WETH / USDT, 0.05% | 104 | 0 | 0 |
+| USDC / WETH, 0.05% | 103 | 0 | 0 |
+| WETH / USDT, 0.01% | 78 | 0 | 0 |
+| PEW / WETH, 0.30% | 74 | 1 | 1 |
+| TURBO / WETH, 0.30% | 68 | 0 | 0 |
 
-All 102 positions burned the liquidity they had added. Each finished the block with zero owed in both tokens. One position in block 20,000,171 stayed outside the paid price range and collected zero fees. Of the **16 mint transaction senders**, `0xae2fc483527b8ef99eb5d9b44875f005ba1fae13` sent **83 of 102** mints (81.4%). The runner-up sent three. The mint and burn senders matched within every round trip. There were eight distinct core position owners.
+At block **20,002,064**, one sender opened the PEW/WETH position at log 8 and closed it at log 108. The entire minted liquidity was burned. The collection at log 111 left zero owed in both tokens at block end. Swap 46 had a different transaction sender. It spent **1.191910239400145046 WETH** and received **76,104,500.622 PEW**. Removing the mint gave **75,280,764.048 PEW** for the same input. The difference was **823,736.574 PEW**. PEW amounts here are rounded to three decimals. The position's share was 55.3042% at entry and throughout the fill. [Swap receipt](https://etherscan.io/tx/0xb234033b3152904164fe2d6ddce00fc45970275ef6aedb95b523de3c7c15a173#eventlog).
 
-For the 96 round trips with individually attributable costs, 34 remainders were positive and 62 were negative. The table uses nearest-rank percentiles in WETH, rounded to nine decimals. The JSON contains signed wei.
+| Position account at block 20,002,064 | WETH wei |
+|---|---:|
+| Collected fees above burned principal | +1,977,527,639,406,383 |
+| Change in principal at the end of swap 46 | −5,863,647,722,156,420 |
+| Fees plus marked principal change | −3,886,120,082,750,037 |
+| Gas for both full LP transactions (1,647,815 gas) | −37,112,840,890,965,647 |
+| Net ETH paid directly to the fee recipient in those transactions | 0 |
+| **Remainder after both full transactions** | **−40,998,960,973,715,684** |
 
-| Minimum | 25th percentile | 50th percentile | 75th percentile | Maximum |
-|---:|---:|---:|---:|---:|
-| −0.477215334 | −0.018142154 | −0.005552294 | 0.003581227 | 0.108419430 |
-
-The other six positions shared transactions in pairs. After charging each distinct receipt once, the paired remainders were **+0.014621706 WETH** in block 20,000,171, **+0.007678211 WETH** in block 20,000,864 and **−0.177096971 WETH** in block 20,001,680. An individual split would require a rule for allocating the shared gas and payments.
-
-![In blocks 20,000,000–20,002,047, 101 of 102 positions supplied liquidity during a fill. Of the 96 with individual costs, 62 ended below break-even and 34 above. The other 6 shared transaction costs in pairs.](figures/position-outcomes.svg)
-
-There were **124 position–swap comparisons** because one swap passed between the mint and burn of two positions. Removing each mint separately answers a different question about that swap. The opening share exceeded half of active liquidity in 105 comparisons. In 18 comparisons the share changed between paid steps.
-
-| Comparison for the original pool call | Result with the position present |
-|---|---|
-| 115 exact-input comparisons with equal fills | More output in 106, less in 8, equal in 1 |
-| 8 exact-output comparisons with equal fills | Less input in all 8 |
-| 1 exact-input comparison with unequal fills | Removing the mint in block 20,000,876 reached the original limit after spending only 15.61% of the specified input |
-
-In all eight cases with less output, the swap followed an earlier enclosed swap in the opposite direction. Removing liquidity had already moved the alternate pool price farther on that earlier swap. The observed and alternate sequences then started the later swap from different prices.
+![Fees, marked change in principal, full transaction gas and resulting remainder for the PEW/WETH position at block 20,002,064.](figures/position-outcomes.svg)
 
 ## Reading the result
 
-At block **20,000,005**, the USDC/WETH position was open between logs 145 and 155. It supplied **95.2869%** of the active liquidity throughout swap 149. The swap spent 3.501411415212401949 WETH and received 13,378.604723 USDC. The same input without the position returned 13,378.427391 USDC, a difference of **0.177332 USDC**. A separate QuoterV2 read at parent block 20,000,004 matched the alternate amount and ending price exactly. At block 20,000,362 it also matched the exact-output comparison for the next block. In both examples the selected mint was the only intervening price or liquidity edit in that pool. [Swap receipt](https://etherscan.io/tx/0xaca35f125e2f22ef79f1a7f27d7dac4910f3681d5f3fb26ed69e412a8b3abb8b#eventlog) · [QuoterV2 facts](../../docs/protocol-facts.md#pf-187).
+Swap 46 received more PEW with the position present. For the provider, the same swap changed the mix of tokens recovered at burn. The position returned **42,088,950.573557781799387510 fewer PEW** and **0.657198352162721156 more WETH** than the mint required. At the ending pool price, the decline in principal value exceeded the collected fees before charging any gas.
 
-| Position account at block 20,000,005 | Amount |
-|---|---:|
-| Fees collected above burned principal | +1,668,193,726,989,537 WETH wei |
-| Change in principal | −12,748.061757 USDC and +3.334719260252084622 WETH |
-| Value of that change at the end of swap 149 | −2,186,685,448,821 WETH wei |
-| Gas for mint and burn/collect, 329,585 gas total | −1,663,509,614,399,015 wei |
-| ETH paid directly to the fee recipient | −786,919,492,622,172 wei |
-| **Remainder** | **−784,422,065,480,471 wei** |
+The mint transaction also swapped at log 5, and the burn transaction swapped at log 114. The remainder charges all their gas while valuing only the position. The receipts give no allocation of that gas between providing liquidity and trading. The whole-block residual for the fee recipient was −77,501,834,867,502,220 wei. The two LP transaction traces showed zero direct payments. [Mint receipt](https://etherscan.io/tx/0xad54dd6ca52c24d0ca642e9ae7de1ec90c48d42944cbb4ec49dc2d62cc8b5c2a#eventlog) · [Burn and collection receipt](https://etherscan.io/tx/0x222b120b578381e9b69c52addd26a3768ab4f551d04dd6de7f957cd2cb198753#eventlog).
 
-The direct payment in this example came from the burn transaction. The recipient's whole-block residual was **−129,625,678,686,357,737 wei**. Across the block, more ETH flowed out of that address than into it after the fee adjustments. Assigning its balance change to this position would reverse the sign of the payment. [Burn and collection receipt](https://etherscan.io/tx/0xfef150521a57b781b63baf5111ae846885ce3048b67b550cb7f7ac0960b6bc31#eventlog).
+Rerunning the preceding window (blocks 20,000,000–20,002,047) still gave 102 completed positions. Six shared receipts in pairs. Of the other 96, **62 had a negative remainder after charging their full transactions**. In 75 of the 96, an LP transaction also swapped in the same pool. These accounted for 48 of the 62 negative remainders. The new window gives one further example of that accounting convention. Neither sample measures the provider's profit across all the trades.
 
 ## What this lesson cannot tell
 
-Different transaction senders can have the same controller. Receipts cannot establish whether the provider and swapper were the same party. They also omit bundles that failed to land. The count covers five pools in one window and measures the on-chain pattern, including mixed strategies. [Uniswap's JIT liquidity study](https://blog.uniswap.org/jit-liquidity).
+Different transaction senders can have the same controller. Receipts cannot establish whether the provider and swapper were the same party. They also omit bundles that failed to land. The count covers the five selected pools in each window. Separate payments, other trades and off-chain hedges can change the sender's profit. Selling the entire inventory at the post-swap valuation price was not tested. [Uniswap's JIT liquidity study](https://blog.uniswap.org/jit-liquidity).
 
-In 81 of the 102 round trips, an LP transaction also swapped in the same pool. The remainder values only the position and charges the whole transactions. Separate payments, other trades and off-chain hedges can change the sender's profit. The post-swap pool price is a valuation mark. Selling the entire inventory at that price was not tested.
-
-The replay fixes the pool calls that actually occurred. A router could change the amount on another hop, hit a minimum output or revert. Whole-route execution, different transaction orderings and alternative builder bids were not tested.
+The replay keeps the traced pool call fixed. A router could change the amount on another hop, hit a minimum output or revert. Whole-route execution, different transaction orderings and alternative builder bids were not tested. At block 20,002,064, swap 5 changed the pool before mint 8. A QuoterV2 call at the parent would start from a different price, so this example has no independent parent-block quote. See PF-187.
 
 ## Offline checks
 
-Regenerate the figure with `python3 lessons/33-jit-liquidity/figures.py`.
-
-From the repository root:
+Regenerate the figure and run the tests from the repository root:
 
 ```bash
+python3 lessons/33-jit-liquidity/figures.py
 python3 -B -m unittest discover -s lessons/33-jit-liquidity -v
 ```
 
-Hand-made logs and traces cover reused ranges, other senders, split burns, unpaid balances, reverted transfers and shared receipts. The math tests cover exact input and output, negative ticks, initialized and empty ranges, partial fills and successive swaps.
+The tests cover split burns, reused ranges with a missing parent read, new pool initialization, separate fee-update receipts and shared costs. A two-swap test checks the observed-price fallback after a changed fill.
 
 After one complete run, reproduce the report with zero network requests and check the published tables byte for byte:
 
 ```bash
 cd lessons/33-jit-liquidity
 python3 scan.py --offline
-python3 ledger.py data/report-20000000-20002047-top5.json | cmp - observations.md
+python3 ledger.py data/report-20002048-20002247-top5.json | cmp - observations.md
 ```

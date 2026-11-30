@@ -94,6 +94,34 @@ class ReplayTest(unittest.TestCase):
         self.assertIsNone(case["extra_output"])
         self.assertIsNone(case["input_saved"])
 
+    def test_changed_fill_restarts_next_swap_from_observed_price(self):
+        rpc = StateRpc()
+        mint = replace(self.mint, lower=-1000, upper=1000, liquidity=9_000_000)
+        first = replace(self.swap, amount0=-598, amount1=600, liquidity=9_900_000,
+                        sqrt_price=79232956218238685506495317288, tick=1)
+        second = replace(first, index=20, tx="second", amount0=8_000, amount1=-7_988,
+                         sqrt_price=79169017660262791774557624257, tick=-15)
+        events = [mint, first, second]
+        limit = sqrt_at_tick(-100)
+        args = {first.index: (False, 600, sqrt_at_tick(5)), second.index: (True, 8_000, limit)}
+        rows = compare_episode(rpc, events, mint, [first, second], args)
+        opening = rows[first.index]
+        case, = opening["comparisons"]
+        self.assertIsNone(opening["path_reason"])
+        self.assertEqual((opening["observed_input"], case["no_jit_input"]), (600, 227))
+
+        fallback = rows[second.index]
+        self.assertEqual(fallback["baseline"], "observed pre-swap price")
+        self.assertEqual(fallback["path_reason"], "alternate filled amount changed at log 12")
+        self.assertEqual((fallback["no_jit_start_tick"], fallback["comparisons"][0]["no_jit_output"]),
+                         (1, 4_542))
+        # The same fixed call from the first alternate ending state has a different output.
+        alternate = case["no_jit_sqrt_price"], case["no_jit_tick"], case["no_jit_liquidity"]
+        carried = compare_swap(rpc, events, mint, second, amount_specified=8_000,
+                               price_limit=limit, alternate_start=alternate)
+        self.assertEqual((carried["no_jit_start_tick"], carried["comparisons"][0]["no_jit_output"]),
+                         (5, 4_713))
+
     def test_traced_exact_output_measures_input_for_same_output(self):
         pool = Pool(Q96, 0, 1_000_000, 10, 500, {0: 1 << 1}, {10: 10_000})
         observed = quote(pool, False, -195)

@@ -15,6 +15,7 @@ TOKEN_NAMES = {
     "0xdac17f958d2ee523a2206206994597c13d831ec7": "USDT",  # PF-76
     "0x382ea807a61a418479318efd96f1efbc5c1f2c21": "PEW",   # PF-275
     "0x8a915282bab9985ea4c13ad35b53403644ebeace": "PEPEW", # PF-275
+    "0xa35923162c49cf95e6bf26623385eb431ad920d3": "TURBO", # PF-297
 }
 
 
@@ -128,8 +129,9 @@ def render(report):
               "Fees show raw token0 units above raw token1 units. Inventory change values the change "
               "in principal at the final enclosed swap price. It uses WETH wei when the pool contains "
               "WETH, otherwise raw token1 units. Gas, direct ETH paid to the fee recipient after "
-              "outflows, and the remainder are in wei. A row marked “shared receipts” shows the full "
-              "transaction charges and leaves the position’s remainder unknown.", "",
+              "outflows, and the remainder are in wei. Each remainder charges the full transactions, "
+              "including gas for other swaps they contain. A row marked “shared receipts” leaves "
+              "the individual remainder unknown.", "",
               "| Block · mint/burn | Pool and ticks | Fees 0 / 1 | Inventory change | Gas | Direct ETH | Remainder |",
               "|---|---|---:|---:|---:|---:|---:|"]
     for e in episodes:
@@ -142,8 +144,9 @@ def render(report):
               "Percentages are rounded to four decimal places.", "",
               "The limit is the call’s scaled square root price. “Edge” uses the protocol extreme "
               "for that direction. “Assumed edge” marks a receipt-only benchmark. The alternate "
-              "quote removes this mint and carries the pool state through earlier enclosed swaps. "
-              "A row marked “single swap” starts from the observed pre-swap price.", "",
+              "quote removes this mint. It carries state forward while earlier calls are verified "
+              "and fill the same fixed input or output. A row marked “single swap” starts from "
+              "the observed pre-swap price and is excluded from the outcome counts.", "",
               "| Block · mint/burn | Swap log | Token in → out | Fixed amount and limit | "
               "LP share | Observed in / out | Without mint, in / out |",
               "|---|---:|---|---|---:|---:|---:|"]

@@ -10,12 +10,12 @@ from dataclasses import asdict
 from chain import DATA, WETH, Rpc, pool_ranking, read_logs
 from costs import fetch_cost_block, swap_call, trace_frames, transaction_costs
 from events import (
-    BURN, COLLECT, INITIALIZE, LAYOUT, MINT, SWAP, closed_before_burn, decode_log,
+    BURN, COLLECT, INITIALIZE, LAYOUT, MINT, SWAP, completed_cycle, decode_log,
     external_swaps, find_candidates, position_account, position_states, swept_collections,
 )
 from replay import compare_episode
 
-FIRST, LAST, TOP = 20_000_000, 20_002_047, 5
+FIRST, LAST, TOP = 20_002_048, 20_002_247, 5
 
 
 def mark(amounts, price, token):
@@ -74,17 +74,20 @@ def analyze_block(rpc, number, raw, candidates, pools):
     cycles = [
         (c, outside, before, after)
         for (c, outside), before, after in zip(selected, states(number - 1), states(number), strict=True)
-        if not closed_before_burn(c, events, before)
+        if completed_cycle(c, events, before, after)
     ]
     prior_collect_txs = {e.tx for c, _, _, _ in cycles for e in events
                          if e.kind == "Collect" and e.position == c.mint.position and e.index < c.mint.index}
     swept = swept_collections(events, {h: trace_frames(rpc, h)[0] for h in prior_collect_txs})
     selected = [(c, outside) for c, outside, _, _ in cycles]
     accounting = [position_account(c, events, before, after, swept) for c, _, before, after in cycles]
-    tx_groups = [
-        {c.mint.tx, c.burn.tx, *(e.tx for e in a["collects"])}
-        for (c, _), a in zip(selected, accounting)
-    ]
+    tx_groups = []
+    for (c, _), account in zip(selected, accounting):
+        # A zero-liquidity Burn can credit fees in its own transaction (PF-271).
+        txs = {e.tx for e in events if e.position == c.mint.position and e.kind in ("Mint", "Burn")
+               and c.mint.index <= e.index <= c.burn.index}
+        txs.update(e.tx for e in account["collects"])
+        tx_groups.append(txs)
     shared = {h for h, n in Counter(h for group in tx_groups for h in group).items() if n > 1}
     by_tx_pool = defaultdict(list)
     for e in events:
@@ -163,7 +166,11 @@ def summarize(rows):
                 for r in rows for s in r["swaps"] if s["outside_lp_senders"]}
     verified_positions = 0
     outcomes = Counter()
+    mixed_remainders = []
     for row in rows:
+        remainder = row["marked"]["remainder_wei"]
+        if remainder is not None and row["lp_tx_same_pool_swap_logs"]:
+            mixed_remainders.append(remainder)
         swaps = [s for s in row["swaps"] if s["outside_lp_senders"]]
         if any(step["share"][0] for s in swaps for step in s["comparison"]["steps"]):
             verified_positions += 1
@@ -193,6 +200,8 @@ def summarize(rows):
                 same_mint_burn_sender=sum(r["mint_tx_sender"] == r["burn_tx_sender"] for r in rows),
                 distinct_position_owners=len({r["mint"]["owner"] for r in rows}),
                 unknown_remainders=len(rows) - len(net), remainder_wei=distribution(net),
+                remainders_with_same_pool_swap=dict(count=len(mixed_remainders),
+                                                   negative=sum(v < 0 for v in mixed_remainders)),
                 shared_transaction_groups=shared_accounts(rows))
 
 

@@ -9,7 +9,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from chain import CacheMiss, FACTORY, WETH, Rpc, decode_batch, pool_ranking, word
-from scan import distribution, mark, marked_result, shared_accounts
+from costs import Frame
+from events import BURN, COLLECT, MINT, SWAP, decode_log, find_candidates
+from scan import analyze_block, distribution, mark, marked_result, shared_accounts, summarize
+from test_events import POOL, raw
 
 
 def address(n):
@@ -17,6 +20,44 @@ def address(n):
 
 
 class SampleTest(unittest.TestCase):
+    def test_separate_fee_update_charges_full_receipt_and_recipient_payment(self):
+        ticks = [1, -120, 60]
+        mint = raw(MINT, 10, ticks, [2, 100, 20, 200])
+        swap = raw(SWAP, 20, [2, 3], [-11, 41, 1 << 96, 1000, 0])
+        update = raw(BURN, 21, ticks, [0, 0, 0])
+        burn = raw(BURN, 30, ticks, [100, 10, 230])
+        collect = raw(COLLECT, 31, ticks, [4, 10, 236])
+        # Another swap shares the update receipt.
+        other_swap = dict(swap, logIndex=hex(22), transactionHash=update["transactionHash"])
+        header = {"hash": "0x" + "aa" * 32, "miner": address(7)}
+        logs = [dict(log, blockHash=header["hash"]) for log in (mint, swap, update, other_swap, burn, collect)]
+        receipts = {}
+        for log in logs:
+            h = log["transactionHash"]
+            receipt = receipts.setdefault(h, {
+                "transactionHash": h, "blockHash": header["hash"], "status": 1, "effectiveGasPrice": 1,
+                "gasUsed": 50_000 if h == update["transactionHash"] else 30_000,
+                "from": address(8) if h == swap["transactionHash"] else address(9), "logs": [],
+            })
+            receipt["logs"].append(log)
+
+        def trace(rpc, h):
+            value = 17 if h == update["transactionHash"] else 0
+            return [Frame("CALL", address(9), header["miner"], value, "0x")], "callTracer"
+
+        pools = {POOL: {"token0": address(10), "token1": WETH}}
+        comparisons = {i: {"comparisons": [], "mode_source": "unknown", "steps": []} for i in (20, 22)}
+        with (patch("scan.fetch_cost_block", return_value=(header, receipts, 0)),
+              patch("scan.position_states", return_value=[(0, 0, 0)]),
+              patch("scan.compare_episode", return_value=comparisons), patch("costs.trace_frames", trace)):
+            row, = analyze_block(None, 42, logs, find_candidates(map(decode_log, logs)), pools)
+        self.assertEqual(row["marked"]["gross"], 26)
+        self.assertEqual(row["marked"]["remainder_wei"], -139_991)
+        self.assertEqual(len(row["costs"]["txs"]), 4)
+        self.assertEqual(row["costs"]["direct_wei"], 17)
+        self.assertEqual(row["lp_tx_same_pool_swap_logs"], [22])
+        self.assertEqual(summarize([row])["remainders_with_same_pool_swap"], {"count": 1, "negative": 1})
+
     def test_factory_excludes_identical_abi_clone_and_breaks_ties_by_address(self):
         class Pools:
             def multicall(self, block, calls):
