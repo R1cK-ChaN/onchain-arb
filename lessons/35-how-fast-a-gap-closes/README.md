@@ -99,6 +99,8 @@ distances of **17, 26, 116 and 245 log positions**. Five closed in the next
 block. One DAI gap crossed three block boundaries. All ten closers were
 separate transactions from their openers.
 
+![In blocks 16,805,000–16,805,499, 4 gaps closed in the same block, 5 in the next block and 1 three blocks later. The only measured two-pool arbitrage closed a same-block gap.](figures/gap-closures.svg)
+
 ### Every episode in blocks 16,805,000–16,805,499
 
 The positions below give block / transaction index / `Sync` log index.
@@ -188,6 +190,8 @@ leave no place for another transaction to enter. Block timestamps do not
 measure the time between logs or when a searcher noticed the gap. [Transaction order](../../docs/protocol-facts.md#pf-134)
 
 ## Offline checks
+
+Regenerate the figure with `python3 lessons/35-how-fast-a-gap-closes/figures.py`.
 
 ```sh
 python3 -B -m unittest discover -s lessons/35-how-fast-a-gap-closes
