@@ -293,6 +293,17 @@ lock and contributed 2,800 gas to the applied refund.
   (restoring the original value), [EIP-2929](https://eips.ethereum.org/EIPS/eip-2929)
   (write and warm-read gas), [EIP-3529](https://eips.ethereum.org/EIPS/eip-3529)
   (refund limit). The two lock writes were checked in the local baseline trace.
+### PF-135
+
+A type-2 transaction calling a contract pays intrinsic gas for its base
+charge and calldata. During execution, an account or storage access can
+cost less if it was already accessed in that transaction. Any gas refund
+is applied after execution. A pair of `gasleft()` readings inside a call
+therefore cannot give the transaction total on its own.
+
+- **Source:** [EIP-1559, specification](https://eips.ethereum.org/EIPS/eip-1559#specification),
+  [EIP-2929, storage read changes](https://eips.ethereum.org/EIPS/eip-2929#storage-read-changes),
+  [EIP-3529, backwards compatibility](https://eips.ethereum.org/EIPS/eip-3529#backwards-compatibility).
 - **Checked:** 2026-11-30
 
 ## Polymarket

@@ -3,16 +3,15 @@
 from pathlib import Path
 
 
-# README.md, "The three scenarios" and "Observed on a fork of block 26499325".
-FORK_BLOCK = 26_499_325
+# README.md, "Observed on a fork of block 26527187". WETH amounts are in wei.
+FORK_BLOCK = 26_527_187
 WETH = 10**18
-MICRO_WETH = WETH // 10**6
-BEST_INPUT = 4_406_347 * MICRO_WETH
-PROFIT = 325_846_202_858_131_579
+CANDIDATE_INPUT = 4_404_983_422_107_371_163
+PROFIT = 320_685_892_563_254_695
 SCENARIOS = (
-    ("Inside the fee band", "Reverted", 978_480 * MICRO_WETH - WETH, 0),
+    ("Inside the fee band", "Reverted", 978_585_762_217_428_441 - WETH, 0),
     ("First after the sale", "Filled", PROFIT, PROFIT),
-    ("Second, same trade", "Reverted", 4_121_683 * MICRO_WETH - BEST_INPUT, 0),
+    ("Second, same trade", "Reverted", 4_124_265_435_532_794_202 - CANDIDATE_INPUT, 0),
 )
 
 

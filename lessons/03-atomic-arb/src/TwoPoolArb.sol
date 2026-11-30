@@ -27,8 +27,8 @@ library V2Math {
 ///
 /// The caller's `tokenIn` goes into `first`, the other token comes out of
 /// `first` straight into `second`, and `tokenIn` comes back out of `second`
-/// to the caller. If less comes back than went in, the call reverts, which
-/// undoes both swaps.
+/// to the caller. If the output is equal to or below the input, the call
+/// reverts and undoes both swaps.
 ///
 /// This is a lesson, not something to deploy: anyone can call it, and it
 /// trusts whatever pair addresses it is given.
