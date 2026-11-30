@@ -466,13 +466,16 @@ In execution RPC results, `receipt.from` identifies the transaction sender.
 `logIndex` gives the log position in the block, and `transactionIndex` gives
 the zero-based transaction position. The block's `miner` is its execution
 fee recipient. Its `extraData` is arbitrary data and can include a label.
+Its `parentHash` identifies the preceding block. Matching each parent hash
+to the previous header's hash ties the window to its end block.
 
 See also PF-134, PF-179.
 - **Source:** [Execution API receipts](https://github.com/ethereum/execution-apis/blob/main/src/schemas/receipt.yaml),
   [block schema](https://github.com/ethereum/execution-apis/blob/main/src/schemas/block.yaml),
   [Ethereum JSON-RPC](https://ethereum.org/en/developers/apis/json-rpc/).
   Lesson 22 checked receipt transaction hashes, indices and block hashes
-  against the selected pool logs on blocks 26526888..26527187.
+  against the selected pool logs on blocks 26526888..26527187. It also
+  checked all 119 parent links on blocks 26527738..26527857.
 - **Checked:** 2026-11-30
 
 ### PF-83
@@ -738,11 +741,12 @@ A successful Uniswap V2 swap emits one `Sync` (PF-5) followed by one
 `Swap`. The four data words of `Swap`, in order, are `amount0In`,
 `amount1In`, `amount0Out` and `amount1Out`. Each token's net flow into the
 pair is its input minus its output. A flash swap can repay the same token
-it withdrew, leaving the other reserve unchanged. The `Swap` topic is
+it withdrew. The other token's net flow can be zero. Repayment can also
+increase both reserves while satisfying the fee-adjusted invariant. The `Swap` topic is
 `0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822`.
 
 See also PF-5, PF-7, PF-9, PF-69, PF-74, PF-80, PF-150.
-- **Source:** [UniswapV2Pair.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol)
+- **Source:** [UniswapV2Pair.sol](https://github.com/Uniswap/v2-core/blob/816075049f811f1b061bca81d5d040b96f4c07eb/contracts/UniswapV2Pair.sol#L159-L170)
   (`Swap`, `_update`, `swap`) and [Uniswap's single-token flash swap example](https://developers.uniswap.org/docs/protocols/v2/guides/flash-swaps#single-token).
   The topic was computed from the event signature.
 - **Checked:** 2026-11-30
