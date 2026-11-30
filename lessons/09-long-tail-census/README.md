@@ -15,9 +15,10 @@ python3 lessons/09-long-tail-census/census.py
 RPC_URL=https://eth.drpc.org python3 lessons/09-long-tail-census/census.py --block 26527857
 ```
 
-The first command selects the latest block and pins every read to it. The
-second reproduces the observation below while the endpoint keeps that
-block's state. Both use read-only calls to a free public Ethereum node.
+The first command selects the latest block. The second selects block
+26527857. Both read the header, then use its hash for every contract read
+(PF-200). The free public node must support reads by hash and retain the state
+of the selected block.
 
 With `--save FILE`, the census records the block, inputs and gross quotes
 for pairs above the gas estimate. Run the lesson 10 fork test only if the
@@ -134,6 +135,14 @@ block's estimate.
 
 ## What this lesson cannot tell
 
+- **Original RPC replies.** The run at block 26527857 selected state by
+  block number. The published pool counts account for all 20,649 reads in
+  73 batches. Only the summaries are available here. They cannot show whether every
+  batch saw the same block hash, or whether a short batch was offset by an
+  oversized one. The raw bytes are unavailable for checking payload lengths,
+  address padding or pairs with identical token addresses. Response IDs,
+  HTTP headers and retry timings were not recorded. A JSON-RPC error would
+  have stopped the original run.
 - **Actual proceeds and costs.** The quotes assume each token delivers the
   full output of the first pool to the second. This census neither executed
   the swaps nor measured gas per pair or the cost of transaction ordering.

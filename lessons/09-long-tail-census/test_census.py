@@ -29,10 +29,23 @@ from census import (
 
 ETH = 10**18
 TOKEN = "0x00000000000000000000000000000000000000aa"
+BLOCK_HASH = "0x" + "ab" * 32
 
 
 def word(value):
     return f"{value:064x}"
+
+
+def aggregate_reply(*rows):
+    """Encode successful Multicall results whose payloads are tuples of ABI words."""
+    offsets, items = [], []
+    offset = 32 * len(rows)
+    for row in rows:
+        item = word(1) + word(64) + word(32 * len(row)) + "".join(word(n) for n in row)
+        offsets.append(word(offset))
+        items.append(item)
+        offset += len(item) // 2
+    return "0x" + word(32) + word(len(rows)) + "".join(offsets + items)
 
 
 class CensusReadTest(unittest.TestCase):
@@ -52,16 +65,52 @@ class CensusReadTest(unittest.TestCase):
             (self.uni, lesson.GET_RESERVES): reserves,
         }
 
-    def eth_calls(self, calls, block):
-        self.assertEqual(block, self.block)
+    def eth_calls(self, calls, block_hash):
+        self.assertEqual(block_hash, BLOCK_HASH)
         return [self.replies[(target, data[:10])] for target, data in calls]
 
     def call(self, method, params):
         self.assertEqual((method, params), ("eth_getBlockByNumber", [hex(self.block), False]))
-        return {"timestamp": "0x1", "baseFeePerGas": "0x1"}
+        return {"hash": BLOCK_HASH, "timestamp": "0x1", "baseFeePerGas": "0x1"}
+
+    def test_reorg_does_not_create_a_candidate(self):
+        hash_a, hash_b = "0x" + "aa" * 32, "0x" + "bb" * 32
+        reserve_call = encode_aggregate3([(pool, lesson.GET_RESERVES) for pool in (self.sushi, self.uni)])
+        for header_hash, fee in ((hash_a, 1), (hash_b, 10**9)):
+            with self.subTest(header_hash=header_hash):
+                discovery = iter([
+                    aggregate_reply((1,)),
+                    aggregate_reply((int(self.sushi, 16),)),
+                    aggregate_reply((int(TOKEN, 16),), (int(WETH, 16),)),
+                    aggregate_reply((int(self.uni, 16),)),
+                ])
+                block_params = []
+
+                def call(method, params):
+                    if method == "eth_getBlockByNumber":
+                        self.assertEqual(params, ["0x7b", False])
+                        return {"hash": header_hash, "timestamp": "0x7b", "baseFeePerGas": hex(fee)}
+                    self.assertEqual(method, "eth_call")
+                    query, block = params
+                    block_params.append(block)
+                    if query["data"] == reserve_call:
+                        # At this point a lookup by height always sees state B.
+                        sushi_token = 10_000 if block == {"blockHash": hash_a} else 40_000
+                        return aggregate_reply((sushi_token, 10_000, 123), (10_000, 10_000, 123))
+                    return next(discovery)
+
+                with (
+                    patch("sys.argv", ["census.py", "--block", "123", "--gas-units", "1", "--top", "0"]),
+                    patch.object(lesson.Rpc, "call", side_effect=call),
+                    patch.object(lesson.time, "sleep"),
+                    redirect_stdout(io.StringIO()) as stdout,
+                ):
+                    lesson.main()
+                self.assertRegex(stdout.getvalue(), r"above the gas estimate\s+0 pairs")
+                self.assertEqual(block_params, [{"blockHash": header_hash}] * 5)
 
     def test_failed_required_read_stops_the_census(self):
-        counts, pairs = lesson.census(self, self.block)
+        counts, pairs = lesson.census(self, BLOCK_HASH)
         self.assertEqual(counts, {"sushi": 1, "against_weth": 1, "on_both": 1})
         row = measure_pair(pairs[0]["sushi_reserves"], pairs[0]["uni_reserves"], 1, 0)
         self.assertEqual(row["profit"], 0)
@@ -69,8 +118,8 @@ class CensusReadTest(unittest.TestCase):
             for result in (None, "0x01"):
                 with self.subTest(target=target, selector=selector, result=result):
                     with patch.dict(self.replies, {(target, selector): result}):
-                        with self.assertRaisesRegex(RuntimeError, f"{selector}.*{target}.*block 123"):
-                            lesson.census(self, self.block)
+                        with self.assertRaisesRegex(RuntimeError, f"{selector}.*{target}.*block {BLOCK_HASH}"):
+                            lesson.census(self, BLOCK_HASH)
 
     def test_empty_screen_ends_before_the_fork(self):
         for reserve in (100, 0):
@@ -180,6 +229,19 @@ class Multicall3Test(unittest.TestCase):
         )
         self.assertEqual(decode_aggregate3(result), ["0x" + word(0x12EB), None])
 
+    def test_rejects_a_short_chunk_before_reading_the_next(self):
+        rpc = lesson.Rpc("https://rpc.invalid")
+        calls = [(lesson.SUSHISWAP_FACTORY, lesson.ALL_PAIRS + word(i)) for i in range(3)]
+        replies = [aggregate_reply((11,)), aggregate_reply((33,), (44,))]
+        with (
+            patch.object(lesson, "CALLS_PER_REQUEST", 2),
+            patch.object(rpc, "call", side_effect=replies) as request,
+            patch.object(lesson.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "asked for 2 calls, got 1"):
+                rpc.eth_calls(calls, BLOCK_HASH)
+        self.assertEqual(request.call_count, 1)
+
 
 class OrientedTest(unittest.TestCase):
     def test_weth_reserve_comes_first_whichever_slot_it_is_in(self):
@@ -281,9 +343,10 @@ class ReportTest(unittest.TestCase):
             patch("census.census", return_value=(counts, pairs)),
             redirect_stdout(output),
         ):
-            rpc.return_value.call.return_value = {"timestamp": "0x2", "baseFeePerGas": "0x1"}
-            rpc.return_value.eth_calls.side_effect = lambda calls, block: [None] * len(calls)
+            rpc.return_value.call.return_value = {"hash": BLOCK_HASH, "timestamp": "0x2", "baseFeePerGas": "0x1"}
+            rpc.return_value.eth_calls.side_effect = lambda calls, block_hash: [None] * len(calls)
             lesson.main()
+            self.assertEqual(rpc.return_value.eth_calls.call_args.args[1], BLOCK_HASH)
         return output.getvalue()
 
     def test_empty_uniswap_reference_keeps_other_pairs_in_report(self):

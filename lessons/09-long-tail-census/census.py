@@ -10,7 +10,7 @@ at one block works out for each of them
 - what is left after a fixed gas estimate, and
 - the time since the most recent reserve write in either pool.
 
-Read-only: `eth_call` and `eth_getBlockByNumber`, all at one block number.
+Read the header by number and select its block hash for every contract read (PF-200).
 The calls are carried a few hundred at a time by Multicall3 (PF-22).
 Protocol facts are cited by id from docs/protocol-facts.md.
 """
@@ -22,6 +22,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+from email.utils import parsedate_to_datetime
 from fractions import Fraction
 
 DEFAULT_RPC_URL = "https://ethereum-rpc.publicnode.com"
@@ -72,45 +73,75 @@ CALLS_PER_REQUEST = 300
 PAUSE = 0.25  # seconds between requests; the public endpoint limits the rate
 
 
+def retry_delay(header, fallback):
+    if not header:
+        return fallback
+    try:
+        seconds = int(header)
+    except ValueError:
+        try:
+            seconds = parsedate_to_datetime(header).timestamp() - time.time()
+        except (TypeError, ValueError, OverflowError):
+            return fallback
+    return max(fallback, seconds)
+
+
+def is_rate_limit(error):
+    if not isinstance(error, dict):
+        return False
+    message = str(error.get("message", "")).lower()
+    return error.get("code") == 429 or any(hint in message for hint in ("429", "too many requests", "rate limit"))
+
+
 class Rpc:
     def __init__(self, url):
         self.url = url
+        self.next_id = 1
 
     def call(self, method, params):
-        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+        request_id = self.next_id
+        self.next_id += 1
+        body = json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
         request = urllib.request.Request(
             self.url,
             data=body.encode(),
             headers={"Content-Type": "application/json", "User-Agent": "lesson-script"},
         )
-        # The public endpoint refuses requests when they come too fast (HTTP
-        # 429) and some at random; waiting and asking again works.
         for attempt in range(6):
+            delay = 5 * (attempt + 1)
             try:
                 with urllib.request.urlopen(request, timeout=60) as response:
                     reply = json.load(response)
-                break
             except (urllib.error.URLError, TimeoutError) as error:
-                if attempt == 5:
-                    raise RuntimeError(f"{method} failed: {error}") from None
-                time.sleep(5 * (attempt + 1))
-        if "error" in reply:
-            raise RuntimeError(f"{method} failed: {reply['error']}")
-        return reply["result"]
+                reason = str(error)
+                if isinstance(error, urllib.error.HTTPError) and error.headers:
+                    delay = retry_delay(error.headers.get("Retry-After"), delay)
+            else:
+                if not isinstance(reply, dict) or type(reply.get("id")) is not int or reply["id"] != request_id:
+                    raise RuntimeError(f"{method} failed: expected JSON-RPC id {request_id}")
+                if "error" not in reply:
+                    return reply["result"]
+                reason = reply["error"]
+                if not is_rate_limit(reason):
+                    raise RuntimeError(f"{method} failed: {reason}")
+            if attempt == 5:
+                raise RuntimeError(f"{method} failed: {reason}")
+            time.sleep(delay)
 
-    def eth_calls(self, calls, block):
+    def eth_calls(self, calls, block_hash):
         """Many read calls at one block, carried by Multicall3 (PF-22). Returns
         one hex result per call, or None where the call failed."""
         results = []
         for start in range(0, len(calls), CALLS_PER_REQUEST):
             chunk = calls[start : start + CALLS_PER_REQUEST]
             reply = self.call(
-                "eth_call", [{"to": MULTICALL3, "data": encode_aggregate3(chunk)}, hex(block)]
+                "eth_call", [{"to": MULTICALL3, "data": encode_aggregate3(chunk)}, {"blockHash": block_hash}]
             )
-            results.extend(decode_aggregate3(reply))
+            decoded = decode_aggregate3(reply)
+            if len(decoded) != len(chunk):
+                raise RuntimeError(f"asked for {len(chunk)} calls, got {len(decoded)} results")
+            results.extend(decoded)
             time.sleep(PAUSE)
-        if len(results) != len(calls):
-            raise RuntimeError(f"asked for {len(calls)} calls, got {len(results)} results")
         return results
 
 
@@ -135,8 +166,13 @@ def decode_aggregate3(result):
     for a call that failed or returned nothing."""
     data = bytes.fromhex(result[2:])
 
+    def read(position, size):
+        if position + size > len(data):
+            raise ValueError("Truncated Multicall3 reply")
+        return data[position : position + size]
+
     def number(position):
-        return int.from_bytes(data[position : position + 32], "big")
+        return int.from_bytes(read(position, 32), "big")
 
     array = number(0)
     items = array + 32
@@ -145,8 +181,9 @@ def decode_aggregate3(result):
         item = items + number(items + 32 * index)
         payload = item + number(item + 32)
         size = number(payload)
+        returned = read(payload + 32, size)
         if number(item) and size:
-            decoded.append("0x" + data[payload + 32 : payload + 32 + size].hex())
+            decoded.append("0x" + returned.hex())
         else:
             decoded.append(None)
     return decoded
@@ -159,8 +196,13 @@ def word(value):
     return f"{value:064x}"
 
 
-def decode_address(result):
-    return "0x" + result[-40:].lower()
+def decode_address(result, *, allow_zero=False):
+    if len(result) != 66 or not result.startswith("0x" + "0" * 24):
+        raise RuntimeError("Incomplete census: invalid ABI address word")
+    address = "0x" + result[-40:].lower()
+    if address == ZERO_ADDRESS and not allow_zero:
+        raise RuntimeError("Incomplete census: unexpected zero address")
+    return address
 
 
 def decode_reserves(result):
@@ -279,17 +321,17 @@ def percentile(values, percent):
     return ordered[max(rank, 1) - 1]
 
 
-def census(rpc, block):
+def census(rpc, block_hash):
     """Every SushiSwap pair against WETH that also exists on Uniswap V2, with
-    the reserves of both pools at `block`. Returns (counts, pairs). The pairs
+    the reserves of both pools at `block_hash`. Returns (counts, pairs). The pairs
     are listed from the factory (PF-21) and looked up with `getPair` (PF-2)."""
 
     def required_reads(calls, words=1):
-        results = rpc.eth_calls(calls, block)
+        results = rpc.eth_calls(calls, block_hash)
         for (target, data), result in zip(calls, results):
             if result is None or len(result) != 2 + 64 * words:
                 raise RuntimeError(
-                    f"Incomplete census: read {data[:10]} on {target} failed at block {block}"
+                    f"Incomplete census: read {data[:10]} on {target} failed at block {block_hash}"
                 )
         return results
 
@@ -307,7 +349,9 @@ def census(rpc, block):
     for index, pair in enumerate(sushi_pairs):
         token0, token1 = tokens[2 * index], tokens[2 * index + 1]
         token0, token1 = decode_address(token0), decode_address(token1)
-        if WETH in (token0, token1) and token0 != token1:
+        if token0 == token1:
+            raise RuntimeError(f"Incomplete census: SushiSwap pair {pair} returned identical token0 and token1")
+        if WETH in (token0, token1):
             against_weth.append({"sushi": pair, "token0": token0, "token1": token1})
 
     uni_pairs = required_reads(
@@ -315,7 +359,7 @@ def census(rpc, block):
     )
     on_both = []
     for pair, result in zip(against_weth, uni_pairs):
-        uni = decode_address(result)
+        uni = decode_address(result, allow_zero=True)
         if uni != ZERO_ADDRESS:
             pair["uni"] = uni
             on_both.append(pair)
@@ -395,11 +439,12 @@ def main():
     if block is None:
         block = int(rpc.call("eth_blockNumber", []), 16)
     header = rpc.call("eth_getBlockByNumber", [hex(block), False])
+    block_hash = header["hash"]
     now = int(header["timestamp"], 16)
     base_fee = int(header["baseFeePerGas"], 16)
     gas_cost = args.gas_units * base_fee
 
-    counts, pairs = census(rpc, block)
+    counts, pairs = census(rpc, block_hash)
     rows = []
     usdc_per_weth = None
     for pair in pairs:
@@ -484,7 +529,7 @@ def main():
     print()
 
     top = sorted(rows, key=lambda row: row["net"], reverse=True)[: args.top]
-    symbols = rpc.eth_calls([(row["token"], SYMBOL) for row in top], block)
+    symbols = rpc.eth_calls([(row["token"], SYMBOL) for row in top], block_hash)
     print(f"largest quoted gains after estimated gas (top {len(top)})")
     print(
         f"  {'token':<42} {'symbol':<12} {'WETH sushi':>13} {'WETH uni':>13}"
