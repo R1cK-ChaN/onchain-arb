@@ -622,4 +622,86 @@ records the sender, recipient and raw amount.
   [PoolManager implementation](https://github.com/Uniswap/v4-core/blob/main/src/PoolManager.sol),
   [V4 balance deltas](https://developers.uniswap.org/docs/protocols/v4/guides/flash-accounting),
   [ERC-20 Transfer](https://eips.ethereum.org/EIPS/eip-20#transfer-1).
+### PF-93
+
+Gamma's public `GET /markets/keyset` accepts `closed`, `end_date_min`,
+`end_date_max` and an ordering. Send the returned `next_cursor` as
+`after_cursor` with the original filters to read the next page. `endDate`
+and `closedTime` are separate clocks. For Gamma market 4518081 the former
+equalled the scheduled kickoff at 19:45 UTC on 2026-11-24. Gamma recorded
+the close at 22:05:13 UTC. Lesson 24 uses the outcome labels in their array
+order with the identifiers in PF-14, including team names and Up/Down.
+
+- **Source:** [Gamma market list](https://docs.polymarket.com/api-reference/markets/list-markets-keyset-pagination.md).
+  The times and labels are observations from the response. For 4518081,
+  Gamma's fee schedule also agreed with the CLOB market's `fd` parameters
+  on the check date (rate 0.05, exponent 1, taker only). See PF-16 and
+  [market details](https://docs.polymarket.com/market-data/market-details.md).
+- **Checked:** 2026-11-30
+
+### PF-94
+
+The public CLOB `GET /prices-history` takes one outcome token as `market`
+and Unix seconds as `startTs` and `endTs`. Its batch form,
+`POST /batch-prices-history`, takes up to 20 token IDs in `markets` and
+uses `start_ts` and `end_ts` in the JSON body. `fidelity` is in minutes.
+Each token has its own series of `{t, p}` observations. The response carries
+no bid, ask, trade size or flag giving the origin of `p`. The timestamps can
+drift off the minute and the last observation can appear twice.
+
+The chart sampled book midpoints in the following checks. For market
+666611 on 2026-11-30, two book reads at 09:38:18 and 09:42:16 UTC had the
+same hash. The bid was 0.010, the ask 0.032 and the last trade 0.026.
+Every chart point between the reads was 0.021. For market 2998861 the book
+read at 09:46:31 UTC had last changed at 09:43:10 UTC. Its bid was 0.62,
+ask 0.74 and last trade 0.40. All four chart points from 09:43:12 through
+09:46:23 UTC were 0.68. The website's documented switch to the last trade
+on a spread over 0.10 would give a different price in that second example.
+For resolved market 4518081, 20:00–21:00 UTC on 2026-11-23 contained
+12 five-minute observations per token and zero trades in the public trade feed.
+
+- **Source:** [Single history](https://docs.polymarket.com/api-reference/markets/get-prices-history.md),
+  [batch history](https://docs.polymarket.com/api-reference/markets/get-batch-prices-history.md),
+  [displayed price](https://docs.polymarket.com/concepts/prices-orderbook.md)
+  and the public [Data API trade feed](https://data-api.polymarket.com/v2/openapi.json).
+  The chart comparisons are lesson 24 observations. The API specification
+  leaves the rule for other book conditions unspecified.
+- **Checked:** 2026-11-30
+
+### PF-95
+
+`GET https://data-api.polymarket.com/v2/resolutions?condition=...` accepts
+up to 20 comma-separated condition IDs. A terminal condition row can supply
+`payouts` in outcome order, in millionths per share, plus `resolved_at` and
+`resolved_block`. A resolved UMA lifecycle row can omit all three. Its
+`last_update_timestamp` dates a lifecycle update. Lesson 24 identifies the
+payout event separately in that case (PF-96).
+
+`was_disputed` describes the Data API's dispute history. Gamma also exposes
+`umaResolutionStatuses`. Of lesson 24's markets with confirmed payouts for
+the 2026-11-24 to 2026-11-30 UTC window, 13 had `disputed` in that array
+while the Data API returned `false` for the same conditions. A single
+`proposed` entry or a repeated proposal does not establish a dispute.
+
+- **Source:** [Resolution state](https://docs.polymarket.com/api-reference/markets/get-resolution-state.md),
+  [Data API field definitions](https://data-api.polymarket.com/v2/openapi.json)
+  and the [Gamma response schema](https://docs.polymarket.com/api-reference/markets/list-markets-keyset-pagination.md).
+  The disagreement is from paired responses recorded by lesson 24.
+- **Checked:** 2026-11-30
+
+### PF-96
+
+On Polygon the v1 Conditional Tokens contract at
+`0x4d97dcd97ec945f40cf65f87097ace5ea0476045` emits `ConditionResolution`
+after recording the payout numerators. The condition ID is the first indexed
+argument. The event data contains the slot count and the numerator array.
+Each outcome gets its numerator divided by their sum. The log's block dates
+the availability of that payout. Earlier oracle or condition-preparation
+events need not be in that block.
+
+- **Source:** [Polymarket contracts](https://docs.polymarket.com/resources/contracts.md)
+  and [ConditionalTokens.reportPayouts](https://github.com/gnosis/conditional-tokens-contracts/blob/master/contracts/ConditionalTokens.sol).
+  A public Polygon `eth_getLogs` read for market 7295971 returned `[0, 1]`
+  at block 97914763, 2026-11-25 03:33:34 UTC. The transaction named in its
+  UMA lifecycle row contained condition preparation at block 97847423.
 - **Checked:** 2026-11-30

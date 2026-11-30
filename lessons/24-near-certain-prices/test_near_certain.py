@@ -1,0 +1,190 @@
+import json
+import tempfile
+import unittest
+from fractions import Fraction
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+import near_certain as study
+import recording
+
+
+END = recording.epoch("2026-11-24T20:00:00Z")
+
+
+def market():
+    return {
+        "id": "7", "conditionId": "condition-7", "closed": True, "question": "Home win?",
+        "endDate": recording.iso(END), "closedTime": recording.iso(END + 120),
+        "version": "v1", "clobTokenIds": '["home", "away"]', "outcomes": '["Home", "Away"]',
+        "outcomePrices": '["0","1"]', "feesEnabled": True,
+        "feeSchedule": {"rate": "0.05", "exponent": 1, "takerOnly": True},
+    }
+
+
+def resolution():
+    return {
+        "condition_id": "condition-7", "status": "resolved", "payouts": [0, 1_000_000],
+        "resolved_at": recording.iso(END + 7200), "resolved_block": 1234,
+        "was_disputed": False,
+    }
+
+
+def point(offset, price):
+    return {"t": END + offset, "p": price}
+
+
+class PositionsTest(unittest.TestCase):
+    def measure(self, histories, **changes):
+        details = market() | changes
+        return study.positions(study.prepare(details, resolution()), histories)[0]
+
+    def test_first_observation_on_either_token_at_its_actual_price(self):
+        rows = self.measure([
+            [point(-90, "0.998"), point(-500, "0.951")],
+            [point(-100, "0.99"), point(-510, "0.049")],
+        ])
+        low, middle, high = (rows[threshold] for threshold in study.THRESHOLDS)
+        self.assertEqual((low.side, low.price, low.payout), ("Home", 951000, 0))
+        self.assertEqual(low.roi, -1)
+        self.assertEqual((middle.side, middle.entry, high.entry), ("Away", END - 100, END - 100))
+        self.assertEqual(high.held, 7300)
+        self.assertEqual(high.cost, 99_049_500)
+        self.assertEqual(high.roi, Fraction(950500, 99_049_500))
+
+    def test_threshold_is_inclusive_and_boundaries_are_half_open(self):
+        rows = self.measure([
+            [point(-recording.LOOKBACK - 1, "0.999"), point(-recording.LOOKBACK, "0.95"),
+             point(0, "1")],
+            [point(-80, "0.04")],
+        ])
+        self.assertEqual(list(rows), [950000])
+        self.assertEqual(rows[950000].entry, END - recording.LOOKBACK)
+
+    def test_early_close_open_and_settlement_cutoffs(self):
+        history = [[point(-200, "0.99"), point(-110, "0.1"), point(-100, "0.97")],
+                   [point(-105, "0.90")]]
+        details = market() | {"acceptingOrdersTimestamp": recording.iso(END - 130)}
+        for early in ("closedTime", "resolved_at"):
+            closed, settled = details.copy(), resolution()
+            (closed if early == "closedTime" else settled)[early] = recording.iso(END - 100)
+            with self.subTest(early=early):
+                self.assertEqual(study.positions(study.prepare(closed, settled), history)[0], {})
+
+    def test_tie_does_not_depend_on_the_payout(self):
+        rows = self.measure([[point(-10, "0.99")], [point(-10, "0.99")]])
+        self.assertEqual(rows[990000].side, "Home")
+
+    def test_duplicate_ticks_count_once_and_conflicts_are_excluded(self):
+        details = study.prepare(market(), resolution())
+        histories = [[point(-20, "0.96"), point(-20, "0.96"), point(-10, "0.97")],
+                     [point(-20, "0.04")]]
+        self.assertEqual(study.positions(details, histories)[1], {10: 1})
+        histories[0].append(point(-20, "0.99"))
+        with self.assertRaisesRegex(study.Excluded, "conflicting prices"):
+            study.positions(details, histories)
+
+    def test_split_cost_and_dispute(self):
+        details = market() | {"outcomePrices": '["0.5","0.5"]', "umaResolutionStatuses": '["disputed"]'}
+        settled = resolution() | {"payouts": [500000, 500000]}
+        info = study.prepare(details, settled)
+        row = study.positions(info, [[point(-40, "0.03")], [point(-40, "0.97")]])[0][970000]
+        self.assertEqual((info.dispute, row.payout, row.received), ("disputed", 500000, 50_000_000))
+        self.assertEqual(row.roi, Fraction(50_000_000, 97_145_500) - 1)
+        self.assertEqual(study.summary([row])["losses"], 0)
+        self.assertEqual(study.summary([row])["splits"], 1)
+
+    def test_incomplete_histories_and_unusable_fees(self):
+        with self.assertRaisesRegex(study.Excluded, "one side"):
+            self.measure([[point(-40, "0.95")], []])
+        with self.assertRaisesRegex(study.Excluded, "neither side"):
+            self.measure([[point(1, "1")], []])
+        for change in ({"feesEnabled": None}, {"feeSchedule": None},
+                       {"feeSchedule": {"exponent": 2, "rate": "0.05", "takerOnly": True}}):
+            with self.subTest(change=change), self.assertRaisesRegex(study.Excluded, "fee"):
+                study.prepare(market() | change, resolution())
+        self.assertEqual(study.prepare(market() | {"feesEnabled": False}, resolution()).rate, 0)
+
+    def test_requires_confirmed_payout_and_settlement_time(self):
+        for change in ({"status": "proposed"}, {"payouts": [0, 0]}, {"resolved_at": None},
+                       {"payouts": [1_000_000, 0]}, {"resolved_at": recording.RESOLVED_UNTIL}):
+            with self.subTest(change=change), self.assertRaises(study.Excluded):
+                study.prepare(market(), resolution() | change)
+        self.assertEqual(study.prepare(market(), resolution() | {"was_disputed": None}).dispute, "unknown")
+
+    def test_fee_rounds_once_at_order_size_and_never_uses_float(self):
+        self.assertEqual(study.fee(999999, 50000), 0)
+        self.assertEqual(study.fee(989999, 50000), 49500)
+        self.assertEqual(study.fee(1000000, 50000), 0)
+
+    def test_annual_rate_uses_total_capital_time(self):
+        losing = self.measure([[point(-500, "0.95")], [point(-400, "0.5")]])[950000]
+        winning = self.measure([[point(-30, "0.01")], [point(-10, "0.99")]])[990000]
+        metrics = study.summary([losing, winning])
+        self.assertEqual(metrics["mean"], (losing.roi + winning.roi) / 2)
+        self.assertEqual(metrics["median"], metrics["mean"])
+        self.assertEqual(metrics["annual"], Fraction(
+            (winning.received - winning.cost - losing.cost) * 365 * 86400,
+            winning.cost * winning.held + losing.cost * losing.held))
+
+
+class PublicReadsTest(unittest.TestCase):
+    def test_record_replay_handmade_pages_and_fail_closed_when_incomplete(self):
+        details = market()
+        next_day = market() | {"conditionId": "outside", "endDate": recording.END_UNTIL}
+        first = {"markets": [details, next_day], "next_cursor": "next"}
+        second = {"markets": [details], "next_cursor": None}
+        prices = {"history": {"home": [point(-30, "0.01")], "away": [point(-30, "0.99")]}}
+        pages = [first, second, {"data": [resolution()]}, prices]
+        with tempfile.TemporaryDirectory() as directory:
+            store = Path(directory)
+            with patch("recording.download", side_effect=[json.dumps(page).encode() for page in pages]) as read:
+                written = study.run(recording.Recording(store, offline=False))
+                self.assertIn("after_cursor=next", read.call_args_list[1].args[0].full_url)
+                self.assertEqual(json.loads(read.call_args_list[-1].args[0].data)["markets"], ["home", "away"])
+            with patch("recording.urlopen", side_effect=AssertionError("network access")):
+                self.assertEqual(study.run(recording.Recording(store, offline=True)), written)
+                self.assertEqual((written.frame, written.sample), (1, 1))
+                self.assertEqual(written.rows[990000][0].side, "Away")
+                next(store.glob("batch-prices-history-*")).unlink()
+                with self.assertRaisesRegex(ValueError, "incomplete recording"):
+                    study.run(recording.Recording(store, offline=True))
+
+    def test_v2_identifiers_and_backoff(self):
+        self.assertEqual(recording.tokens(market() | {"version": "v2", "positionIds": ["a", "b"]}), ["a", "b"])
+        self.assertEqual(recording.backoff(1, "12"), 12)
+        self.assertEqual(recording.backoff(3, None), 8)
+
+    def test_rate_limit_is_retried_after_server_delay(self):
+        from io import BytesIO
+        response = BytesIO(b'{"history":{}}')
+        response.headers = {}
+        error = HTTPError(recording.HISTORY, 429, "busy", {"Retry-After": "12"}, None)
+        with patch("recording.urlopen", side_effect=[error, response]), patch("recording.time.sleep") as sleep:
+            with patch("sys.stderr"):
+                self.assertEqual(recording.download(recording.HISTORY), b'{"history":{}}')
+        self.assertIn(12, [call.args[0] for call in sleep.call_args_list])
+
+    def test_ctf_recovery_uses_matching_log_and_exact_split(self):
+        words = (2, 64, 2, 1, 1)
+        log = {
+            "topics": [recording.RESOLUTION_TOPIC, "condition-7"], "address": recording.CTF,
+            "blockNumber": hex(recording.FIRST_BLOCK + 10), "blockTimestamp": hex(END + 7200),
+            "removed": False, "data": "0x" + "".join(f"{word:064x}" for word in words),
+        }
+        with patch.object(recording.Recording, "read", return_value={"result": [log]}) as read:
+            rows = recording.ctf_settlements(recording.Recording(None, True), ["condition-7"])
+            self.assertEqual(read.call_count, 1)
+            filters = read.call_args.kwargs["body"]["params"][0]
+            self.assertEqual(filters["topics"], [recording.RESOLUTION_TOPIC, ["condition-7"]])
+            self.assertEqual(int(filters["toBlock"], 16) - int(filters["fromBlock"], 16), 9999)
+            self.assertEqual(rows["condition-7"]["payouts"], [500000, 500000])
+            self.assertEqual(rows["condition-7"]["resolved_at"], recording.iso(END + 7200))
+            log["removed"] = True
+            with self.assertRaisesRegex(ValueError, "unexpected CTF"):
+                recording.ctf_settlements(recording.Recording(None, True), ["condition-7"])
+
+
+if __name__ == "__main__":
+    unittest.main()
