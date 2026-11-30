@@ -11,6 +11,8 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from measure import measure, measure_pair
@@ -63,6 +65,14 @@ class Rpc:
                 retry_after = exc.headers.get("Retry-After", "")
                 if retry_after.isdigit():
                     delay = max(delay, int(retry_after))
+                elif retry_after:
+                    try:
+                        until = parsedate_to_datetime(retry_after)
+                        if until.tzinfo is None:
+                            until = until.replace(tzinfo=timezone.utc)
+                        delay = max(delay, until.timestamp() - time.time())
+                    except (ValueError, TypeError, OverflowError):
+                        pass
                 reason = f"HTTP {exc.code}"
             except (OSError, http.client.HTTPException, EOFError,
                     ValueError, KeyError, TypeError) as exc:

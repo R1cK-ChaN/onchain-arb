@@ -3,14 +3,14 @@
 from pathlib import Path
 
 
-# README.md, "Observed on blocks 26527619–26528118", after the amounts table.
+# README.md, "Observed on blocks 26528221–26528284", after the amounts table.
 # All six percentages use measured income (priority plus net remainder).
-FIRST_BLOCK, LAST_BLOCK = 26527619, 26528118
-WINDOW_SHARE = 41.65
-BOOTSTRAP_LOW, BOOTSTRAP_HIGH = 28.69, 54.12
-BLOCK_MEDIAN = 11.70
-FIRST_QUARTILE, THIRD_QUARTILE = 1.41, 36.74
-AXIS_MAX = 60
+FIRST_BLOCK, LAST_BLOCK = 26528221, 26528284
+WINDOW_SHARE = 76.52
+BOOTSTRAP_LOW, BOOTSTRAP_HIGH = 29.27, 90.65
+BLOCK_MEDIAN = 18.81
+FIRST_QUARTILE, THIRD_QUARTILE = 3.92, 31.44
+AXIS_MAX = 100
 
 
 def x(percent):
@@ -19,13 +19,20 @@ def x(percent):
 
 
 def direct_share():
-    title = f"Net remainder over {LAST_BLOCK - FIRST_BLOCK + 1} blocks"
+    title = "Net remainder's share of income"
+    description = (
+        f"Across blocks {FIRST_BLOCK}–{LAST_BLOCK}, the net remainder was {WINDOW_SHARE:.2f}% "
+        f"of measured recipient income, with a 95% bootstrap interval of "
+        f"{BOOTSTRAP_LOW:.2f}%–{BOOTSTRAP_HIGH:.2f}%. The median block share was "
+        f"{BLOCK_MEDIAN:.2f}%, and the middle half of block shares spanned "
+        f"{FIRST_QUARTILE:.2f}%–{THIRD_QUARTILE:.2f}%."
+    )
     low, high = x(BOOTSTRAP_LOW), x(BOOTSTRAP_HIGH)
     first, third = x(FIRST_QUARTILE), x(THIRD_QUARTILE)
     parts = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="360" height="306" viewBox="0 0 360 306"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="16">
   <title id="title">{title}</title>
-  <desc id="desc">The net remainder was {WINDOW_SHARE:.2f}% of measured fee-recipient income. The median per-block share was {BLOCK_MEDIAN:.2f}%.</desc>
+  <desc id="desc">{description}</desc>
   <style>
     :root {{ color-scheme: light dark; color: CanvasText; background-color: Canvas; }}
   </style>
@@ -48,7 +55,7 @@ def direct_share():
   <text x="344" y="244" text-anchor="end">{FIRST_QUARTILE:.2f}%–{THIRD_QUARTILE:.2f}%</text>
 
   <path d="M20 259H340" stroke="currentColor"/>"""]
-    for tick in range(0, AXIS_MAX + 1, 10):
+    for tick in range(0, AXIS_MAX + 1, 20):
         position = x(tick)
         parts.append(f'  <path d="M{position:g} 259v5" stroke="currentColor"/>')
         parts.append(f'  <text x="{position:g}" y="280" text-anchor="middle">{tick}</text>')

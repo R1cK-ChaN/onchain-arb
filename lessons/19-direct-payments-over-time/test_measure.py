@@ -66,6 +66,7 @@ class MeasureTest(unittest.TestCase):
         failed = tx(1, RECIPIENT, SENDER, WEI, tx_type=3)
         self_transfer = tx(2, RECIPIENT, RECIPIENT, WEI)
         block = header(failed, self_transfer)
+        block["blobGasUsed"] = "0x20000"
         block["withdrawals"] = []
         failed_receipt = dict(receipt(failed, 8, status=0), blobGasUsed="0x20000", blobGasPrice="0x3")
         receipts = [failed_receipt, receipt(self_transfer, 6)]
@@ -78,6 +79,7 @@ class MeasureTest(unittest.TestCase):
     def test_third_party_blob_fee_is_burned(self):
         blob = tx(1, SENDER, RECIPIENT, 0, tx_type=3)
         block = header(blob)
+        block["blobGasUsed"] = "0x20000"
         block["withdrawals"] = []
         paid = dict(receipt(blob, 8), blobGasUsed="0x20000", blobGasPrice="0x3")
         priority = GAS * 3
@@ -85,6 +87,25 @@ class MeasureTest(unittest.TestCase):
         self.assertEqual(row["burned"], 498_216)
         self.assertEqual(row["blob_burned"], 393_216)
         self.assertEqual((row["priority"], row["recipient_spent"], row["direct"]), (priority, 0, 0))
+
+    def test_receipt_blob_gas_total_must_match_header(self):
+        # Blob gas and price from the five blob receipts in block 26527992.
+        gas_used = [393_216, 524_288, 655_360, 786_432, 131_072]
+        blobs = [tx(i, SENDER, RECIPIENT, 0, tx_type=3) for i in range(len(gas_used))]
+        block = dict(header(*blobs), blobGasUsed=hex(2_490_368))
+        receipts = [dict(receipt(blob, 8), blobGasUsed=hex(gas), blobGasPrice=hex(14_413_666))
+                    for blob, gas in zip(blobs, gas_used)]
+        row = account_block(block, receipts, 0, 0)
+        self.assertEqual(row["blob_burned"], 2_490_368 * 14_413_666)
+        receipts[0]["blobGasUsed"] = hex(393_216 - 131_072)
+        with self.assertRaisesRegex(ValueError, "blob gas total"):
+            account_block(block, receipts, 0, 0)
+
+    def test_blob_receipt_requires_header_blob_gas(self):
+        blob = tx(1, SENDER, RECIPIENT, 0, tx_type=3)
+        paid = dict(receipt(blob, 8), blobGasUsed="0x20000", blobGasPrice="0x3")
+        with self.assertRaisesRegex(ValueError, "blob gas total"):
+            account_block(header(blob), [paid], 0, 0)
 
     def test_incomplete_third_party_blob_receipt_is_rejected(self):
         blob = tx(1, SENDER, RECIPIENT, 0, tx_type=3)

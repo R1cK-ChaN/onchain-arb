@@ -58,6 +58,15 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(bootstrap([(0, 0), (0, 0)], 100, 19), (None, None, 0))
         self.assertEqual(bootstrap([(1, 2)], 100, 19), (None, None, 0))
 
+    def test_bootstrap_keeps_only_draws_with_positive_total_income(self):
+        self.assertEqual(bootstrap([(-2, -1), (3, 4)], 100, 19),
+                         (Fraction(1, 3), Fraction(3, 4), 80))
+
+    def test_bootstrap_uses_ratio_of_sums_for_unequal_block_incomes(self):
+        pairs = [(0, 1), (0, 2), (1, 2), (5, 10), (7, 10), (900, 1000)]
+        self.assertEqual(bootstrap(pairs, 2000, 19),
+                         (Fraction(1, 3), Fraction(2707, 3013), 2000))
+
     def test_negative_remainders_remain_signed_and_amounts_keep_single_wei(self):
         big = 10**22
         rows = [measured(111, "Builder", "B", big + 3, 10, -1)]
@@ -148,6 +157,10 @@ class SummaryTest(unittest.TestCase):
             report(rows, 10, 19, set())
         self.assertIn("Zero remainder: 0 of 1 matching measured blocks", output.getvalue())
         self.assertIn("Nonzero candidate at 100: 1 wei", output.getvalue())
+
+    def test_literal_geth_label_is_not_an_encoded_signature(self):
+        raw = "0x" + b"?????geth?go1.25.3?linux".hex()
+        self.assertFalse(local_candidate(printable(raw), set(), raw))
 
     def test_cli_lists_missing_blocks_group_amounts_concentration_and_exceptions(self):
         script = Path(__file__).with_name("summarize.py")

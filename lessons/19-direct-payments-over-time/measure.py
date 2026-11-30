@@ -25,7 +25,8 @@ def account_block(block, receipts, before, after):
             or by_hash.keys() != {tx["hash"] for tx in transactions}):
         raise ValueError("receipt set does not match the block transactions")
 
-    gas_total = blob_burned = priority = recipient_spent = 0
+    gas_total = blob_gas_total = 0
+    blob_burned = priority = recipient_spent = 0
     for tx in transactions:
         receipt = by_hash[tx["hash"]]
         if receipt["blockHash"] != block["hash"] or int(receipt["blockNumber"], 16) != number:
@@ -38,7 +39,9 @@ def account_block(block, receipts, before, after):
         priority += gas * (price - base_fee)  # PF-6
         blob_fee = 0
         if tx.get("type") == "0x3" or receipt.get("blobGasUsed") is not None:
-            blob_fee = int(receipt["blobGasUsed"], 16) * int(receipt["blobGasPrice"], 16)
+            blob_gas = int(receipt["blobGasUsed"], 16)
+            blob_gas_total += blob_gas
+            blob_fee = blob_gas * int(receipt["blobGasPrice"], 16)
             blob_burned += blob_fee
         if tx["from"].lower() == recipient:
             recipient_spent += gas * price + blob_fee
@@ -49,6 +52,9 @@ def account_block(block, receipts, before, after):
                 recipient_spent += int(tx["value"], 16)
     if gas_total != int(block["gasUsed"], 16):
         raise ValueError("receipt gas total does not match the block")
+    header_blob_gas = block.get("blobGasUsed")
+    if blob_gas_total != (0 if header_blob_gas is None else int(header_blob_gas, 16)):
+        raise ValueError("receipt blob gas total does not match the block")
 
     withdrawn = sum(
         int(w["amount"], 16) * 10**9

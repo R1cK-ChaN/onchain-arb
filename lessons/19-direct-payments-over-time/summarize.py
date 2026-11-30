@@ -38,13 +38,12 @@ def local_candidate(label, extra_labels, extra_data=""):
     """Recognize client signatures independently of the fee recipient's balance."""
     if label in extra_labels or label == "Nethermind" or CLIENT_VERSION.match(label):
         return True
+    if not extra_data:
+        return GETH_EXTRA_DATA.match(label) is not None
     try:
-        raw = bytes.fromhex(extra_data.removeprefix("0x"))
+        return encoded_geth(bytes.fromhex(extra_data.removeprefix("0x")))
     except ValueError:
         return False
-    if raw and raw[0] >= 0xc0:
-        return encoded_geth(raw)
-    return GETH_EXTRA_DATA.match(label) is not None
 
 
 def ratio(part, whole):

@@ -127,6 +127,23 @@ class RecorderTest(unittest.TestCase):
 
 
 class RpcTest(unittest.TestCase):
+    def test_429_retry_after_seconds_or_http_date(self):
+        for header, expected in (
+            ("120", 120),
+            ("Thu, 01 Jan 1970 00:02:00 GMT", 120),
+            ("Thu, 01 Jan 1970 00:00:00 GMT", 2),
+            ("invalid date", 2),
+        ):
+            with self.subTest(header=header):
+                error = urllib.error.HTTPError("", 429, "rate limited", {"Retry-After": header}, None)
+                reply = io.BytesIO(b'{"id":0,"result":"0x1"}')
+                reply.headers = {}
+                with patch("record.urllib.request.urlopen", side_effect=[error, reply]), \
+                        patch("record.time.time", return_value=0), patch("record.time.sleep") as sleep, \
+                        redirect_stderr(io.StringIO()):
+                    self.assertEqual(Rpc().call("eth_chainId", []), "0x1")
+                sleep.assert_called_once_with(expected)
+
     def test_http_429_retries_after_delay_and_reorders_batch_by_id(self):
         requests = []
 
