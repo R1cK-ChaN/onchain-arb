@@ -1,7 +1,8 @@
 export const siteUrl = new URL('https://r1ck-chan.github.io/onchain-arb/');
 export const repoUrl = 'https://github.com/R1cK-ChaN/onchain-arb';
 
-export const referencePages = {
+// Short menu labels and descriptions for the original three references.
+export const referenceMetadata = {
   'protocol-facts': {
     en: ['Protocol facts', 'The protocol facts cited by the lessons, with permanent identifiers, sources and dates checked.'],
     zh: ['协议事实', '课程引用的协议事实，附固定编号、来源和核对日期。'],
@@ -17,6 +18,8 @@ export const referencePages = {
 };
 
 export function referenceLabel(reference, chinese) {
-  const labels = referencePages[reference.slug];
-  return chinese ? labels.zh[0] + (reference.zh ? '' : '（英文）') : labels.en[0];
+  const labels = Object.hasOwn(referenceMetadata, reference.slug) && referenceMetadata[reference.slug];
+  if (!chinese) return labels?.en?.[0] ?? reference.en.title;
+  const title = labels?.zh?.[0] ?? (reference.zh ?? reference.en).title;
+  return title + (reference.zh ? '' : '（英文）');
 }

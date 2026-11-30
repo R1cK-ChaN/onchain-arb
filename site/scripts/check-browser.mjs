@@ -21,6 +21,8 @@ if (shots) mkdirSync(shots, { recursive: true });
 const course = JSON.parse(readFileSync('src/generated/course.json', 'utf8'));
 
 async function checkFigure(image, theme, shotName) {
+  await image.scrollIntoViewIfNeeded();
+  await image.evaluate((element) => element.decode());
   const { alt, fits, ink, paper } = await image.evaluate((element) => {
     const rect = element.getBoundingClientRect();
     return {
@@ -84,6 +86,20 @@ try {
           assert.equal(await page.locator('meta[property="og:image"]').getAttribute('content'), new URL('social-card.png', siteUrl).href);
           await checkReader(page, file, course);
           await checkLayout(page);
+          assert.ok(await page.evaluate(() => {
+            const assets = [...document.querySelectorAll('link[rel="stylesheet"], script[src]')]
+              .map((asset) => asset.href || asset.src);
+            const has = (name) => assets.some((url) => url.includes('/_astro/' + name + '.'));
+            return has('home') === !!document.querySelector('.course-hero') &&
+              has('tables') === !!document.querySelector('.table-scroll') &&
+              has('scroll-code') === !!document.querySelector('.sl-markdown-content :is(code, pre)') &&
+              (!!document.querySelector('#starlight__sidebar') ||
+                ![...document.scripts].some((script) => script.textContent.includes('sl-sidebar-state'))) &&
+              !performance.getEntriesByType('resource').some(({ name }) => name.includes('/pagefind/')) &&
+              [...document.querySelectorAll('.sl-markdown-content img[src*="/figures/"][src$=".svg"]')].every((img) =>
+                img.loading === 'lazy' && img.decoding === 'async' && Number(img.getAttribute('width')) > 0 &&
+                Number(img.getAttribute('height')) > 0);
+          }), 'Reader assets must match the content on this page');
           if (width === 320) {
             for (const image of await page.locator('.sl-markdown-content img[src*="/figures/"][src$=".svg"]').all()) {
               await checkFigure(image, theme, shotName);

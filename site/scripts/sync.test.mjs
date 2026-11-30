@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { createMarkdownProcessor } from '@astrojs/markdown-remark';
-import { repoUrl, siteUrl } from '../settings.mjs';
+import { referenceLabel, repoUrl, siteUrl } from '../settings.mjs';
 import { factHeadingIds } from './fact-heading-ids.mjs';
 import { proseTokens } from './prose-tokens.mjs';
 import { scrollableTables } from './scrollable-tables.mjs';
@@ -91,6 +91,21 @@ test('discover content, localize routes and prune removed source files', (t) => 
   assert.ok(existsSync(join(root, content, 'zh-cn/reference/literature.md')));
   assert.equal(existsSync(join(root, content, 'zh-cn/lessons/16-next.md')), false);
 
+  store('docs/corrections.zh.md', '# 勘误记录\n\n见[协议事实](protocol-facts.md)。');
+  store('docs/corrections.md', '# Corrections log\n\nRead the [notes](<Field Notes 100%.md>).');
+  store('docs/Field Notes 100%.md', '# Notes from the field\n\nA measurement.');
+  store('docs/protocol-facts.zh.md', '# 协议事实\n\n## 以太坊主网\n\n### PF-7');
+  const updated = sync(root);
+  assert.deepEqual(updated.references.map(({ slug }) => slug), ['protocol-facts', 'literature', 'field-notes-100', 'corrections']);
+  const notes = updated.references.find(({ slug }) => slug === 'field-notes-100');
+  assert.equal(referenceLabel(notes, true), 'Notes from the field（英文）');
+  const corrections = updated.references.find(({ slug }) => slug === 'corrections');
+  assert.equal(referenceLabel(corrections, false), 'Corrections log');
+  assert.equal(referenceLabel(corrections, true), '勘误记录');
+  assert.match(read(content + 'reference/corrections.md'), /\[notes\]\(\.\.\/field-notes-100\/\)/);
+  assert.match(read(content + 'zh-cn/reference/corrections.md'), /\[协议事实\]\(\.\.\/protocol-facts\/\)/);
+  assert.match(read(content + 'zh-cn/reference/protocol-facts.md'), /title: "协议事实"/);
+
   rmSync(join(root, source + 'README.zh.md'));
   rmSync(join(root, 'docs/literature.zh.md'));
   rmSync(join(root, source + figure));
@@ -110,22 +125,50 @@ test('Astro uses the permanent fact ID for the heading and its table of contents
   assert.deepEqual(metadata.headings.map(({ slug }) => slug), ['ethereum-mainnet', 'pf-7']);
 });
 
+test('keep English section links when fact sections are translated or reordered', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'course-section-links-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'docs'));
+  mkdirSync(join(root, 'lessons'));
+  const facts = (headings) => headings.join('\n\n');
+  writeFileSync(join(root, 'docs/protocol-facts.md'), facts([
+    '# Facts', '### PF-1', '## Base!', '### PF-2', '## Rollups', '### PF-3', '## Base!', '### PF-4',
+  ]));
+  writeFileSync(join(root, 'docs/protocol-facts.zh.md'), facts([
+    '# 事实', '## 以太坊主网', '### PF-1', '## 第二组', '### PF-4', '## Rollups', '### PF-3', '## 第一组', '### PF-2',
+  ]));
+  sync(root);
+  const path = join(root, 'site/src/content/docs/zh-cn/reference/protocol-facts.md');
+  const body = readFileSync(path, 'utf8').split('---\n').slice(2).join('---\n');
+  const renderer = await createMarkdownProcessor({ syntaxHighlight: false, rehypePlugins: [factHeadingIds] });
+  const { code } = await renderer.render(body, { fileURL: pathToFileURL(path) });
+  for (const [local, alias] of [['以太坊主网', 'ethereum-mainnet'], ['第二组', 'base-1'], ['第一组', 'base']]) {
+    assert.ok(code.includes('<h2 id="' + local + '"><span id="' + alias + '"></span>' + local + '</h2>'));
+    assert.ok(code.includes('href="#' + local + '">' + local + '</a>'));
+  }
+  assert.equal(code.match(/id="rollups"/g).length, 1);
+});
+
 test('group new lessons by cited fact sections, independent of numbering and translation', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'course-venues-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, 'docs'));
-  writeFileSync(join(root, 'docs/protocol-facts.md'), '# Facts\n\n### PF-70\n\n## New venue\n\n### PF-2 — Fact');
+  writeFileSync(join(root, 'docs/protocol-facts.md'), '# Facts\n\n### PF-70\n\n### PF-22\n\n## New venue\n\n### PF-2 — Fact');
   const examples = [
-    ['28-new', 'Read `PF-2`.\n\n```\nPF-70\n```', 'New venue'],
-    ['40-mixed', '[PF-2](#fact) and PF-70', 'Cross-venue comparisons'],
-    ['41-main', 'PF-70', 'Ethereum mainnet'],
-    ['42-missing', 'PF-2 and PF-777', 'Other studies'],
-    ['43-none', 'No citations', 'Other studies'],
+    ['28-new', 'Read `PF-2`.\n\n```\nPF-70\n```', ['New venue']],
+    ['40-mixed', '[PF-2](#fact) and PF-70', ['Ethereum mainnet', 'New venue']],
+    ['41-main', 'PF-70', ['Ethereum mainnet']],
+    ['42-missing', 'PF-2 and PF-777', []],
+    ['43-none', 'No citations', []],
+    ['44-batch', 'Read PF-2 via Multicall3 (PF-22).', ['New venue']],
+    ['45-reversed', 'PF-70, PF-70 and PF-2', ['Ethereum mainnet', 'New venue']],
+    ['46-method', 'Batch requests using PF-22.', []],
   ];
   for (const [slug, body] of examples) {
     const dir = join(root, 'lessons', slug);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'README.md'), '# Lesson\n\n' + body);
+    writeFileSync(join(dir, 'README.zh.md'), '# 课程\n\nPF-70');
   }
   const { lessons } = sync(root);
   assert.deepEqual(lessons.map((lesson) => lesson.group), examples.map((example) => example[2]));

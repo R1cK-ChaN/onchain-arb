@@ -1,0 +1,180 @@
+---
+import { Icon } from '@astrojs/starlight/components';
+
+const { t, starlightRoute } = Astro.locals;
+const label = t('search.label');
+const zh = starlightRoute.locale === 'zh-cn';
+---
+
+<site-search>
+  <button type="button" data-open-modal disabled aria-haspopup="dialog" aria-controls="course-search-dialog"
+    aria-labelledby="course-search-label course-search-shortcut" aria-keyshortcuts="Control+K">
+    <Icon name="magnifier" size="1.15em" />
+    <span id="course-search-label" class="sl-hidden md:sl-block">{label}&nbsp;</span>
+    <kbd id="course-search-shortcut" class="sl-hidden md:sl-block"><span>{t('search.ctrlKey')}</span> K</kbd>
+  </button>
+  <dialog id="course-search-dialog" aria-label={label}>
+    <div class="search-panel">
+      <form method="dialog"><button>{t('search.cancelLabel')}</button></form>
+      <p role="status" data-error={zh ? '搜索未能加载。请关闭后重试。' : 'Search could not load. Close it and try again.'}>
+        {import.meta.env.DEV ? t('search.devWarning') : zh ? '正在加载搜索…' : 'Loading search…'}
+      </p>
+      <div id="starlight__search"></div>
+    </div>
+  </dialog>
+</site-search>
+
+<script>
+  import { pagefindUserConfig } from 'virtual:starlight/pagefind-config';
+
+  declare global {
+    interface Window { PagefindUI: new (options: Record<string, unknown>) => unknown }
+  }
+
+  const button = document.querySelector<HTMLButtonElement>('site-search [data-open-modal]')!;
+  const dialog = document.querySelector<HTMLDialogElement>('#course-search-dialog')!;
+  const status = dialog.querySelector<HTMLElement>('[role="status"]')!;
+  const loading = status.textContent;
+  const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+  let ready: Promise<void> | undefined;
+
+  function load(asset: HTMLLinkElement | HTMLScriptElement) {
+    return new Promise<void>((resolve, reject) => {
+      asset.onload = () => resolve();
+      asset.onerror = reject;
+      document.head.append(asset);
+    });
+  }
+
+  async function initializeSearch() {
+    // The static index includes its own UI bundle and stylesheet.
+    const path = base + 'pagefind/';
+    const script = document.createElement('script');
+    script.src = path + 'pagefind-ui.js';
+    const style = document.createElement('link');
+    style.rel = 'stylesheet';
+    style.href = path + 'pagefind-ui.css';
+    try {
+      await Promise.all([load(style), load(script)]);
+      new window.PagefindUI({
+        ...pagefindUserConfig,
+        element: '#starlight__search', baseUrl: base, bundlePath: path,
+        showImages: false, showSubResults: true,
+        translations: { placeholder: dialog.getAttribute('aria-label') },
+      });
+      dialog.querySelector('input')?.setAttribute('aria-label', dialog.getAttribute('aria-label')!);
+    } catch (error) {
+      script.remove();
+      style.remove();
+      throw error;
+    }
+  }
+
+  async function openSearch() {
+    dialog.showModal();
+    if (import.meta.env.DEV) return;
+    status.textContent = loading;
+    try {
+      ready ??= initializeSearch();
+      await ready;
+      status.hidden = true;
+      if (dialog.open) dialog.querySelector('input')?.focus();
+    } catch {
+      ready = undefined;
+      status.textContent = status.dataset.error!;
+    }
+  }
+
+  if (/(Mac|iPhone|iPad)/i.test(navigator.platform)) {
+    button.querySelector('kbd span')!.textContent = '⌘';
+    button.setAttribute('aria-keyshortcuts', 'Meta+K');
+  }
+  button.addEventListener('click', openSearch);
+  button.disabled = false;
+  dialog.addEventListener('click', (event) => {
+    if (event.target === dialog || (event.target instanceof Element && event.target.closest('a[href]'))) dialog.close();
+  });
+  window.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      if (dialog.open) dialog.close();
+      else openSearch();
+    }
+  });
+</script>
+
+<style>
+  site-search { display: contents; }
+  [data-open-modal] {
+    display: flex;
+    align-items: center;
+    gap: var(--step-2);
+    height: 2.5rem;
+    padding: var(--step-2);
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    cursor: pointer;
+  }
+  kbd {
+    margin-inline-start: auto;
+    padding-inline: var(--step-1);
+    border-radius: var(--corner);
+    background: var(--inset);
+    color: var(--pencil);
+    font-size: var(--sl-text-xs);
+  }
+  dialog {
+    width: min(100%, 40rem);
+    max-width: 100%;
+    max-height: 90dvh;
+    margin: var(--step-4) auto;
+    padding: 0;
+    border: 1px solid var(--rule);
+    border-radius: var(--corner);
+    background: var(--paper);
+    color: var(--ink);
+  }
+  dialog::backdrop { background: var(--sl-color-backdrop-overlay); }
+  :global(body:has(#course-search-dialog[open])) { overflow: hidden; }
+  .search-panel { padding: var(--step-4); }
+  form { text-align: end; margin-block-end: var(--step-2); }
+  form button {
+    padding: var(--step-2);
+    border: 0;
+    background: transparent;
+    color: var(--accent);
+    font: inherit;
+    cursor: pointer;
+  }
+  #starlight__search {
+    --pagefind-ui-primary: var(--accent);
+    --pagefind-ui-text: var(--ink);
+    --pagefind-ui-background: var(--paper);
+    --pagefind-ui-border: var(--rule);
+    --pagefind-ui-tag: var(--inset);
+    --pagefind-ui-font: var(--__sl-font);
+    --pagefind-ui-border-width: 1px;
+    --pagefind-ui-border-radius: var(--corner);
+  }
+  #starlight__search :global(mark) {
+    color: var(--ink);
+    background: var(--sl-color-accent-low);
+    font-weight: 650;
+  }
+  #starlight__search :global(:focus-visible) { outline: 2px solid var(--accent); }
+  @media (min-width: 50rem) {
+    [data-open-modal] {
+      width: 100%;
+      max-width: 22rem;
+      padding-inline: var(--step-3);
+      border: 1px solid var(--rule);
+      border-radius: var(--corner);
+      font-size: var(--sl-text-sm);
+      color: var(--pencil);
+    }
+    [data-open-modal]:hover { border-color: var(--accent); color: var(--ink); }
+    dialog { margin-block-start: 4rem; max-height: calc(100dvh - 8rem); }
+  }
+</style>

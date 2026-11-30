@@ -2,11 +2,3 @@
   --paper: light-dark(#f8f7f1, #161d19);
   --ink: light-dark(#1e2c23, #f0f1e6);
 }
-
-svg:root {
-  color-scheme: light dark;
-  color: var(--ink);
-  background-color: var(--paper);
-}
-
-svg:root .paper { fill: var(--paper); }

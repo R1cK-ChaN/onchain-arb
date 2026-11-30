@@ -1,0 +1,19 @@
+.sl-heading-wrapper {
+  display: flex;
+  align-items: baseline;
+  gap: var(--step-2);
+}
+.sl-heading-wrapper > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.sl-markdown-content :not(.sl-heading-wrapper) + .sl-heading-wrapper { margin-top: var(--step-6); }
+.sl-markdown-content .sl-anchor-link {
+  flex: none;
+  min-inline-size: var(--step-5);
+  min-block-size: var(--step-5);
+  font: 400 1rem/1.5 var(--mono);
+  text-align: center;
+  user-select: none;
+}
+@media (hover: hover) {
+  .sl-heading-wrapper .sl-anchor-link { opacity: 0; }
+  .sl-heading-wrapper:hover .sl-anchor-link, .sl-anchor-link:focus { opacity: 1; }
+}

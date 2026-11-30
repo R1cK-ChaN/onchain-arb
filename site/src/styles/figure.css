@@ -1,0 +1,7 @@
+svg:root {
+  color-scheme: light dark;
+  color: var(--ink);
+  background-color: var(--paper);
+}
+
+svg:root .paper { fill: var(--paper); }

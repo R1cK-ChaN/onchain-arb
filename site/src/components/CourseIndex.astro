@@ -5,23 +5,27 @@ import { referenceLabel } from '../../settings.mjs';
 interface Props { locale: 'en' | 'zh-cn' }
 interface Entry { title: string; summary: string; hasFigures: boolean }
 const course: {
-  lessons: { slug: string; number: string; group: string; needs: string[]; en: Entry; zh?: Entry }[];
+  lessons: { slug: string; number: string; group: string[]; needs: string[]; en: Entry; zh?: Entry }[];
   references: { slug: string; en?: { title: string }; zh?: { title: string } }[];
 } = data;
 const { locale } = Astro.props;
 const zh = locale === 'zh-cn';
 const { siteTitleHref } = Astro.locals.starlightRoute;
 const home = siteTitleHref.replace(/\/$/, '');
-const groupLabels: Record<string, string> = {
-  'Ethereum mainnet': '以太坊主网',
-  'Cross-venue comparisons': '跨市场比较',
-  'Other studies': '其他研究',
-};
-const groups = Array.from(Map.groupBy(course.lessons, (lesson) => lesson.group), ([name, lessons]) => ({
-  id: 'venue-' + name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-'),
-  title: zh ? groupLabels[name] || name : name,
-  lessons,
-}));
+const venueLabels: Record<string, string> = zh
+  ? { 'Ethereum mainnet': '以太坊主网', Binance: 'Binance 行情' }
+  : { Binance: 'Binance market data' };
+const byVenue = Map.groupBy(course.lessons, (lesson) => JSON.stringify(lesson.group));
+const groups = Array.from(byVenue.values(), (lessons) => {
+  const venues = lessons[0].group;
+  const name = venues.join(' and ') || 'Other studies';
+  const labels = venues.map((venue) => venueLabels[venue] ?? venue);
+  return {
+    id: 'venue-' + name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-'),
+    title: labels.join(zh ? ' 与 ' : ' and ') || (zh ? '其他研究' : name),
+    lessons,
+  };
+});
 const rules = zh
   ? ['只读取公开的链上数据和订单簿。', '所有交易都在本地分叉中模拟，不向公共网络发送交易。', '课程用于学习，不构成投资建议。']
   : ['Public networks and order books are read-only.', 'Transactions run on a local fork. Nothing is sent to a live network.', 'This course is for education. It is not financial advice.'];

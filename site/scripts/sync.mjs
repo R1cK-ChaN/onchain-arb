@@ -1,19 +1,21 @@
 import { copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix, resolve } from 'node:path';
+import { unescape as decodePath } from 'node:querystring';
 import { pathToFileURL } from 'node:url';
+import GithubSlugger from 'github-slugger';
 import { toString } from 'mdast-util-to-string';
 import { parseFragment } from 'parse5';
 import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import remarkStringify from 'remark-stringify';
 import { unified } from 'unified';
-import { referencePages, repoUrl, siteUrl } from '../settings.mjs';
+import { referenceMetadata, repoUrl, siteUrl } from '../settings.mjs';
 
 const markdown = unified().use(remarkParse).use(remarkGfm).use(remarkStringify);
-const referenceNames = Object.keys(referencePages);
 const factsRoute = 'reference/protocol-facts';
 const figureExtension = /\.(?:apng|avif|bmp|gif|ico|jpe?g|pdf|png|svg|tiff?|webp)$/i;
-const figureTheme = readFileSync(new URL('../src/styles/paper.css', import.meta.url), 'utf8');
+const figureTheme = ['paper.css', 'figure.css']
+  .map((name) => readFileSync(new URL('../src/styles/' + name, import.meta.url), 'utf8')).join('\n');
 const stat = (path) => lstatSync(path, { throwIfNoEntry: false });
 
 function pageLink(from, to) {
@@ -26,23 +28,24 @@ function factFragment(hash) {
   return id ? '#' + id[1].toLowerCase() : hash;
 }
 
-function resolveLink(url, source, route) {
+function resolveLink(url, source, route, references) {
   if (url.startsWith('#') && route === factsRoute) return factFragment(url);
   if (!url || /^(?:[/#?]|[a-z][a-z\d+.-]*:)/i.test(url)) return url;
 
   const target = new URL(url, 'https://repository.invalid/' + source);
   const path = target.pathname.slice(1).replace(/\/$/, '');
   const lesson = /^(lessons\/\d+-[^/]+)(?:\/README(?:\.zh)?\.md)?$/.exec(path);
-  const reference = /^docs\/([^/]+?)(?:\.zh)?\.md$/.exec(path);
+  const referenceName = /^docs\/([^/]+?)(?:\.zh)?\.md$/.exec(path)?.[1];
+  const reference = referenceName && (references.get(decodePath(referenceName)) ?? references.get(referenceName));
   let targetRoute;
   if (lesson) targetRoute = lesson[1];
-  else if (referenceNames.includes(reference?.[1])) targetRoute = 'reference/' + reference[1];
+  else if (reference) targetRoute = 'reference/' + reference.slug;
   else if (!path || path === 'README.md') targetRoute = '';
 
   if (targetRoute !== undefined) {
     let href = pageLink(route, targetRoute);
     // An explicit link to the translation, or back to the same page's original.
-    if (path.endsWith('.zh.md')) href = siteUrl.pathname + 'zh-cn/' + targetRoute + '/';
+    if (path.endsWith('.zh.md') || (reference && !reference.en)) href = siteUrl.pathname + 'zh-cn/' + targetRoute + '/';
     else if (source.endsWith('.zh.md') && route === targetRoute && path.endsWith('.md')) {
       href = siteUrl.pathname + targetRoute + '/';
     }
@@ -92,9 +95,9 @@ function factLinks(node, factUrl) {
   return parts;
 }
 
-function rewriteMarkdown(tree, source, route) {
+function rewriteMarkdown(tree, source, route, references) {
   const isLesson = route.startsWith('lessons/');
-  const resolveUrl = (url) => resolveLink(url, source, route);
+  const resolveUrl = (url) => resolveLink(url, source, route, references);
   const factUrl = (id) => pageLink(route, factsRoute) + '#' + id.toLowerCase();
 
   function rewrite(node) {
@@ -128,19 +131,37 @@ function write(path, text) {
   writeFileSync(path, text);
 }
 
-function factSections(root) {
-  const file = join(root, 'docs/protocol-facts.md');
+function factSections(tree, fragments = new Set()) {
+  const slugger = new GithubSlugger();
   const sections = new Map();
-  if (!stat(file)?.isFile()) return sections;
-  let section = 'Ethereum mainnet';
-  for (const node of markdown.parse(readFileSync(file, 'utf8')).children) {
-    if (node.type !== 'heading') continue;
-    const title = toString(node);
-    if (node.depth === 2) section = title;
+  let section = { title: 'Ethereum mainnet', fragment: 'ethereum-mainnet' };
+  for (const node of tree.children) {
+    if (node.type !== 'heading' || node.depth === 1) continue;
+    const title = toString(node, { includeHtml: false });
     const id = node.depth === 3 && /^PF-\d+\b/.exec(title);
-    if (id) sections.set(id[0], section);
+    if (id) {
+      sections.set(id[0], section);
+      fragments.add(id[0].toLowerCase());
+      fragments.add(section.fragment);
+    } else {
+      const fragment = slugger.slug(title);
+      fragments.add(fragment);
+      if (node.depth === 2) section = { title, fragment, heading: node };
+    }
   }
   return sections;
+}
+
+function addSectionAliases(tree, englishSections) {
+  const fragments = new Set();
+  const translatedSections = factSections(tree, fragments);
+  for (const [id, { heading }] of translatedSections) {
+    const source = englishSections.get(id)?.fragment;
+    if (!heading || !source || fragments.has(source)) continue;
+    // Existing lesson links can use the English section name in either locale.
+    heading.children.unshift({ type: 'html', value: '<span id="' + source + '"></span>' });
+    fragments.add(source);
+  }
 }
 
 function lessonDetails(tree, sections) {
@@ -150,14 +171,17 @@ function lessonDetails(tree, sections) {
     if (node.type === 'image' || node.type === 'imageReference' ||
       (node.type === 'html' && /<img\b/i.test(node.value))) hasFigures = true;
     if (sections && (node.type === 'text' || node.type === 'inlineCode')) {
-      for (const [id] of node.value.matchAll(/\bPF-\d+\b/g)) venues.add(sections.get(id));
+      for (const [id] of node.value.matchAll(/\bPF-\d+\b/g)) {
+        // Lessons use Multicall3 (PF-22) on several chains to batch reads.
+        if (id !== 'PF-22') venues.add(sections.get(id)?.title);
+      }
     }
     node.children?.forEach(inspect);
   }
   inspect(tree);
   if (!sections) return { hasFigures };
-  const group = venues.has(undefined) || !venues.size ? 'Other studies'
-    : venues.size > 1 ? 'Cross-venue comparisons' : [...venues][0];
+  const sectionOrder = [...new Set(Array.from(sections.values(), (section) => section.title))];
+  const group = venues.has(undefined) ? [] : sectionOrder.filter((venue) => venues.has(venue));
   return { group, hasFigures };
 }
 
@@ -180,7 +204,7 @@ function runNeeds(tree, files) {
   return needs;
 }
 
-function publishPage(root, source, route, order, sections, files) {
+function publishPage(root, source, route, order, references, { sections, files } = {}) {
   const tree = markdown.parse(readFileSync(join(root, source), 'utf8'));
   const details = route.startsWith('lessons/') && lessonDetails(tree, sections);
   const needs = files && runNeeds(tree, files);
@@ -191,14 +215,17 @@ function publishPage(root, source, route, order, sections, files) {
   const intro = tree.children.slice(index).find((node) => node.type === 'paragraph');
   const summary = intro ? toString(intro).replace(/\s+/g, ' ').trim() : '';
   const locale = source.endsWith('.zh.md') ? 'zh-cn' : '';
-  const reference = route.startsWith('reference/') && referencePages[route.slice('reference/'.length)];
+  if (locale && route === factsRoute) addSectionAliases(tree, sections);
+  const slug = route.slice('reference/'.length);
+  const reference = route.startsWith('reference/') && Object.hasOwn(referenceMetadata, slug) && referenceMetadata[slug];
   const description = reference ? reference[locale ? 'zh' : 'en'][1] : shortDescription(summary || title, locale || 'en');
-  rewriteMarkdown(tree, source, route);
+  rewriteMarkdown(tree, source, route, references);
   const frontmatter = [
     '---',
     'title: ' + JSON.stringify(title),
     'description: ' + JSON.stringify(description),
-    'editUrl: ' + JSON.stringify(repoUrl + '/edit/main/' + source),
+    'editUrl: ' + JSON.stringify(repoUrl + '/edit/main/' + source.split('/').map(encodeURIComponent).join('/')),
+    ...(route === factsRoute ? ['tableOfContents: false'] : []),
     ...(route === 'reference/literature' ? ['tableOfContents:', '  maxHeadingLevel: 2'] : []),
     'sidebar:',
     '  order: ' + order,
@@ -245,6 +272,23 @@ function copyFigures(source, destination) {
   }
 }
 
+function discoverReferences(root) {
+  const files = readdirSync(join(root, 'docs'), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.md')).map((entry) => entry.name);
+  const names = [...new Set(files.map((file) => file.replace(/(?:\.zh)?\.md$/, '')))].sort();
+  const order = [...new Set([...Object.keys(referenceMetadata), ...names])].filter((name) => names.includes(name));
+  const references = new Map();
+  const slugs = new Set();
+  for (const name of order) {
+    const stem = name.toLowerCase().replace(/[^\p{L}\p{N}-]+/gu, '-').replace(/^-+|-+$/g, '') || 'document';
+    let slug = stem === 'index' ? 'index-page' : stem;
+    for (let suffix = 2; slugs.has(slug); suffix++) slug = stem + '-' + suffix;
+    slugs.add(slug);
+    references.set(name, { slug, en: files.includes(name + '.md'), zh: files.includes(name + '.zh.md') });
+  }
+  return references;
+}
+
 export function sync(root = resolve(import.meta.dirname, '../..')) {
   const content = join(root, 'site/src/content/docs');
   const figures = join(root, 'site/public/figures');
@@ -257,7 +301,10 @@ export function sync(root = resolve(import.meta.dirname, '../..')) {
   rmSync(figures, { recursive: true, force: true });
 
   const course = { lessons: [], references: [] };
-  const sections = factSections(root);
+  const references = discoverReferences(root);
+  const factsFile = join(root, 'docs/protocol-facts.md');
+  const sections = stat(factsFile)?.isFile()
+    ? factSections(markdown.parse(readFileSync(factsFile, 'utf8'))) : new Map();
   const directories = readdirSync(join(root, 'lessons'), { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && /^\d{2,}-.+/.test(entry.name))
     .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
@@ -267,21 +314,21 @@ export function sync(root = resolve(import.meta.dirname, '../..')) {
     const files = readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name);
     if (!files.includes('README.md')) continue;
     const number = slug.split('-')[0];
-    const { needs, group, ...en } = publishPage(root, route + '/README.md', route, Number(number), sections, files);
+    const { needs, group, ...en } = publishPage(root, route + '/README.md', route, Number(number), references, { sections, files });
     const lesson = { slug, number, group, needs, en };
-    if (files.includes('README.zh.md')) lesson.zh = publishPage(root, route + '/README.zh.md', route, Number(number));
+    if (files.includes('README.zh.md')) lesson.zh = publishPage(root, route + '/README.zh.md', route, Number(number), references);
     course.lessons.push(lesson);
     copyFigures(join(dir, 'figures'), join(figures, slug));
   }
-  for (const [order, slug] of referenceNames.entries()) {
+  for (const [name, { slug, en, zh }] of references) {
     const reference = { slug };
-    for (const [locale, suffix] of [['en', '.md'], ['zh', '.zh.md']]) {
-      const source = 'docs/' + slug + suffix;
-      if (!stat(join(root, source))?.isFile()) continue;
-      const { title } = publishPage(root, source, 'reference/' + slug, order);
+    for (const [locale, suffix, exists] of [['en', '.md', en], ['zh', '.zh.md', zh]]) {
+      if (!exists) continue;
+      const source = 'docs/' + name + suffix;
+      const { title } = publishPage(root, source, 'reference/' + slug, course.references.length, references, { sections });
       reference[locale] = { title };
     }
-    if (reference.en || reference.zh) course.references.push(reference);
+    course.references.push(reference);
   }
   write(join(root, 'site/src/generated/course.json'), JSON.stringify(course, null, 2) + '\n');
   return course;

@@ -21,8 +21,10 @@ to the local simulation. Matching light faces identify their shared state.
 The drawing is schematic and carries no measured values.
 
 Lesson plots use the page's paper and ink. The site embeds each plot as an
-image with the README's localized alt text. The build adds the shared
-palette to the SVG copy. The image inherits the page's selected color
+external image with the README's localized alt text. Both languages share
+the same file. The build reserves each SVG's intrinsic dimensions so a
+plot can load as it approaches the viewport without moving the text. The
+shared palette is added to the SVG copy. The image inherits the page's selected color
 scheme, including when it differs from the operating system. Data marks
 keep the shapes and colors used in the lesson.
 
@@ -44,23 +46,37 @@ and Latin words together. Code preserves literal spacing. Spacing steps are 0.25
 ## Pages
 
 - The home page introduces the course alongside the fork diagram. Its primary
-  link opens the first available lesson. Jump links lead to venue groups.
+  link opens the first available lesson. The introduction describes the
+  independent review and repairs after writing, and the block or observation
+  window behind a result. A corrections link appears there when the record is available.
+  Jump links lead to venue groups.
   Each group keeps the original lesson numbers, titles and opening paragraphs.
   A quiet line names the tools, figure availability and languages. A lesson
-  keeps its place in the numbered reading sequence across groups. The margin holds the working
-  rules and links to the available reference pages.
-- Starlight supplies navigation, the language and theme selectors, search,
+  keeps its place in the numbered reading sequence across groups. A comparison
+  names both markets, including Binance market data where it supplies the
+  price benchmark. A shared tool such as Multicall3 does not add a venue.
+  The margin holds the working rules and links to the available reference pages.
+- Starlight supplies navigation, the language and theme selectors,
   article outlines and the edit link. The course mark links to the current
   language's home page. Underlined article links and focus outlines remain
   visible against the paper.
+- The search button and keyboard shortcut open a native dialog. Pagefind
+  loads its search interface on first open. The search field takes focus,
+  and Escape returns the reader to the page.
 - Below each lesson title, readers see the tools used by the run instructions,
   a source-directory link and the available translation. Previous and next
   use the adjacent published numbers, including across gaps. Tables scroll
   as a grid. Bare addresses and transaction hashes use the same unbroken
   type as inline code. Long tokens can scroll within
   the prose when they exceed its width.
-- Reference links use short names in both menus. A Chinese menu marks an
-  English fallback. Glossary terms keep Starlight's heading permalinks.
+- Reference pages take their title from the source H1. Both menus keep the
+  short names and order of the three original references, followed by new
+  documents in filename order. A Chinese menu marks an English fallback.
+  Article headings have a small `#` permalink, visible on touch screens,
+  hover and keyboard focus. The heading text and outline stay readable.
+  Protocol facts open with a row of section jump links that wraps on phones.
+  Fact numbers in prose lead directly to the cited entries. Translated
+  section headings also accept the English fragments used by lessons.
   The literature outline lists major sections. Evidence labels stay beside
   the figure they qualify, set in pencil ink, and citations can wrap.
 - Sharing uses the source title and a short description in the article's
@@ -76,3 +92,7 @@ and Latin words together. Code preserves literal spacing. Spacing steps are 0.25
   precede the lesson list. At the narrowest widths the rules and references
   share the row equally to fit both Chinese headings. Wide tables scroll inside focusable regions.
   Figures keep their aspect ratio and code scrolls within its own block.
+- Colors, type and navigation use the common stylesheet. The course index,
+  table layout, lesson navigation, evidence labels, fact index and heading
+  links load their own styles where needed. Only articles with code run the
+  overflow observer. Readers fetch another page by navigating to it.

@@ -1,0 +1,32 @@
+/* Keep the browser's table layout. Only the surrounding region scrolls. */
+.sl-markdown-content .table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.sl-markdown-content .table-scroll table {
+  display: table;
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+  margin: 0;
+  font-size: var(--sl-text-sm);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.sl-markdown-content .table-scroll :is(td, th) {
+  max-width: 32ch;
+  padding: var(--step-2) var(--step-3);
+  vertical-align: top;
+  border-color: var(--rule);
+}
+.sl-markdown-content .table-scroll thead { color: var(--ink); background: var(--inset); }
+.sl-markdown-content .table-scroll caption { text-align: start; font-weight: 600; padding-block: var(--step-2); }
+.sl-markdown-content .table-scroll th[scope='row'] { text-align: start; font-weight: 500; }
+.sl-markdown-content .table-scroll :is(td, th):has(code) { max-inline-size: none; }
+.sl-markdown-content .table-scroll code { display: inline; }
+
+@media print {
+  .sl-markdown-content .table-scroll { overflow: visible; }
+  .sl-markdown-content .table-scroll table { width: 100%; }
+}

@@ -1,0 +1,7 @@
+.sl-markdown-content :not(pre) > code {
+  display: inline-block;
+  max-inline-size: 100%;
+  overflow-x: auto;
+  vertical-align: text-bottom;
+  white-space: pre;
+}

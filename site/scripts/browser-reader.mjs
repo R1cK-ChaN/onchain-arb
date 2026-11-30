@@ -24,10 +24,24 @@ export async function checkReader(page, file, course) {
     }
     assert.equal(await header.locator('[hreflang]').count(), Number(zh || !!lesson.zh));
   } else if (file.includes('reference/')) {
-    for (const reference of course.references.filter((entry) => zh || entry.en)) {
+    const references = course.references.filter((entry) => zh || entry.en);
+    const links = page.locator('#starlight__sidebar a[href*="/reference/"]');
+    assert.deepEqual(await links.evaluateAll((anchors) => anchors.map((a) => decodeURIComponent(a.pathname.split('/').at(-2)))),
+      references.map((ref) => ref.slug), 'Reference sidebar order');
+    for (const reference of references) {
       const link = page.locator(`#starlight__sidebar a[href$="/reference/${reference.slug}/"]`);
       assert.equal(await link.count(), 1);
       if (zh && !reference.zh) assert.match(await link.textContent(), /英文/);
+    }
+    if (file.includes('/protocol-facts/')) {
+      const article = page.locator('.sl-markdown-content');
+      const sections = await article.locator('h2').evaluateAll((items) => items.map((h) => h.id));
+      assert.deepEqual(await article.locator('.fact-index a').evaluateAll((items) =>
+        items.map((a) => decodeURIComponent(a.hash.slice(1)))), sections);
+      assert.ok(await article.locator('h3').evaluateAll((items) => items.every((heading) => {
+        const id = /^PF-\d+\b/.exec(heading.textContent.trim())?.[0];
+        return !id || heading.id === id.toLowerCase();
+      })), 'Fact number must match its permanent fragment');
     }
     if (file.includes('/glossary/')) {
       assert.ok(await page.locator('.sl-markdown-content h2').evaluateAll((terms) => {
@@ -39,7 +53,7 @@ export async function checkReader(page, file, course) {
   } else if (file === 'index.html' || file === 'zh-cn/index.html') {
     const numbers = await page.locator('.path-row .path-number').allTextContents();
     assert.deepEqual(numbers.sort(), course.lessons.map((lesson) => lesson.number).sort());
-    assert.equal(await page.locator('.path-group').count(), new Set(course.lessons.map((lesson) => lesson.group)).size);
+    assert.equal(await page.locator('.path-group').count(), new Set(course.lessons.map((lesson) => JSON.stringify(lesson.group))).size);
     if (zh) assert.ok(await page.locator('.course-notes h2').evaluateAll((headings) => headings.every((heading) => {
       const range = document.createRange();
       range.selectNodeContents(heading);

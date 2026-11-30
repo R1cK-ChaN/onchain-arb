@@ -8,6 +8,7 @@ const { entry, locale, siteTitleHref } = Astro.locals.starlightRoute;
 const zh = locale === 'zh-cn';
 const { title, tagline } = entry.data.hero!;
 const firstLesson = course.lessons[0];
+const corrections = course.references.find((ref) => ref.slug === 'corrections' && (zh || ref.en));
 const isHome = Astro.url.pathname === siteTitleHref;
 ---
 
@@ -15,7 +16,10 @@ const isHome = Astro.url.pathname === siteTitleHref;
   <div class="course-intro">
     <p class="course-kind">{zh ? '实验手册' : 'Field guide'}</p>
     <h1 id="_top" data-page-title>{title}</h1>
-    <p class="course-deck">{tagline}</p>
+    <p class="course-deck">{tagline}{corrections && <>
+      {zh ? '' : ' '}<a href={`${siteTitleHref}reference/corrections/`}>{zh
+        ? `查看勘误记录${corrections.zh ? '' : '（英文）'}` : 'Read the corrections'}</a>{zh ? '。' : '.'}
+    </>}</p>
     {firstLesson && (
       <a class="course-start" href={`${siteTitleHref.replace(/\/$/, '')}/lessons/${firstLesson.slug}/`}>
         {zh ? `从第 ${firstLesson.number} 课开始` : `Start with lesson ${firstLesson.number}`}

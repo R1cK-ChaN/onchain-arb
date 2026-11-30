@@ -1,0 +1,5 @@
+.lesson-details { margin-top: var(--step-5); color: var(--pencil); font-size: var(--sl-text-sm); }
+.lesson-facts, .lesson-sequence { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--step-2) var(--step-5); }
+.lesson-facts strong { color: var(--ink); }
+.lesson-details a { color: var(--accent); text-underline-offset: 0.2em; }
+.lesson-sequence { margin-top: var(--step-3); font-variant-numeric: tabular-nums; }

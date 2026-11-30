@@ -1,0 +1,9 @@
+.fact-index {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--step-1) var(--step-4);
+  border-block: 1px solid var(--rule);
+  padding-block: var(--step-3);
+  font-size: var(--sl-text-sm);
+}
+.sl-markdown-content .fact-index a { margin: 0; }
