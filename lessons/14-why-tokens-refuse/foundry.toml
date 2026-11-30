@@ -1,0 +1,14 @@
+[profile.default]
+src = "src"
+test = "test"
+out = "out"
+cache_path = "cache"
+libs = []
+solc = "0.8.30"
+optimizer = true
+optimizer_runs = 200
+fs_permissions = [{ access = "read", path = "./data" }]
+gas_limit = 100000000000
+
+[rpc_endpoints]
+archive = { endpoint = "https://eth.drpc.org", retries = 4, retry_backoff = 3000, compute_units_per_second = 160 }
