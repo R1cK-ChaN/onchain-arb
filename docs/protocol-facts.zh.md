@@ -108,11 +108,11 @@ RPC 回执给出执行消耗的 gas 和实际单价。发送方支付的执行�
 
 ### PF-20
 
-V2 交易对的 `getReserves()` 返回的第三个值是 `blockTimestampLast`，即该交易对最近一次写入新储备时所在区块的时间戳对 2^32 取模的结果。发出 `Sync`（PF-5）的 `_update` 也会设置这个值。因此，如果一个交易对的 `blockTimestampLast` 为 `t`，它的储备自 `t` 以来就没有变化。
+V2 交易对的 `getReserves()` 返回的第三个值是 `blockTimestampLast`，即该交易对最近一次写入新储备时所在区块的时间戳对 2^32 取模的结果。写入储备的 `_update` 也会发出 `Sync`（PF-5）。设当前区块的时间戳为 `now`，`(now - blockTimestampLast) mod 2^32` 就是自上次写入以来经过的秒数对 2^32 取模的结果。仅凭存储的值无法区分相隔一个完整时间戳周期的两次写入。
 
 另见 PF-3、PF-5。
 - **Source:** [UniswapV2Pair.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol) 中的 `_update` 和 `getReserves`。在区块 26499575 读取 PF-3 所列两个交易对的该字段，并与它们各自最后一次 `Sync` 所在区块（26499518 和 26499465）的时间戳比较，结果均相同。未在其他交易对上核查。
-- **Checked:** 2026-11-26
+- **Checked:** 2026-11-30（根据合约源码说明了时间戳回绕时如何计算经过的时间）。
 
 ### PF-21
 
@@ -256,10 +256,10 @@ USDT 的地址是 `0xdac17f958d2ee523a2206206994597c13d831ec7`，小数位数为
 
 ### PF-82
 
-在执行层 RPC 的返回结果中，`receipt.from` 表示交易发送方。`receipt.logs` 包含整笔交易发出的事件。`logIndex` 表示日志在区块中的位置，`transactionIndex` 表示交易在区块中的位置，从零开始计数。区块的 `miner` 字段给出执行层费用的接收方。`extraData` 可以存放任意数据，其中可能包含标签。
+在执行层 RPC 的返回结果中，`receipt.from` 表示交易发送方。`receipt.logs` 包含整笔交易发出的事件。`logIndex` 表示日志在区块中的位置，`transactionIndex` 表示交易在区块中的位置，从零开始计数。区块的 `miner` 字段给出执行层费用的接收方。`extraData` 可以存放任意数据，其中可能包含标签。`parentHash` 标识上一个区块。逐块核对父哈希与前一区块头的哈希，就能确认窗口内的区块都在以末块结尾的同一条链上。
 
 另见 PF-134、PF-179。
-- **Source:** [执行层 API 的交易回执](https://github.com/ethereum/execution-apis/blob/main/src/schemas/receipt.yaml)、[区块字段定义](https://github.com/ethereum/execution-apis/blob/main/src/schemas/block.yaml)、[Ethereum JSON-RPC](https://ethereum.org/en/developers/apis/json-rpc/)。第 22 课在区块 26526888..26527187 将回执中的交易哈希、交易索引和区块哈希与所选池日志作了核对。
+- **Source:** [执行层 API 的交易回执](https://github.com/ethereum/execution-apis/blob/main/src/schemas/receipt.yaml)、[区块字段定义](https://github.com/ethereum/execution-apis/blob/main/src/schemas/block.yaml)、[Ethereum JSON-RPC](https://ethereum.org/en/developers/apis/json-rpc/)。第 22 课在区块 26526888..26527187 将回执中的交易哈希、交易索引和区块哈希与所选池日志作了核对。该课还核对了区块 26527738..26527857 之间全部 119 组父子关系。
 - **Checked:** 2026-11-30
 
 ### PF-83
@@ -389,11 +389,11 @@ Curve 列出的 Ethereum 3pool 兑换合约是 `0xbEbc44782C7dB0a1A60Cb6fe97d0b4
 
 ### PF-125
 
-一次成功的 Uniswap V2 兑换先发出一个 `Sync`（PF-5），再发出一个 `Swap`。`Swap` 的四个数据字依次为 `amount0In`、`amount1In`、`amount0Out` 和 `amount1Out`。每种代币流入交易对的净额等于输入量减去输出量。闪电兑换可以用取出的同一种代币偿还，此时另一种代币的储备可以保持不变。`Swap` 的日志主题为
+一次成功的 Uniswap V2 兑换先发出一个 `Sync`（PF-5），再发出一个 `Swap`。`Swap` 的四个数据字依次为 `amount0In`、`amount1In`、`amount0Out` 和 `amount1Out`。每种代币流入交易对的净额等于输入量减去输出量。闪电兑换可以用取出的同一种代币偿还，另一种代币的净流入量可以为零。还款也可以使两种代币的储备都增加，同时满足计入手续费后的不变量条件。`Swap` 的日志主题为
 `0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822`。
 
 另见 PF-5、PF-7、PF-9、PF-69、PF-74、PF-80、PF-150。
-- **Source:** [UniswapV2Pair.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol)（`Swap`、`_update`、`swap`）和 [Uniswap 的单代币闪电兑换示例](https://developers.uniswap.org/docs/protocols/v2/guides/flash-swaps#single-token)。日志主题根据事件签名算出。
+- **Source:** [UniswapV2Pair.sol](https://github.com/Uniswap/v2-core/blob/816075049f811f1b061bca81d5d040b96f4c07eb/contracts/UniswapV2Pair.sol#L159-L170)（`Swap`、`_update`、`swap`）和 [Uniswap 的单代币闪电兑换示例](https://developers.uniswap.org/docs/protocols/v2/guides/flash-swaps#single-token)。日志主题根据事件签名算出。
 - **Checked:** 2026-11-30
 
 ### PF-126
@@ -459,6 +459,20 @@ Ethereum 对区块内所有回执中的日志统一从零编号。回执的 `log
 - **Source:** Geth v1.16.5 的[日志编号](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/types/receipt.go#L353-L375)和[布隆过滤器构造方法](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/types/bloom9.go#L99-L125)，以及 Ethereum 执行层 API 的[回执字段定义](https://github.com/ethereum/execution-apis/blob/main/src/schemas/receipt.yaml)。
 - **Checked:** 2026-11-30
 
+### PF-187
+
+Uniswap 的 Ethereum 部署清单和 Circle 的主网清单分别给出了 PF-1 中 WETH 和原生 USDC 的地址。PF-55 列出了这对代币在费率档位 500 的池地址和 QuoterV2 地址。对这个池子，PF-56 的价格表示每个 USDC 最小单位对应多少个 WETH 最小单位。QuoterV2 的 `quoteExactOutputSingle` 报出池子兑出指定数量所需的输入量。价格限制设为零时，它会检查实际输出量是否达到指定数量。这一报价和 PF-59 的固定输入量报价都按指定区块状态下池子的费率和流动性计算。按 EIP-1898，`eth_call` 可以通过区块哈希指定要查询的状态。将 `requireCanonical` 设为 true，节点就应拒绝查询不在其主链上的区块。
+
+- **Source:** [Uniswap 在 Ethereum 的部署清单](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments)、[Circle 的 USDC 部署清单](https://developers.circle.com/stablecoins/usdc-contract-addresses)、[QuoterV2](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/lens/QuoterV2.sol)、[EIP-1898](https://eips.ethereum.org/EIPS/eip-1898)。在 Ethereum 区块 26525855，工厂返回了 PF-55 中的池地址。要在该池恰好买入 0.1 WETH，报价为 167.812340 USDC。
+- **Checked:** 2026-11-30
+
+### PF-200
+
+链发生重组时，同一高度的区块可能被另一个区块替换。在 `eth_call` 的区块参数中传入 `blockHash`，就能选定该区块的状态。使用 `requireCanonical: true` 时，如果该哈希对应的区块在调用时不在节点的主链上，节点应返回错误。
+
+- **Source:** [EIP-1898](https://eips.ethereum.org/EIPS/eip-1898#specification)。
+- **Checked:** 2026-11-30
+
 ## Binance
 
 本节记录 Binance 交易所的公开现货行情。读取这些链下数据无需账户。
@@ -499,11 +513,11 @@ PF-19 中的现货 REST K 线按列从零编号，时间戳默认以毫秒计。
 
 `GET https://clob.polymarket.com/book?token_id=...` 返回单个代币的订单簿，其中包括 `asset_id`、`bids`、`asks`、`timestamp` 和 `hash`。
 
-`POST https://clob.polymarket.com/books` 接受形如 `[{"token_id": "..."}, ...]` 的请求体，最多可传 500 个标识符。每个标识符对应一份订单簿。`bids` 按价格升序排列，`asks` 按价格降序排列，价格和数量均用十进制字符串表示。`hash` 对应订单簿状态，`timestamp` 以毫秒计。时间戳记录的是订单簿上次变动的时间，读取本身不会更新时间戳。同一市场的两种结果通常有相同的时间戳。响应中会略去不接受订单的市场。
+`POST https://clob.polymarket.com/books` 接受形如 `[{"token_id": "..."}, ...]` 的请求体，最多可传 500 个标识符。返回的订单簿用十进制字符串表示价格和数量，`hash` 表示订单簿状态，`timestamp` 以毫秒计。批量接口规范将买单按价格从高到低排列，卖单按价格从低到高排列。订单簿指南给出的顺序正好相反。最优买价是最高买价，最优卖价是最低卖价。在下述观察中，时间戳记录了订单簿上次变动的时间。同一市场的两种结果通常有相同的时间戳。批量响应中略去了已停止接单的市场。
 
 另见 PF-15、PF-16、PF-93、PF-94。
-- **Source:** [市场详情](https://docs.polymarket.com/market-data/market-details.md)、[获取订单簿](https://docs.polymarket.com/api-reference/market-data/get-order-book.md)、[价格与订单簿](https://docs.polymarket.com/market-data/prices-order-books.md)。上段最后三句来自实际观察。在四次读取中，每次间隔两秒，共观察了 11 个市场。订单簿的哈希和时间戳总是同时变化。其余时候时间戳保持原值，最多比读取时间早 119 秒。第 7 课读取了 15,000 对订单簿，其中 127 对的两个时间戳不同。样本中只见到 `v1` 市场，`v2` 的标识符规则取自文档。
-- **Checked:** 2026-11-30（补充了单个订单簿的请求和响应字段，并说明了不支持的版本及结果标签的命名）。
+- **Source:** [市场详情](https://docs.polymarket.com/market-data/market-details.md)、[获取订单簿](https://docs.polymarket.com/api-reference/market-data/get-order-book.md)、[批量获取订单簿](https://docs.polymarket.com/api-reference/market-data/get-order-books-request-body.md)、[价格与订单簿](https://docs.polymarket.com/market-data/prices-order-books.md)。每隔两秒读取一次 11 个市场的订单簿，共读四次。订单簿的哈希和时间戳总是同时变化。其余时候时间戳保持原值，最多比读取时间早 119 秒。第 7 课读取了 15,000 对订单簿，其中 127 对的两个时间戳不同。样本中只见到 `v1` 市场，`v2` 的标识符规则取自文档。
+- **Checked:** 2026-11-30（补充了单个订单簿的请求和响应字段，说明了不支持的版本及结果标签的命名，并根据两份文档修正了价格排序的说明）。
 
 ### PF-15
 
@@ -558,7 +572,7 @@ Polymarket 按 `C * rate * p * (1 - p)` 计算以 USDC 计价的吃单手续费�
 拆分时，pUSD 入口合约将 pUSD 解包为 USDC.e。转换头寸时，它把退回的 USDC.e 重新封装成 pUSD。底层 Neg Risk Adapter 的 `col()` 返回 USDC.e 的地址（`0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174`），`wcol()` 返回封装抵押品的地址（`0x3A3BD7bb9528E159577F7C2e685CC81A765002E2`）。
 
 另见 PF-13、PF-17、PF-39、PF-40、PF-96。
-- **Source:** 合约表和两套持仓系统的说明来自 [Polymarket 合约部署清单](https://docs.polymarket.com/resources/contracts.md)。底层代币也与[适配器的 Polygon 部署文件](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/addresses.json)一致。[拆分代码](https://github.com/Polymarket/ctf-exchange-v2/blob/ccc0596074f4dfd62c944fbca4de252893b82b4b/src/adapters/CtfCollateralAdapter.sol#L54-L75)和[转换代码](https://github.com/Polymarket/ctf-exchange-v2/blob/ccc0596074f4dfd62c944fbca4de252893b82b4b/src/adapters/NegRiskCtfCollateralAdapter.sol#L57-L90)展示了 pUSD 的流向。在区块 98215913，pUSD 适配器的查询函数返回的地址与 Conditional Tokens、Neg Risk Adapter、pUSD 及两种底层代币的地址一致。pUSD 代理报告的精度为六位小数。
+- **Source:** 合约表和两套持仓系统的说明来自 [Polymarket 合约部署清单](https://docs.polymarket.com/resources/contracts.md)。底层代币也与[适配器的 Polygon 部署文件](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/addresses.json)一致。[拆分代码](https://github.com/Polymarket/ctf-exchange-v2/blob/ccc0596074f4dfd62c944fbca4de252893b82b4b/src/adapters/CtfCollateralAdapter.sol#L54-L75)和[转换时封装 USDC.e 的代码](https://github.com/Polymarket/ctf-exchange-v2/blob/ccc0596074f4dfd62c944fbca4de252893b82b4b/src/adapters/NegRiskCtfCollateralAdapter.sol#L86-L97)展示了 pUSD 的流向。在区块 98215913，pUSD 适配器的查询函数返回的地址与 Conditional Tokens、Neg Risk Adapter、pUSD 及两种底层代币的地址一致。pUSD 代理报告的精度为六位小数。
 - **Checked:** 2026-11-30
 
 ### PF-39
@@ -566,7 +580,7 @@ Polymarket 按 `C * rate * p * (1 - p)` 计算以 USDC 计价的吃单手续费�
 CTF 负风险市场 ID 的最低字节为零。将该字节设为问题索引，即可得到对应的问题 ID。转换掩码的第 `i` 位选中第 `i` 个问题的 NO。Neg Risk Adapter 使用自己的地址作为预言机地址，推导二元条件 ID。它用封装抵押品推导 YES 和 NO 的代币 ID。
 
 另见 PF-38、PF-40。
-- **Source:** [NegRiskIdLib](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/src/libraries/NegRiskIdLib.sol)、[NegRiskAdapter 的 ID 函数](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/src/NegRiskAdapter.sol#L70-L92)。在区块 98215913，Gamma 事件 770450 的问题数、全部五个条件 ID 和全部十个头寸 ID 均与适配器一致。
+- **Source:** [NegRiskIdLib](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/src/libraries/NegRiskIdLib.sol)、[计算条件 ID 和头寸 ID 的函数](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/src/NegRiskAdapter.sol#L79-L103)。在区块 98215913，Gamma 事件 770450 的问题数、全部五个条件 ID 和全部十个头寸 ID 均与适配器一致。
 - **Checked:** 2026-11-30
 
 ### PF-40
@@ -574,7 +588,7 @@ CTF 负风险市场 ID 的最低字节为零。将该字节设为问题索引，
 在 CTF 转换中，若从 `k` 个不同问题中各取 `a` 个最小单位的 NO，扣费为 `fee = (a * getFeeBips(marketId)) // 10_000`，向下取整。适配器为其余每个问题各交付 `a - fee` 单位的 YES，同时释放 `(k - 1) * (a - fee)` 单位的抵押品。若扣费大于零，扣下的份额和抵押品归入金库。
 
 另见 PF-17、PF-38、PF-39。
-- **Source:** [NegRiskAdapter.convertPositions](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/src/NegRiskAdapter.sol#L212-L322)。在 Polygon 区块 98215913，适配器为 Gamma 事件 770450 返回的费率是零个基点。在本地分叉上，先拆分，再分别用一个和两个 NO 头寸转换。两次试验中，五个问题都各留有完整的一份 YES。两种转换分别退回零和一份 pUSD。扣费大于零的情形只核查了源码。
+- **Source:** [`NegRiskAdapter.convertPositions` 中的扣费计算、抵押品释放和 YES 转账](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/src/NegRiskAdapter.sol#L330-L355)。在 Polygon 区块 98215913，适配器为 Gamma 事件 770450 返回的费率是零个基点。在本地分叉上，先拆分，再分别用一个和两个 NO 头寸转换。两次试验中，五个问题都各留有完整的一份 YES。两种转换分别退回零和一份 pUSD。扣费大于零的情形只核查了源码。
 - **Checked:** 2026-11-30
 
 ### PF-93
@@ -621,6 +635,22 @@ Polygon 上的 v1 Conditional Tokens 合约地址为 `0x4d97dcd97ec945f40cf65f87
 - **Source:** [结果判定](https://docs.polymarket.com/concepts/resolution.md)、[市场详情](https://docs.polymarket.com/market-data/market-details.md#market-clarifications)、[UMA 以秒计的自定义异议期](https://github.com/UMAprotocol/uma-docs/blob/master/developers/optimistic-oracle/solidity-examples.md)。第 25 课查看了七个 Gamma 市场。两个单场比赛市场和达拉斯天气市场返回的 `customLiveness` 均为 900，其余市场返回零或省略该字段。课程用这些值估算时间，未逐个核实各市场实际部署的预言机设置。
 - **Checked:** 2026-11-30
 
+### PF-193
+
+公开行情 WebSocket `wss://ws-subscriptions-clob.polymarket.com/ws/market` 接受 `market` 订阅。订阅时在 `assets_ids` 中列出结果代币 ID。每条 `last_trade_price` 消息报告一笔成交。`asset_id` 标识对应的结果代币，`price` 和 `size` 给出成交价格和数量，`timestamp` 是以毫秒计的 Unix 时间戳。`side` 表示吃单方对该代币的买卖方向。`BUY` 表示吃单方买入了该代币。
+
+该频道的 `book` 消息分别列出每个价位买单和卖单的总量。`price_change` 消息给出各变动价位更新后的挂单量。这两种消息都无法区分同一价位上的各笔挂单，因此无法从公开订单簿确定某个挂单方排在队列的什么位置。
+
+- **Source:** [Polymarket 行情 WebSocket 规范](https://docs.polymarket.com/asyncapi.json)、[实时数据](https://docs.polymarket.com/market-data/realtime-data.md)。
+- **Checked:** 2026-11-30
+
+### PF-194
+
+Polymarket 的下单指南说明，对于挂在订单簿上的限价单，CLOB 订单簿字段 `min_order_size` 以对应结果代币的份数计。Gamma 也提供 `orderMinSize` 字段，其市场详情指南给出的单位是 USDC。因此，第 32 课使用订单簿给出的份数来设定假想限价单的下单量。
+
+- **Source:** [提交限价单](https://docs.polymarket.com/trading/place-orders.md#place-a-limit-order)、[市场详情中的交易限制](https://docs.polymarket.com/market-data/market-details.md#trading-constraints)。
+- **Checked:** 2026-11-30
+
 ## Kalshi
 
 ### PF-97
@@ -650,7 +680,23 @@ Kalshi 在 `https://external-api.kalshi.com/trade-api/v2` 提供公开行情，�
 
 市场的 `close_time` 是交易截止时间。`expected_expiration_time` 是预计到期时间，`latest_expiration_time` 是市场列出的最迟到期时间。结果判定后，可在 `settlement_timer_seconds` 指定的时限内提出异议。如果结果修订，这段时间重新起算。结算时按持仓兑付，写入 `settlement_ts`，并将市场状态设为终态 `finalized`。
 
-- **Source:** [查询市场](https://docs.kalshi.com/api-reference/market/get-markets.md)、[市场生命周期](https://docs.kalshi.com/getting_started/market_lifecycle.md)。
+November 30, 2026 当天，纽约和达拉斯的最高气温市场都预计在 December 1 的 20:00 UTC 到期，列出的异议期均为 300 秒。两者的 `early_close_condition` 都规定，November 30 的数据发布后，以随后第一个美东时间早上 7 点或 8 点为提前收盘时间，最迟到 November 30 后一周。如果报告在次日早晨符合条件，按条款得出的时间便与预计到期时间不同。本次采集记录了条款和预计时间，未观察到结果判定或兑付。
+
+- **Source:** [查询市场](https://docs.kalshi.com/api-reference/market/get-markets.md)、[市场生命周期](https://docs.kalshi.com/getting_started/market_lifecycle.md)、[纽约市场](https://external-api.kalshi.com/trade-api/v2/markets/KXHIGHNY-26NOV30-B61.5)、[达拉斯市场](https://external-api.kalshi.com/trade-api/v2/markets/KXHIGHTDAL-26NOV30-B60.5)。
+- **Checked:** 2026-11-30
+
+### PF-248
+
+Kalshi 所有开放交易的预测市场都接受以 0.01 份合约为单位的下单量。订单价格以美元计，最多有四位小数。用这样的价格乘以符合要求的数量，得到的总价一定是百万分之一美元的整数倍。
+
+- **Source:** [定点数表示](https://docs.kalshi.com/getting_started/fixed_point_migration.md#fractional-contracts)、[API 更新日志](https://docs.kalshi.com/changelog.md)。April 17, 2026 的更新记录确认，所有开放交易的预测市场都支持按非整数份合约下单。
+- **Checked:** 2026-11-30
+
+### PF-249
+
+在 2027 年 NBA 总冠军市场，如果多支球队并列夺冠，Polymarket 会按市场所列队名的字母顺序，将排在最前的并列冠军判为赢家。Kalshi 则将一美元按并列冠军数平分，每支并列冠军球队的每份 Yes 按平分后的金额向下取整到美分兑付。该队每份 No 的兑付额等于一美元减去这笔 Yes 兑付额。如果另外两支球队在规定时间内并列夺冠，波士顿队的 Yes 在两个平台的兑付额都为零。
+
+- **Source:** [Polymarket 的波士顿市场](https://gamma-api.polymarket.com/markets/2243297)、[Kalshi 冠军合约条款，第 1 页](https://assets.kalshi.com/contract_terms/TITLE.pdf#page=1)。
 - **Checked:** 2026-11-30
 
 ## Base
@@ -723,14 +769,37 @@ Uniswap V4 在 Base 上的全部池子由同一个 PoolManager 管理，地址�
 
 ### PF-69
 
-Uniswap V2 和 Aerodrome classic 的交易对都发出 `Swap` 事件。事件数据有四个无符号金额，依次为 token0 输入、token1 输入、token0 输出、token1 输出。收款人在 Uniswap 事件签名中是最后一个参数，在 Aerodrome 中是第二个，因此两者的首个日志主题不同。在简单兑换中，看哪个代币的输入和哪个代币的输出非零，就能判断兑换方向。
+Uniswap V2 和 Aerodrome classic 的交易对都发出 `Swap` 事件。事件数据有四个无符号金额，依次为 token0 输入、token1 输入、token0 输出、token1 输出。收款人在 Uniswap 事件签名中是最后一个参数，在 Aerodrome 中是第二个，因此两者的首个日志主题不同。在简单兑换中，看哪个代币的输入和哪个代币的输出非零，就能判断兑换方向。Uniswap V2 的兑换也允许两种代币的输入量都为正，前提是通过交易对的余额检查（PF-150）。
 
-Uniswap V3、Solidly V3 和 Aerodrome Slipstream 使用相同的 `Swap` 事件签名。前两个金额是池内 token0 和 token1 余额的有符号变化量。正数表示代币流入池子，负数表示代币流出池子。PancakeSwap V3 的前五个数据字相同，随后还有以 token0 和 token1 计的协议费，因此它的 `Swap` 事件有七个数据字，签名也不同。可通过池子的 `token0()` 和 `token1()` 确认两侧各是哪种资产。
+Uniswap V3、Solidly V3 和 Aerodrome Slipstream 使用相同的 `Swap` 事件签名。前两个金额是池内 token0 和 token1 余额的有符号变化量。正数表示代币流入池子，负数表示代币流出池子。PancakeSwap V3 的前五个数据字相同，随后还有以 token0 和 token1 计的协议费，因此它的 `Swap` 事件有七个数据字，签名也不同。可通过池子的 `token0()` 和 `token1()` 确认两侧各是哪种资产。Slipstream 和 PancakeSwap V3 都把兑换手续费计入应付给池子的输入量。结算时实际转入的金额已包含这笔费用。
 
-在 V4 中，管理合约发出的 `Swap` 事件将池 ID 和调用者地址列为索引参数。两个有符号金额从调用者的角度记账。负数表示调用者在这笔兑换中应付给管理合约的金额，正数表示调用者应收的金额。事件在 `afterSwap` 钩子之前发出，该钩子还能改变调用者的最终结算额。事件中没有代币地址。对于 ERC-20 的 `Transfer` 日志，发出日志的地址就是代币地址，日志记录付款人、收款人和以最小单位计的金额。
+在 V4 中，管理合约发出的 `Swap` 事件将池 ID 和调用者地址列为索引参数。两个有符号金额从调用者的角度记账。负数表示调用者在这笔兑换中应付给管理合约的金额，正数表示调用者应收的金额。事件在 `afterSwap` 钩子之前发出，该钩子还能改变调用者的最终结算额。事件中没有代币地址。
+
+ERC-20 和 ERC-721 使用相同的 `Transfer(address,address,uint256)` 事件签名。两种日志都以发出日志的地址标识代币合约，并将发送方和接收方列为索引参数。ERC-20 将金额写入一个 32 字节的数据字。ERC-721 将代币 ID 写入第四个主题，数据部分留空。
 
 另见 PF-60、PF-68、PF-74、PF-75、PF-80、PF-125、PF-150。
-- **Source:** [Uniswap V2 交易对接口](https://github.com/Uniswap/v2-core/blob/master/contracts/interfaces/IUniswapV2Pair.sol)、[Aerodrome classic 池子接口](https://github.com/aerodrome-finance/contracts/blob/main/contracts/interfaces/IPool.sol)、[Uniswap V3 池子事件](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/pool/IUniswapV3PoolEvents.sol)、[PancakeSwap V3 池子事件](https://github.com/pancakeswap/pancake-v3-contracts/blob/main/projects/v3-core/contracts/interfaces/pool/IPancakeV3PoolEvents.sol)、[Base 上经过验证的 Solidly V3 池子源码](https://sourcify.dev/server/v2/contract/8453/0x551a0e3d267bea87048f08cc94cc6035ad99221b?fields=abi,sources)、[Slipstream 池子事件](https://github.com/aerodrome-finance/slipstream/blob/main/contracts/core/interfaces/pool/ICLPoolEvents.sol)、[Uniswap V4 池子事件](https://github.com/Uniswap/v4-core/blob/main/src/interfaces/IPoolManager.sol)、[PoolManager 实现](https://github.com/Uniswap/v4-core/blob/main/src/PoolManager.sol)、[V4 余额变化量](https://developers.uniswap.org/docs/protocols/v4/guides/flash-accounting)、[ERC-20 Transfer 事件](https://eips.ethereum.org/EIPS/eip-20#transfer-1)。
+- **Source:** [Uniswap V2 交易对接口](https://github.com/Uniswap/v2-core/blob/master/contracts/interfaces/IUniswapV2Pair.sol)、[Aerodrome classic 池子接口](https://github.com/aerodrome-finance/contracts/blob/main/contracts/interfaces/IPool.sol)、[Uniswap V3 池子事件](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/pool/IUniswapV3PoolEvents.sol)、[PancakeSwap V3 池子事件](https://github.com/pancakeswap/pancake-v3-contracts/blob/main/projects/v3-core/contracts/interfaces/pool/IPancakeV3PoolEvents.sol)、[Base 上经过验证的 Solidly V3 池子源码](https://sourcify.dev/server/v2/contract/8453/0x551a0e3d267bea87048f08cc94cc6035ad99221b?fields=abi,sources)、[Slipstream 池子事件](https://github.com/aerodrome-finance/slipstream/blob/main/contracts/core/interfaces/pool/ICLPoolEvents.sol)、[Uniswap V4 池子事件](https://github.com/Uniswap/v4-core/blob/main/src/interfaces/IPoolManager.sol)、[PoolManager 实现](https://github.com/Uniswap/v4-core/blob/main/src/PoolManager.sol)、[V4 余额变化量](https://developers.uniswap.org/docs/protocols/v4/guides/flash-accounting)、[Slipstream 兑换的记账方式](https://github.com/aerodrome-finance/slipstream/blob/main/contracts/core/CLPool.sol#L679-L695)、[PancakeSwap V3 兑换的记账方式](https://github.com/pancakeswap/pancake-v3-contracts/blob/main/projects/v3-core/contracts/PancakeV3Pool.sol#L630-L646)、[ERC-20 Transfer 事件](https://eips.ethereum.org/EIPS/eip-20#transfer-1)、[ERC-721 Transfer 事件](https://eips.ethereum.org/EIPS/eip-721#specification)、[Solidity 事件编码](https://docs.soliditylang.org/en/latest/abi-spec.html#events)。
+- **Checked:** 2026-11-30
+
+### PF-181
+
+Base 主网上封装原生 ETH 的合约地址为 `0x4200000000000000000000000000000000000006`。每存入一个 wei，WETH9 就记入一个最小单位的 WETH。每个最小单位的 WETH 可赎回一个 wei。Circle 公布的 Base 原生 USDC 地址为 `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`。在 Base 区块 64,234,672，两个合约的 `decimals()` 分别返回 18 和 6。
+
+- **Source:** [Base 上封装原生 ETH 的代币地址](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-base-deployments#wrapped-native-token-addresses)、[WETH9 预部署合约](https://specs.optimism.io/protocol/predeploys.html#weth9)、[WETH9 合约实现](https://github.com/ethereum-optimism/optimism/blob/2b1c99b39744579cc226077d356ae9e5f162db4a/packages/contracts-bedrock/src/vendor/WETH9.sol#L18-L52)、[Circle 公布的 Base USDC 地址](https://developers.circle.com/stablecoins/usdc-contract-addresses#mainnet)。
+- **Checked:** 2026-11-30
+
+### PF-188
+
+Uniswap 公布的 Base 部署地址中，WETH 为 `0x4200000000000000000000000000000000000006`，QuoterV2 为 `0x3d4e44Eb1374240CE5F1B871ab261CD16335B76a`。Circle 公布的原生 USDC 地址为 `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`。在 Base 区块 64122122，调用 PF-68 所列工厂的 `getPool(WETH, USDC, 500)`，返回 `0xd0b53d9277642d899df5c87a3966a349a798f224`。池子的 token0 是 WETH，token1 是 USDC，两者的小数位数分别为 18 和 6。按此顺序，PF-56 的价格表示每个 WETH 最小单位对应多少个 USDC 最小单位。PF-187 的单池报价方法适用于这个池子。Base 区块头时间戳的精度见 PF-66。
+
+- **Source:** [Uniswap 在 Base 的部署和池子查询方法](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-base-deployments)、[Circle 的 USDC 部署清单](https://developers.circle.com/stablecoins/usdc-contract-addresses)。第 31 课在区块 64122122 一并查询了工厂、代币顺序、小数位数和费率。要恰好买入 0.1 WETH，池子的报价为 167.809635 USDC。
+- **Checked:** 2026-11-30
+
+### PF-189
+
+Base 上的 GasPriceOracle 地址为 `0x420000000000000000000000000000000000000F`。它提供两个查询函数，用于取得 PF-64 计算总费用所需的两项数据。`getL1FeeUpperBound` 接受未签名交易序列化后的字节数，返回 L1 费用的估算上限，单位为 wei。`getOperatorFee` 接受执行消耗的 gas 量，返回该区块状态下的运营方费用，单位为 wei。
+
+- **Source:** [Base 网络费用](https://docs.base.org/specifications/transactions/network-fees#querying-the-l1-fee)、[GasPriceOracle 合约实现](https://github.com/ethereum-optimism/optimism/blob/develop/packages/contracts-bedrock/src/L2/GasPriceOracle.sol)。在 Base 区块 64122122，对于序列化后长 300 字节的未签名交易，预言机返回的费用估算上限为 1,092,508,114 wei。对于 150,000 gas，返回的运营方费用为零。
 - **Checked:** 2026-11-30
 
 ## Arbitrum
@@ -745,7 +814,7 @@ Arbitrum One（链 ID 为 42161）于 April 17, 2025 启用 Timeboost，ExpressL
 
 ### PF-87
 
-每次拍卖出售的是**下一轮**的控制权。第 `r` 轮的开始时间为 `offsetTimestamp + r * roundDurationSeconds`，以 Unix 秒计。事件中的结束时间为 `start + roundDurationSeconds - 1`，该秒也属于本轮。在 Arbitrum One 区块 422816395、437039731、507945587 和 528801271，`roundTimingInfo()` 返回的偏移为 `1741687071`，轮长为 `60`。按此计算，每当 UTC 时钟的秒数到 51，新一轮就开始。计时设置变更时，合约发出 `SetRoundTimingInfo(uint64,int64,uint64,uint64,uint64)`。`resolvedRounds()` 返回的第一组数据给出最近一次结算的控制者和轮次编号。
+每次拍卖出售的是**下一轮**的控制权。第 `r` 轮的开始时间为 `offsetTimestamp + r * roundDurationSeconds`，以 Unix 秒计。事件中的结束时间为 `start + roundDurationSeconds - 1`，该秒也属于本轮。在 Arbitrum One 区块 422816395、437054250（三月首次扫描）、437054251（三月重放）、507945587 和 528801271，`roundTimingInfo()` 返回的偏移为 `1741687071`，轮长为 `60`。按此计算，每当 UTC 时钟的秒数到 51，新一轮就开始。计时设置变更时，合约发出 `SetRoundTimingInfo(uint64,int64,uint64,uint64,uint64)`。`resolvedRounds()` 返回两组数据，分别给出最近两次结算的控制者和轮次编号，最近的一次排在前面。
 
 另见 PF-89、PF-90。
 - **Source:** [轮次时间的计算](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/RoundTimingInfo.sol)、[为下一轮结算](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol)、[计时事件与查询函数](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol)、[按从新到旧顺序返回已结算轮次](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L562-L566)。第 23 课按区块哈希调用查询函数，核对了样本中每次中标的时间戳。
@@ -753,7 +822,7 @@ Arbitrum One（链 ID 为 42161）于 April 17, 2025 启用 Timeboost，ExpressL
 
 ### PF-88
 
-`reservePrice()` 是当前拍卖可接受的最低出价，`minReservePrice()` 是设置该底价时允许的下限。在 Arbitrum One 区块 422816395、437039731、507945587 和 528801271，这两个查询函数都返回以 WETH 计的 `1000000000000000` wei（0.001 WETH）。在同一组区块，`biddingToken()` 返回 `0x82af49447d8a07e3bd95bd0d56f35241523fbab1`，该代币的 `decimals()` 为 18。十一月观测的区块位于拍卖停用之后，仍保留这些设置。底价更新时，合约发出 `SetReservePrice(uint256,uint256)`，分别记录旧值和新值。
+`reservePrice()` 是当前拍卖可接受的最低出价，`minReservePrice()` 是设置该底价时允许的下限。在 Arbitrum One 区块 422816395、437054250、437054251、507945587 和 528801271，这两个查询函数都返回以 WETH 计的 `1000000000000000` wei（0.001 WETH）。在同一组区块，`biddingToken()` 返回 `0x82af49447d8a07e3bd95bd0d56f35241523fbab1`，该代币的 `decimals()` 为 18。十一月观测的区块位于拍卖停用之后，仍保留这些设置。底价更新时，合约发出 `SetReservePrice(uint256,uint256)`，分别记录旧值和新值。
 
 另见 PF-86、PF-89。
 - **Source:** [拍卖接口及查询函数](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol)、[设置底价的函数](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol)。第 23 课在每个区块都用 PF-22 的方法一次读取四个查询结果。
@@ -761,10 +830,10 @@ Arbitrum One（链 ID 为 42161）于 April 17, 2025 启用 Timeboost，ExpressL
 
 ### PF-89
 
-`AuctionResolved(bool,uint64,address,address,uint256,uint256,uint64,uint64)` 记录一轮拍卖的中标结果。签名主题之后的三个主题依次为 `isMultiBidAuction`、`firstPriceBidder`、`firstPriceExpressLaneController`。数据字依次为 `round`、`firstPriceAmount`、`price`、`roundStartTimestamp`、`roundEndTimestamp`。合约从中标人余额中扣除 `price`。只有一笔有效出价时，中标人支付底价。有两笔有效出价时，中标人支付第二高的出价。`firstPriceAmount` 是中标人自己的出价。
+`AuctionResolved(bool,uint64,address,address,uint256,uint256,uint64,uint64)` 记录一轮拍卖的中标结果。签名主题之后的三个主题依次为 `isMultiBidAuction`、`firstPriceBidder`、`firstPriceExpressLaneController`。数据字依次为 `round`、`firstPriceAmount`、`price`、`roundStartTimestamp`、`roundEndTimestamp`。合约从中标人余额中扣除 `price`。合约信任拍卖人，由拍卖人根据收到的有效出价选择结算方式。按单笔出价结算时，拍卖人提交中标人的出价，中标人支付底价。按多笔出价结算时，拍卖人提交最高的两笔出价，中标人支付第二高的出价。事件中的标志位记录拍卖人选择的结算方式。事件不记录拍卖人收到的出价总数。`firstPriceAmount` 是中标人自己的出价。
 
 另见 PF-87、PF-88、PF-90。
-- **Source:** [事件声明](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol#L83-L104)、[中标人扣款与结算逻辑](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L349-L503)。
+- **Source:** [事件声明](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol#L83-L104)、[拍卖人选择结算方式的规则](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol#L400-L420)、[中标人扣款与结算逻辑](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L349-L503)。
 - **Checked:** 2026-11-30
 
 ### PF-90
@@ -773,4 +842,20 @@ Arbitrum One（链 ID 为 42161）于 April 17, 2025 启用 Timeboost，ExpressL
 
 另见 PF-87、PF-89。
 - **Source:** [控制者变更事件](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol#L106-L121)、[初次分配控制权](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L354-L371)、[转让逻辑](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L522-L559)。
+- **Checked:** 2026-11-30
+
+### PF-190
+
+Uniswap 公布的 Arbitrum One v3 工厂和 QuoterV2 地址与 PF-55 所列的 Ethereum 地址相同。Arbitrum One 的 WETH 地址见 PF-88。Circle 公布的原生 USDC 地址为 `0xaf88d065e77c8cC2239327C5EDb3A432268e5831`。在 Arbitrum One 区块 528752888，工厂的 `getPool(WETH, USDC, 500)` 返回 `0xc6962004f452be9203591991d15f6b388e09e8d0`。池子的 token0 是 WETH，token1 是 USDC，两者的小数位数分别为 18 和 6。池子的价格和报价分别按 PF-56 和 PF-187 计算，单位与 PF-188 相同。
+
+Arbitrum One 上连续的 L2 区块可以有相同的时间戳。排序器通常按自己的时钟设置时间戳，每个区块的时间戳都必须大于或等于前一个区块的时间戳。查找截至某个时刻的最后一个 L2 区块时，如果多个区块的时间戳都等于该时刻，就取其中最后一个。
+
+- **Source:** [Uniswap 在 Arbitrum 的部署和池子查询方法](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-arbitrum-deployments)、[Circle 的 USDC 部署清单](https://developers.circle.com/stablecoins/usdc-contract-addresses)、[Arbitrum 区块时间戳](https://docs.arbitrum.io/time)。在区块 528752888，要恰好买入 0.1 WETH，池子的报价为 167.817412 USDC。
+- **Checked:** 2026-11-30
+
+### PF-191
+
+在 Arbitrum One 上，调用 `ArbGasInfo.getPricesInWei()`（地址为 `0x000000000000000000000000000000000000006c`），第二个返回值是发布数据的单价，单位为 wei，按压缩后的字节数计费。对排序器接收的普通交易，Nitro 按交易序列化并压缩后的字节数计算发布费用。它将以 wei 计的费用除以实际支付的 gas 单价，向下取整，换算为整数单位的 L2 gas。如果模型假定优先费为零，除数就是该区块的基础费率。
+
+- **Source:** [ArbGasInfo 返回的价格元组](https://github.com/OffchainLabs/nitro/blob/consensus-v61/precompiles/ArbGasInfo.go#L23-L60)、[Nitro 的数据发布费用](https://github.com/OffchainLabs/nitro/blob/consensus-v61/arbos/l1pricing/l1pricing.go#L486-L517)、[Nitro 的数据发布 gas 计算方法](https://github.com/OffchainLabs/nitro/blob/consensus-v61/arbos/tx_processor.go#L449-L518)。在 Arbitrum One 区块 528752888，预编译合约返回的价格为压缩后每字节 19,674,592 wei。该区块的基础费率为每单位 gas 20,052,000 wei。
 - **Checked:** 2026-11-30
