@@ -1,5 +1,5 @@
 import { copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, posix, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { unescape as decodePath } from 'node:querystring';
 import { pathToFileURL } from 'node:url';
 import GithubSlugger from 'github-slugger';
@@ -18,18 +18,20 @@ const figureTheme = ['paper.css', 'figure.css']
   .map((name) => readFileSync(new URL('../src/styles/' + name, import.meta.url), 'utf8')).join('\n');
 const stat = (path) => lstatSync(path, { throwIfNoEntry: false });
 
-function pageLink(from, to) {
-  // Both locales have the same route depth, including English fallback pages.
-  return (posix.relative(from, to) || '.') + '/';
+function pageLink(route, chinese) {
+  return siteUrl.pathname + (chinese ? 'zh-cn/' : '') + (route && route + '/');
 }
 
-function factFragment(hash) {
-  const id = /^#(pf-\d+)(?:$|-)/i.exec(hash);
-  return id ? '#' + id[1].toLowerCase() : hash;
+function factsLink(hash, chinese, missingFacts, { search = '', local = false } = {}) {
+  const id = /^#(pf-\d+)(?:$|-)/i.exec(hash)?.[1].toUpperCase();
+  const useEnglish = chinese && missingFacts.has(id);
+  const page = local && !useEnglish ? '' : pageLink(factsRoute, chinese && !useEnglish);
+  return page + search + (id ? '#' + id.toLowerCase() : hash);
 }
 
-function resolveLink(url, source, route, references) {
-  if (url.startsWith('#') && route === factsRoute) return factFragment(url);
+function resolveLink(url, source, route, { references, missingFacts }) {
+  const chinese = source.endsWith('.zh.md');
+  if (url.startsWith('#') && route === factsRoute) return factsLink(url, chinese, missingFacts, { local: true });
   if (!url || /^(?:[/#?]|[a-z][a-z\d+.-]*:)/i.test(url)) return url;
 
   const target = new URL(url, 'https://repository.invalid/' + source);
@@ -43,13 +45,13 @@ function resolveLink(url, source, route, references) {
   else if (!path || path === 'README.md') targetRoute = '';
 
   if (targetRoute !== undefined) {
-    let href = pageLink(route, targetRoute);
-    // An explicit link to the translation, or back to the same page's original.
-    if (path.endsWith('.zh.md') || (reference && !reference.en)) href = siteUrl.pathname + 'zh-cn/' + targetRoute + '/';
-    else if (source.endsWith('.zh.md') && route === targetRoute && path.endsWith('.md')) {
-      href = siteUrl.pathname + targetRoute + '/';
+    // Starlight also serves English sources at Chinese URLs. Pin links to the source language.
+    const original = route === targetRoute && path.endsWith('.md');
+    const targetChinese = path.endsWith('.zh.md') || (reference && !reference.en) || (chinese && !original);
+    if (targetRoute === factsRoute) {
+      return factsLink(target.hash, targetChinese, missingFacts, { search: target.search });
     }
-    return href + target.search + (targetRoute === factsRoute ? factFragment(target.hash) : target.hash);
+    return pageLink(targetRoute, targetChinese) + target.search + target.hash;
   }
 
   const figure = /^lessons\/([^/]+)\/figures\/(.+)$/.exec(path);
@@ -85,9 +87,11 @@ function factLinks(node, factUrl) {
   const parts = [];
   let start = 0;
   for (const match of node.value.matchAll(/\bPF-\d+\b/g)) {
-    if (start < match.index) parts.push({ type: node.type, value: node.value.slice(start, match.index) });
     const id = match[0];
-    parts.push({ type: 'link', url: factUrl(id), children: [{ type: node.type, value: id }] });
+    const url = factUrl(id);
+    if (!url) continue;
+    if (start < match.index) parts.push({ type: node.type, value: node.value.slice(start, match.index) });
+    parts.push({ type: 'link', url, children: [{ type: node.type, value: id }] });
     start = match.index + id.length;
   }
   if (start === 0) return [node];
@@ -95,12 +99,50 @@ function factLinks(node, factUrl) {
   return parts;
 }
 
-function rewriteMarkdown(tree, source, route, references) {
+function linkFactProse(node, factUrl) {
+  if (!node.children || ['heading', 'link', 'linkReference'].includes(node.type)) return;
+  // Inline HTML can enclose Markdown text between separate opening and closing tags.
+  let literalDepth = 0;
+  node.children = node.children.flatMap((child) => {
+    if (child.type === 'html') {
+      const tag = /^<(\/?)(?:a|pre|code)\b(?:[^<>"']|"[^"]*"|'[^']*')*>$/i.exec(child.value);
+      if (tag) literalDepth = Math.max(0, literalDepth + (tag[1] ? -1 : 1));
+    } else if (!literalDepth) {
+      if (child.type === 'text') return factLinks(child, factUrl);
+      linkFactProse(child, factUrl);
+    }
+    return [child];
+  });
+}
+
+function rewriteMarkdown(tree, source, route, catalog) {
   const isLesson = route.startsWith('lessons/');
-  const resolveUrl = (url) => resolveLink(url, source, route, references);
-  const factUrl = (id) => pageLink(route, factsRoute) + '#' + id.toLowerCase();
+  const resolveUrl = (url) => resolveLink(url, source, route, catalog);
+  const chinese = source.endsWith('.zh.md');
+  const chineseFacts = chinese || catalog.references.get('protocol-facts')?.en === false;
+  const factUrl = (id) => factsLink('#' + id, chineseFacts, catalog.missingFacts);
+  const definitions = new Map();
+  function indexDefinitions(node) {
+    if (node.type === 'definition' && !definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
+    node.children?.forEach(indexDefinitions);
+  }
+  if (isLesson) indexDefinitions(tree);
+  if (route === factsRoute) {
+    linkFactProse(tree, (id) => catalog.sections.has(id) || (chinese && catalog.translated.has(id))
+      ? '#' + id.toLowerCase() : undefined);
+  }
+
+  function citationTarget(authoredUrl) {
+    // Resolve the document first: two IDs in the same citation can need different languages.
+    const href = resolveUrl((authoredUrl ?? '').split('#')[0]);
+    const path = href.split('?')[0];
+    const targetChinese = path === pageLink(factsRoute, true);
+    if (!targetChinese && path !== pageLink(factsRoute, false)) return factUrl;
+    return (id) => factsLink('#' + id, targetChinese, catalog.missingFacts, { search: href.slice(path.length) });
+  }
 
   function rewrite(node) {
+    const authoredUrl = node.url;
     if ('url' in node) node.url = resolveUrl(node.url);
     if (node.type === 'html') node.value = rewriteHtml(node.value, resolveUrl);
     if (node.type === 'link' || node.type === 'linkReference') {
@@ -109,12 +151,11 @@ function rewriteMarkdown(tree, source, route, references) {
         if (child.type === 'image') child.url = resolveUrl(child.url);
       }
       const label = toString(node, { includeImageAlt: false });
-      if (isLesson && /^PF-\d+$/.test(label)) {
-        return [{ type: 'link', url: factUrl(label), children: node.children }];
-      }
       if (isLesson && /\bPF-\d+\b/.test(label)) {
+        const labelUrl = citationTarget(authoredUrl ?? definitions.get(node.identifier));
+        if (/^PF-\d+$/.test(label)) return [{ type: 'link', url: labelUrl(label), children: node.children }];
         // Split grouped citations without nesting one link inside another.
-        const parts = factLinks({ type: 'text', value: label }, factUrl);
+        const parts = factLinks({ type: 'text', value: label }, labelUrl);
         return parts.map((part) => part.type === 'link' ? part : { ...node, children: [part] });
       }
       return [node];
@@ -137,7 +178,7 @@ function factSections(tree, fragments = new Set()) {
   let section = { title: 'Ethereum mainnet', fragment: 'ethereum-mainnet' };
   for (const node of tree.children) {
     if (node.type !== 'heading' || node.depth === 1) continue;
-    const title = toString(node, { includeHtml: false });
+    const title = toString(node, { includeHtml: false }).trim();
     const id = node.depth === 3 && /^PF-\d+\b/.exec(title);
     if (id) {
       sections.set(id[0], section);
@@ -204,9 +245,9 @@ function runNeeds(tree, files) {
   return needs;
 }
 
-function publishPage(root, source, route, order, references, { sections, files } = {}) {
+function publishPage(root, source, route, order, catalog, files) {
   const tree = markdown.parse(readFileSync(join(root, source), 'utf8'));
-  const details = route.startsWith('lessons/') && lessonDetails(tree, sections);
+  const details = route.startsWith('lessons/') && lessonDetails(tree, files && catalog.sections);
   const needs = files && runNeeds(tree, files);
   const index = tree.children.findIndex((node) => node.type === 'heading' && node.depth === 1);
   if (index < 0) throw new Error(source + ' needs an H1 for its page title.');
@@ -215,11 +256,17 @@ function publishPage(root, source, route, order, references, { sections, files }
   const intro = tree.children.slice(index).find((node) => node.type === 'paragraph');
   const summary = intro ? toString(intro).replace(/\s+/g, ' ').trim() : '';
   const locale = source.endsWith('.zh.md') ? 'zh-cn' : '';
-  if (locale && route === factsRoute) addSectionAliases(tree, sections);
+  if (locale && route === factsRoute) {
+    addSectionAliases(tree, catalog.sections);
+    if (catalog.missingFacts.size) {
+      const entries = Array.from(catalog.missingFacts, (id) => '- [' + id + '](#' + id.toLowerCase() + ')');
+      tree.children.push(...markdown.parse('## 仅有英文的条目\n\n' + entries.join('\n')).children);
+    }
+  }
   const slug = route.slice('reference/'.length);
   const reference = route.startsWith('reference/') && Object.hasOwn(referenceMetadata, slug) && referenceMetadata[slug];
   const description = reference ? reference[locale ? 'zh' : 'en'][1] : shortDescription(summary || title, locale || 'en');
-  rewriteMarkdown(tree, source, route, references);
+  rewriteMarkdown(tree, source, route, catalog);
   const frontmatter = [
     '---',
     'title: ' + JSON.stringify(title),
@@ -302,9 +349,14 @@ export function sync(root = resolve(import.meta.dirname, '../..')) {
 
   const course = { lessons: [], references: [] };
   const references = discoverReferences(root);
-  const factsFile = join(root, 'docs/protocol-facts.md');
-  const sections = stat(factsFile)?.isFile()
-    ? factSections(markdown.parse(readFileSync(factsFile, 'utf8'))) : new Map();
+  function readFactSections(filename) {
+    const path = join(root, 'docs', filename);
+    return stat(path)?.isFile() ? factSections(markdown.parse(readFileSync(path, 'utf8'))) : new Map();
+  }
+  const sections = readFactSections('protocol-facts.md');
+  const translated = readFactSections('protocol-facts.zh.md');
+  const missingFacts = new Set([...sections.keys()].filter((id) => !translated.has(id)));
+  const catalog = { references, sections, translated, missingFacts };
   const directories = readdirSync(join(root, 'lessons'), { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && /^\d{2,}-.+/.test(entry.name))
     .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
@@ -314,9 +366,9 @@ export function sync(root = resolve(import.meta.dirname, '../..')) {
     const files = readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name);
     if (!files.includes('README.md')) continue;
     const number = slug.split('-')[0];
-    const { needs, group, ...en } = publishPage(root, route + '/README.md', route, Number(number), references, { sections, files });
+    const { needs, group, ...en } = publishPage(root, route + '/README.md', route, Number(number), catalog, files);
     const lesson = { slug, number, group, needs, en };
-    if (files.includes('README.zh.md')) lesson.zh = publishPage(root, route + '/README.zh.md', route, Number(number), references);
+    if (files.includes('README.zh.md')) lesson.zh = publishPage(root, route + '/README.zh.md', route, Number(number), catalog);
     course.lessons.push(lesson);
     copyFigures(join(dir, 'figures'), join(figures, slug));
   }
@@ -325,7 +377,7 @@ export function sync(root = resolve(import.meta.dirname, '../..')) {
     for (const [locale, suffix, exists] of [['en', '.md', en], ['zh', '.zh.md', zh]]) {
       if (!exists) continue;
       const source = 'docs/' + name + suffix;
-      const { title } = publishPage(root, source, 'reference/' + slug, course.references.length, references, { sections });
+      const { title } = publishPage(root, source, 'reference/' + slug, course.references.length, catalog);
       reference[locale] = { title };
     }
     course.references.push(reference);

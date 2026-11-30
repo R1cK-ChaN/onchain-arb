@@ -7,32 +7,11 @@ function link(fragment, label) {
   };
 }
 
-function linkCitations(node, factIds) {
-  if (!node.children || ['a', 'pre', 'code'].includes(node.tagName) || /^h[1-6]$/.test(node.tagName)) return;
-  // Inline HTML tags are still separate raw nodes at this stage of the Markdown pipeline.
-  let literalDepth = 0;
-  node.children = node.children.flatMap((child) => {
-    if (child.type === 'raw') {
-      const tag = /^<(\/?)(?:a|pre|code)\b(?:[^<>"']|"[^"]*"|'[^']*')*>$/i.exec(child.value);
-      if (tag) literalDepth = Math.max(0, literalDepth + (tag[1] ? -1 : 1));
-      return [child];
-    }
-    if (literalDepth) return [child];
-    if (child.type !== 'text') {
-      linkCitations(child, factIds);
-      return [child];
-    }
-    return child.value.split(/(\bPF-\d+\b)/g).filter(Boolean).map((part) =>
-      factIds.has(part) ? link(part.toLowerCase(), part) : { type: 'text', value: part });
-  });
-}
-
 export function factHeadingIds() {
   return (tree, file) => {
     const path = file.path?.replaceAll('\\', '/');
     if (!path?.endsWith('/reference/protocol-facts.md')) return;
     const chinese = path.includes('/zh-cn/');
-    const factIds = new Set();
 
     let hasSection = false;
     for (const heading of [...tree.children]) {
@@ -48,12 +27,10 @@ export function factHeadingIds() {
         hasSection = true;
       }
       heading.properties.id = match[0].toLowerCase();
-      factIds.add(match[0]);
     }
 
     const sections = tree.children.filter((node) => node.tagName === 'h2');
     if (!sections.length) return;
-    linkCitations(tree, factIds);
     // Use the same fragments as Astro's outline, including duplicate or translated titles.
     rehypeHeadingIds()(tree, file);
     tree.children.splice(tree.children.indexOf(sections[0]), 0, {

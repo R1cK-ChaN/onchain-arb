@@ -11,7 +11,7 @@ import { proseTokens } from './prose-tokens.mjs';
 import { scrollableTables } from './scrollable-tables.mjs';
 import { sync } from './sync.mjs';
 
-test('discover content, localize routes and prune removed source files', (t) => {
+function courseFixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'course-sync-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   function store(path, body) {
@@ -19,6 +19,17 @@ test('discover content, localize routes and prune removed source files', (t) => 
     writeFileSync(join(root, path), body);
   }
   const read = (path) => readFileSync(join(root, path), 'utf8');
+  return { root, store, read };
+}
+
+function linkTargets(markdown, page) {
+  const base = new URL(page, siteUrl);
+  return Array.from(markdown.matchAll(/\[[^\]]+\]\(([^)]+)\)/g), ([, href]) =>
+    new URL(href, base).href.replace(siteUrl.href, ''));
+}
+
+test('discover content, localize routes and prune removed source files', (t) => {
+  const { root, store, read } = courseFixture(t);
   const content = 'site/src/content/docs/';
   const source = 'lessons/15-sample/';
   const figure = 'figures/plot 1.svg';
@@ -49,7 +60,7 @@ test('discover content, localize routes and prune removed source files', (t) => 
   store(source + 'foundry.toml', '');
   store(source + figure, '<svg><text fill="currentColor">Sample</text></svg>');
   store('lessons/16-next/README.md', '# Next\n\nSecond.\n\n## Run it');
-  store('docs/protocol-facts.md', '# Facts\n\n[Jump](#pf-7-adjustment)\n\n### PF-7 — Adjustment');
+  store('docs/protocol-facts.md', '# Facts\n\n[Jump](#pf-7-adjustment)\n\n### PF-7 — Adjustment\n\n### PF-8\n\n### PF-9\n\n### PF-10');
   store('docs/literature.zh.md', '# 文献');
   store(content + 'index.mdx', 'landing');
   store(content + 'zh-cn/index.mdx', 'landing');
@@ -69,9 +80,11 @@ test('discover content, localize routes and prune removed source files', (t) => 
   assert.deepEqual(JSON.parse(read('site/src/generated/course.json')), course);
   assert.ok(read(content + 'reference/protocol-facts.md').includes('[Jump](#pf-7)'));
   const en = read(content + 'lessons/15-sample.md');
-  for (const id of [7, 8, 9, 10]) assert.ok(en.includes('[PF-' + id + '](../../reference/protocol-facts/#pf-' + id + ')'));
-  assert.ok(en.includes('[Next](../16-next/#run-it)'));
-  assert.ok(en.includes('[Facts](../../reference/protocol-facts/#pf-7)'));
+  for (const id of [7, 8, 9, 10]) {
+    assert.ok(en.includes('[PF-' + id + '](' + siteUrl.pathname + 'reference/protocol-facts/#pf-' + id + ')'));
+  }
+  assert.ok(en.includes('[Next](' + siteUrl.pathname + 'lessons/16-next/#run-it)'));
+  assert.ok(en.includes('[Facts](' + siteUrl.pathname + 'reference/protocol-facts/#pf-7)'));
   assert.ok(en.includes(repoUrl + '/edit/main/' + source + 'README.md'));
   for (const file of ['sample.py', 'foundry.toml', 'test/Fork.t.sol#L3']) {
     assert.ok(en.includes(repoUrl + '/blob/main/' + source + file));
@@ -86,7 +99,7 @@ test('discover content, localize routes and prune removed source files', (t) => 
   assert.ok(en.includes('echo PF-7\n'));
   const zh = read(content + 'zh-cn/lessons/15-sample.md');
   assert.ok(zh.includes('/edit/main/' + source + 'README.zh.md'));
-  assert.ok(zh.includes('[下一课](../16-next/)'));
+  assert.ok(zh.includes('[下一课](' + siteUrl.pathname + 'zh-cn/lessons/16-next/)'));
   assert.ok(zh.includes('[英文原文](' + siteUrl.pathname + 'lessons/15-sample/)'));
   assert.ok(existsSync(join(root, content, 'zh-cn/reference/literature.md')));
   assert.equal(existsSync(join(root, content, 'zh-cn/lessons/16-next.md')), false);
@@ -102,8 +115,8 @@ test('discover content, localize routes and prune removed source files', (t) => 
   const corrections = updated.references.find(({ slug }) => slug === 'corrections');
   assert.equal(referenceLabel(corrections, false), 'Corrections log');
   assert.equal(referenceLabel(corrections, true), '勘误记录');
-  assert.match(read(content + 'reference/corrections.md'), /\[notes\]\(\.\.\/field-notes-100\/\)/);
-  assert.match(read(content + 'zh-cn/reference/corrections.md'), /\[协议事实\]\(\.\.\/protocol-facts\/\)/);
+  assert.ok(read(content + 'reference/corrections.md').includes('[notes](' + siteUrl.pathname + 'reference/field-notes-100/)'));
+  assert.ok(read(content + 'zh-cn/reference/corrections.md').includes('[协议事实](' + siteUrl.pathname + 'zh-cn/reference/protocol-facts/)'));
   assert.match(read(content + 'zh-cn/reference/protocol-facts.md'), /title: "协议事实"/);
 
   rmSync(join(root, source + 'README.zh.md'));
@@ -114,6 +127,76 @@ test('discover content, localize routes and prune removed source files', (t) => 
   assert.equal(existsSync(join(root, content, 'zh-cn/reference/literature.md')), false);
   assert.equal(existsSync(join(root, 'site/public/figures/15-sample/plot 1.svg')), false);
   for (const home of ['index.mdx', 'zh-cn/index.mdx']) assert.equal(read(content + home), 'landing');
+});
+
+test('English fallback articles link to the English lesson section from either locale', (t) => {
+  const { root, store, read } = courseFixture(t);
+  store('lessons/01-source/README.md', '# Source\n\n[Method](../02-target/#what-it-does)');
+  store('lessons/02-target/README.md', '# Target\n\n## What it does');
+  store('lessons/02-target/README.zh.md', '# 目标\n\n## 实验步骤');
+  store('docs/notes.md', '# Notes\n\n[Method](../lessons/02-target/README.md#what-it-does)');
+  sync(root);
+  for (const page of ['lessons/01-source', 'reference/notes']) {
+    const body = read('site/src/content/docs/' + page + '.md');
+    for (const locale of ['', 'zh-cn/']) {
+      assert.deepEqual(linkTargets(body, locale + page + '/'), ['lessons/02-target/#what-it-does']);
+    }
+  }
+});
+
+test('Chinese protocol fact links and the missing entry list follow the translated headings', (t) => {
+  const { root, store, read } = courseFixture(t);
+  const lesson = 'lessons/01-example';
+  const facts = 'reference/protocol-facts/';
+  store(lesson + '/README.md', [
+    '# Example', '[PF-3](../../docs/protocol-facts.zh.md#pf-3) and [PF-7, PF-3][translation].',
+    '[translation]: ../../docs/protocol-facts.zh.md#pf-7',
+  ].join('\n\n'));
+  store(lesson + '/README.zh.md',
+    '# 示例\n\nPF-3、PF-7 和[来源](../../docs/protocol-facts.md#pf-7-value)。');
+  store('docs/protocol-facts.md', '# Facts\n\n### PF-3 — Unit\n\n### PF-7 — Value\n\n### PF-9 — Limit');
+  const translated = '# 事实\n\n### PF-3 — 单位\n\n参阅PF-7和[依据](#pf-7-value)。';
+  store('docs/protocol-facts.zh.md', translated);
+
+  const lessonLinks = () => linkTargets(read('site/src/content/docs/zh-cn/' + lesson + '.md'), 'zh-cn/' + lesson + '/');
+  const factsPath = 'site/src/content/docs/zh-cn/reference/protocol-facts.md';
+  function checkFacts(proseTarget, missing) {
+    const lines = read(factsPath).split('\n');
+    const paragraph = lines.find((line) => line.startsWith('参阅'));
+    assert.deepEqual(linkTargets(paragraph, 'zh-cn/' + facts), [proseTarget, proseTarget]);
+    const list = lines.filter((line) => /^\s*[-*+]\s/.test(line)).join('\n');
+    assert.deepEqual(linkTargets(list, 'zh-cn/' + facts).sort(), missing);
+  }
+  sync(root);
+  const english = read('site/src/content/docs/' + lesson + '.md');
+  assert.deepEqual(linkTargets(english, lesson + '/'), ['zh-cn/' + facts + '#pf-3', facts + '#pf-7', 'zh-cn/' + facts + '#pf-3']);
+  assert.deepEqual(lessonLinks(), ['zh-cn/' + facts + '#pf-3', facts + '#pf-7', facts + '#pf-7']);
+  checkFacts(facts + '#pf-7', [facts + '#pf-7', facts + '#pf-9']);
+
+  store('docs/protocol-facts.zh.md', translated + '\n\n### PF-7 — 数值\n\n### PF-9 — 限额');
+  sync(root);
+  assert.deepEqual(lessonLinks(), ['pf-3', 'pf-7', 'pf-7'].map((id) => 'zh-cn/' + facts + '#' + id));
+  checkFacts('zh-cn/' + facts + '#pf-7', []);
+});
+
+test('link known fact citations in prose and preserve authored links and code', (t) => {
+  const { root, store, read } = courseFixture(t);
+  mkdirSync(join(root, 'lessons'));
+  store('docs/protocol-facts.md', [
+    '# Facts', '### PF-4 — First', 'See also PF-7, **PF-4** and PF-999.',
+    '[PF-7](https://example.org/) and `PF-4`.', '~~~\nPF-7\n~~~',
+    '<a href="https://example.org/">PF-7</a> <code>PF-4</code>. See PF-7.',
+    '### PF-7 — Second',
+  ].join('\n\n'));
+  store('docs/glossary.md', '# Glossary\n\nSee also PF-7.');
+  sync(root);
+  const body = read('site/src/content/docs/reference/protocol-facts.md');
+  assert.ok(body.includes('See also [PF-7](#pf-7), **[PF-4](#pf-4)** and PF-999.'));
+  assert.ok(body.includes('[PF-7](https://example.org/) and `PF-4`.'));
+  assert.match(body, /(?:```|~~~)\nPF-7\n(?:```|~~~)/);
+  assert.ok(body.includes('<a href="https://example.org/">PF-7</a> <code>PF-4</code>. See [PF-7](#pf-7).'));
+  assert.ok(body.includes('### PF-7 — Second'));
+  assert.ok(read('site/src/content/docs/reference/glossary.md').includes('\nSee also PF-7.\n'));
 });
 
 test('Astro uses the permanent fact ID for the heading and its table of contents', async () => {
