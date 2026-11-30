@@ -169,6 +169,11 @@ fee thresholds, run lengths and gas across Base upgrades. Run
 `python3 -B "$L/figures.py"` to redraw both published figures. The script
 includes the plot values, so this also works without cached samples.
 
+The published files and the local cache omit JSON-RPC response IDs and HTTP
+headers. Neither can show whether the November 30 run received a reply with
+the wrong ID or a 429 with a date in `Retry-After`. A retry changes the wait
+between requests. Each pool read still uses the selected block hash.
+
 With the default window cached, replay the original contract replies and
 check the figures against the samples.
 

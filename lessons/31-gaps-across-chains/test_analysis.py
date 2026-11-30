@@ -46,20 +46,20 @@ class GapArithmeticTest(unittest.TestCase):
         # Positions [-2500, -2000) and [0, 500) each have liquidity 10**24.
         # At tick 0, token0 in reaches -2000 before it can spend any input.
         q96 = 2**96
-        root_minus_20 = 79148977909814923576066331265
+        other_root = 99 * q96 // 100
         root_minus_2000 = 71688964425171947676218820835
         fees = Fraction(1999, 2000) ** 2
-        expected = (Fraction(root_minus_20**2, q96**2) * fees - 1) * 10_000
+        expected = (Fraction(other_root**2, q96**2) * fees - 1) * 10_000
         for weth_first in (True, False):
             with self.subTest(weth_first=weth_first):
                 edge = market(q96, weth_first, 500, 110, 90, 0)
-                other = market(root_minus_20, weth_first, 500, 105, 95, 0)
+                other = market(other_root, weth_first, 500, 105, 95, 0)
                 field = "sell_sqrt_price_x96" if weth_first else "buy_sqrt_price_x96"
                 edge[field] = root_minus_2000
                 point = compare({"edge": edge, "other": other}, "edge", "other")
-                self.assertEqual(point.net_bps, expected)  # -29.956541 bp
+                self.assertEqual(point.net_bps, expected)  # -208.798550 bp
                 self.assertEqual(point.spot_buy, "edge" if weth_first else "other")
-                self.assertGreater(point.raw_bps, 20)  # Stored-price spread.
+                self.assertEqual(point.raw_bps, (Fraction(q96**2, other_root**2) - 1) * 10_000)
 
     def test_choose_finite_trade_by_quotes_and_mark_gas_locally(self):
         # Synthetic depth and integer quotes make the opposite finite route

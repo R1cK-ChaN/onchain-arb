@@ -10,7 +10,8 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
@@ -81,6 +82,18 @@ def save(path, value):
     os.replace(f.name, path)
 
 
+def retry_after_seconds(header):
+    if header.isdecimal():
+        return int(header)
+    try:
+        retry_at = parsedate_to_datetime(header)
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=timezone.utc)
+        return retry_at.timestamp() - time.time()
+    except (ValueError, TypeError, OverflowError):
+        return 0
+
+
 class Chain:
     def __init__(self, chain, offline):
         self.chain = chain
@@ -91,7 +104,8 @@ class Chain:
     def rpc(self, method, params):
         if self.offline:
             raise RuntimeError(f"{self.chain}: missing cached data for {method} in offline mode")
-        body = json.dumps(dict(jsonrpc="2.0", id=1, method=method, params=params)).encode()
+        request_id = 1
+        body = json.dumps(dict(jsonrpc="2.0", id=request_id, method=method, params=params)).encode()
         req = urllib.request.Request(self.url, body, {"Content-Type": "application/json",
                                                     "User-Agent": "onchain-arb-lesson31/1"})
         for attempt in range(6):
@@ -101,6 +115,9 @@ class Chain:
                 with urllib.request.urlopen(req, timeout=25) as response:
                     reply = json.load(response)
                 if "error" not in reply:
+                    reply_id = reply.get("id")
+                    if type(reply_id) is not int or reply_id != request_id:
+                        raise ValueError(f"{self.chain}: {method} response ID differs from request")
                     if reply["result"] is None:
                         raise ValueError(f"{self.chain}: {method} returned no data")
                     return reply["result"]
@@ -115,8 +132,7 @@ class Chain:
                 if exc.code not in (429, 502, 503, 504):
                     raise RuntimeError(f"{self.chain}: {method} returned HTTP {exc.code}") from exc
                 retry_after = exc.headers.get("Retry-After", "")
-                if retry_after.isdigit():
-                    delay = max(delay, int(retry_after))
+                delay = max(delay, retry_after_seconds(retry_after))
             except (urllib.error.URLError, TimeoutError, ConnectionError):
                 if attempt == 5:
                     raise
