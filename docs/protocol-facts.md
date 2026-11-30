@@ -1710,17 +1710,20 @@ See also PF-64.
 
 In July 2025 Base introduced Flashblocks on mainnet. The builder streamed
 preconfirmations every 200 milliseconds within a two-second block. Denim
-replaced Flashblocks on November 5, 2026. Each 200-millisecond step is
-now a canonical L2 block with its own hash, receipts and state root.
+replaced Flashblocks on November 5, 2026 at 18:00 UTC. Each 200-millisecond
+step is now a canonical L2 block with its own hash, receipts and state root.
 The ordinary block timestamp has whole-second resolution. The optional
-`timestampMs` gives milliseconds. In post-Denim blocks the first two
-transactions carry L1 information and the BaseTime update, respectively.
+`timestampMs` gives the full timestamp in milliseconds. Historical RPC
+responses omit it when the block body or BaseTime metadata is unavailable.
+The whole-second field alone cannot recover the subsecond part after activation.
+In post-Denim blocks the first two transactions carry L1 information and
+the BaseTime update, respectively.
 Both are protocol deposits.
 
 - **Source:** [Base's Flashblocks launch retrospective](https://www.base.org/blog/flashblocks-deep-dive),
   [Denim mainnet activation](https://docs.base.org/upgrades/denim/overview),
   [Denim block format and RPC timestamps](https://docs.base.org/upgrades/denim/200ms-blocks).
-- **Checked:** 2026-11-30
+- **Checked:** 2026-11-30. Confirmed the activation time and when historical RPC responses omit `timestampMs`.
 
 ### PF-67
 
