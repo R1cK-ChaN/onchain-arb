@@ -1,52 +1,52 @@
-from decimal import Decimal
+"""Draw the published position counts without the historical RPC cache."""
+
 from pathlib import Path
 
 
-# README.md, "Observed". Signed WETH wei for the position at block 20,002,064.
-FEES = 1_977_527_639_406_383
-PRINCIPAL_CHANGE = -5_863_647_722_156_420
-FULL_TX_GAS = -37_112_840_890_965_647
-DIRECT_ETH = 0
+# Individually charged positions in blocks 20,000,000–20,002,047.
+# Each row gives the counts with a negative and a positive WETH remainder.
+OUTCOMES = (
+    ("LP transactions with a same-pool swap", 48, 27),
+    ("LP transactions without a same-pool swap", 14, 7),
+)
 
 
 def position_outcomes():
-    remainder = FEES + PRINCIPAL_CHANGE + FULL_TX_GAS + DIRECT_ETH
-    rows = (
-        ("Collected fees", FEES),
-        ("Principal change", PRINCIPAL_CHANGE),
-        ("Full transaction gas", FULL_TX_GAS),
-        ("Direct ETH payment", DIRECT_ETH),
-        ("Remainder", remainder),
-    )
-    parts = ['''<svg xmlns="http://www.w3.org/2000/svg" width="540" height="266" viewBox="0 0 540 266"
+    title = "Position remainders after full transaction costs"
+    parts = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="500" height="267" viewBox="0 0 500 267"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="16">
-  <title id="title">PEW/WETH position account</title>
-  <desc id="desc">Block 20,002,064. The marked principal decline exceeded the fees collected.
-  Charging all gas for the two transactions left a negative remainder. Both also contained swaps.</desc>
+  <title id="title">{title}</title>
+  <desc id="desc">In blocks 20,000,000–20,002,047, 48 positions had negative remainders and 27 had positive
+  remainders when an LP transaction also swapped in the pool. Without such a swap the counts were 14 and 7.
+  Six other positions shared receipts in three pairs. One pair had a negative remainder and two were positive.</desc>
   <style>
-    :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
+    :root {{ color-scheme: light dark; color: CanvasText; background-color: Canvas; }}
   </style>
-  <text x="12" y="28" font-size="22" font-weight="bold">PEW/WETH position account</text>
-  <text x="12" y="52">Block 20,002,064 · WETH</text>''']
+  <text x="12" y="27" font-size="21" font-weight="bold">{title}</text>
+  <text x="12" y="51">Ethereum blocks 20,000,000–20,002,047</text>
+  <text x="260" y="82" text-anchor="end" font-weight="bold">Negative</text>
+  <text x="280" y="82" font-weight="bold">Positive</text>"""]
 
-    zero = 385
-    scale = 4500  # pixels per WETH
-    parts.append(f'  <path d="M{zero} 69V232" stroke="currentColor"/>')
-    for index, (label, amount) in enumerate(rows):
-        y = 87 + 32 * index
-        width = abs(amount) * scale // 10**18
-        x = zero - width if amount < 0 else zero
-        color = "#b46e37" if amount < 0 else "#168579"
-        display = format(Decimal(amount).scaleb(-18), "+.6f").replace("-", "−") if amount else "0"
-        parts.append(f'  <text x="12" y="{y + 5}">{label}</text>')
-        parts.append(f'  <rect x="{x}" y="{y - 6}" width="{width}" height="12" fill="{color}"/>')
-        parts.append(f'  <text x="528" y="{y + 5}" text-anchor="end">{display}</text>')
+    origin = 270
+    scale = 4  # pixels per position
+    for index, (label, negative, positive) in enumerate(OUTCOMES):
+        y = 117 + index * 55
+        left = origin - negative * scale
+        right = origin + positive * scale
+        parts.extend((
+            f'  <text x="12" y="{y - 10}">{label} ({negative + positive} positions)</text>',
+            f'  <rect x="{left}" y="{y}" width="{negative * scale}" height="13" fill="#b46e37"/>',
+            f'  <rect x="{origin}" y="{y}" width="{positive * scale}" height="13" fill="#168579"/>',
+            f'  <path d="M{origin} {y - 3}v19" stroke="currentColor"/>',
+            f'  <text x="{left - 7}" y="{y + 12}" text-anchor="end">{negative}</text>',
+            f'  <text x="{right + 7}" y="{y + 12}">{positive}</text>',
+        ))
 
-    parts.append(f'  <path d="M{zero - 180} 232h180" stroke="currentColor"/>')
-    for x, tick in [(zero - 180, "−0.04"), (zero - 90, "−0.02"), (zero, "0")]:
-        parts.append(f'  <path d="M{x} 232v4" stroke="currentColor"/>')
-        parts.append(f'  <text x="{x}" y="255" text-anchor="middle">{tick}</text>')
-    parts.append("</svg>")
+    parts.extend((
+        '  <text x="12" y="222">Six other positions shared receipts in three pairs.</text>',
+        '  <text x="12" y="246">One pair had a negative remainder and two were positive.</text>',
+        '</svg>',
+    ))
     return "\n".join(parts) + "\n"
 
 
