@@ -766,6 +766,8 @@ events need not be in that block.
   A public Polygon `eth_getLogs` read for market 7295971 returned `[0, 1]`
   at block 97914763, 2026-11-25 03:33:34 UTC. The transaction named in its
   UMA lifecycle row contained condition preparation at block 97847423.
+- **Checked:** 2026-11-30
+
 ### PF-101
 
 For prediction markets resolved through UMA, a proposal opens a challenge

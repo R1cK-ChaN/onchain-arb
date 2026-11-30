@@ -27,6 +27,7 @@ to a live network. See [AGENTS.md](AGENTS.md) for the rules.
 | 18 | [Do outcome prices sit at the edge of their fee band?](lessons/18-fee-band-by-category/) | Python 3 | ready |
 | 20 | [When the YES and NO books disagree](lessons/20-mirror-exceptions/) | Python 3 | ready |
 | 24 | [Buying a near-certain Polymarket outcome](lessons/24-near-certain-prices/) | Python 3 | ready |
+| 25 | [The same event on two venues](lessons/25-same-event-two-venues/) | Python 3 | ready |
 | 27 | [Paying the builder from profit](lessons/27-paying-the-builder-from-profit/) | Python 3, Foundry | ready |
 | 28 | [The gas of a round trip](lessons/28-gas-of-a-round-trip/) | Python 3, Foundry | ready |
 
