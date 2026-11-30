@@ -23,7 +23,7 @@ DATA = Path(__file__).resolve().parent / "data"
 WINDOWS = {
     "2026-11-30": (528690975, 528801271, 9),
     "2026-09-22": (507605739, 507945587, 24),
-    "2026-03-01": (437024755, 437054250, 2),
+    "2026-03-01": (437024755, 437054251, 2),
     "2026-01-18": (422470807, 422816395, 24),
 }
 CHUNK = 10000
@@ -65,7 +65,7 @@ class Settings:
     duration: int
     reserve: int
     min_reserve: int
-    last_resolved: int
+    resolved_rounds: tuple[int, int]
 
 
 def decode_settings(encoded):
@@ -90,7 +90,7 @@ def decode_settings(encoded):
     if token != int(WETH, 16) or decimals != 18 or timing[1] == 0:
         raise ValueError("unexpected bidding token, decimals or round duration")
     offset = int.from_bytes(timing[0].to_bytes(32, "big"), "big", signed=True)
-    return Settings(offset, timing[1], reserve, minimum, resolved[1])
+    return Settings(offset, timing[1], reserve, minimum, (resolved[1], resolved[3]))
 
 
 def rpc(method, params, url=RPC_URL):
@@ -309,14 +309,16 @@ def report(cache, day, per_round, check_logs):
             raise ValueError(f"{day}: RPCs disagree on event identities or payloads")
         print(f"{day}: event identities and payloads match across RPCs ({len(logs)} logs)")
     wins = read_wins(logs, slots, settings)
-    if wins and max(wins) > settings.last_resolved:
+    latest = settings.resolved_rounds[0]
+    if wins and max(wins) > latest:
         raise ValueError("a winning round is newer than the contract's last settlement")
-    if settings.last_resolved in slots and settings.last_resolved not in wins:
-        raise ValueError(f"round {settings.last_resolved}: latest settlement at block {last} is missing from logs")
+    for round_id in settings.resolved_rounds:
+        if round_id != 0 and round_id in slots and round_id not in wins:
+            raise ValueError(f"round {round_id}: settlement stored at block {last} is missing from logs")
 
     print(f"\nRound starts [{utc(start)}, {utc(stop)}) UTC | Arbitrum One blocks {first}..{last}")
     print(f"Auction clock slots {len(slots)} ({slots.start}..{slots.stop - 1}) | "
-          f"settled {len(wins)} | latest resolved at ending block {settings.last_resolved}")
+          f"settled {len(wins)} | latest resolved at ending block {latest}")
     print(f"Reserve {weth(settings.reserve)} WETH | minimum {weth(settings.min_reserve)} WETH at {last}")
     count, total, mean, low, high = price_stats(wins.values())
     print(f"Paid {weth(total)} WETH | per settled round (WETH) "

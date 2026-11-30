@@ -17,11 +17,11 @@ COLORS = {
 
 
 def clock_slot_winners():
-    title = "Who won the express lane?"
+    title = "Bidders’ share of all clock slots"
     parts = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="360" height="368" viewBox="0 0 360 368"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
   <title id="title">{title}</title>
-  <desc id="desc">Each bar covers every clock slot in its window. Selini and Wintermute won most slots on January 18. Kairos won every settled round on September 22, and the retired contract recorded no wins in the November window.</desc>
+  <desc id="desc">Each bar spans all express lane clock slots in its 2026 UTC window. Selini and Wintermute won 1,228 of 1,440 slots on January 18. Kairos won 100 of 120 slots from 00:00 to 02:00 on March 1 and 268 of 1,440 slots on September 22. The retired contract recorded no wins in 540 slots from 00:00 to 09:00 on November 30.</desc>
   <style>
     :root {{ color-scheme: light dark; color: CanvasText; background-color: Canvas; }}
   </style>

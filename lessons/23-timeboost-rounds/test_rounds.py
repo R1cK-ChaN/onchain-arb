@@ -4,6 +4,7 @@ import io
 import unittest
 import urllib.error
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -11,7 +12,7 @@ from unittest.mock import Mock, patch
 import rounds
 
 
-SETTINGS = rounds.Settings(offset=51, duration=60, reserve=7, min_reserve=5, last_resolved=120)
+SETTINGS = rounds.Settings(offset=51, duration=60, reserve=7, min_reserve=5, resolved_rounds=(120, 119))
 SLOTS = range(120, 123)
 BIDDER = "0x" + "aa" * 20
 OTHER = "0x" + "bb" * 20
@@ -43,30 +44,57 @@ def award(round_id=120, bidder=BIDDER, controller=OTHER, bid=2**200, paid=2**100
     ]
 
 
+def encoded_getters(offset, latest, previous):
+    results = (
+        (offset % 2**256, 60, 15, 10), (10**15,), (10**14,), (int(rounds.WETH, 16),),
+        (int(BIDDER, 16), latest, int(OTHER, 16) if previous else 0, previous), (18,),
+    )
+    offsets, items = [], []
+    for result in results:
+        offsets.append(32 * (len(results) + len(items)))
+        # Each successful result is a (bool, bytes) tuple.
+        items.extend((1, 64, 32 * len(result), *result))
+    return "0x" + "".join(map(rounds.word, [32, len(results), *offsets, *items]))
+
+
 class ReportTest(unittest.TestCase):
     # September 22 has slots 805803..807242. The ending getter named 807239.
     offset = 1741687071
 
-    def report(self, rows, last_resolved, other=None):
+    def report(self, rows, last_resolved, other=None, *, previous=0, day="2026-09-22"):
         cache = Mock(spec=rounds.Cache)
-        cache.settings.return_value = rounds.Settings(self.offset, 60, 10**15, 10**15, last_resolved)
-        cache.header.side_effect = [{"timestamp": "0x6ab1c4b8"}, {"timestamp": "0x6ab316d0"}]
+        encoded = encoded_getters(self.offset, last_resolved, previous)
+        cache.settings.return_value = rounds.decode_settings(encoded)
+        start = int(datetime.fromisoformat(day).replace(tzinfo=timezone.utc).timestamp())
+        stop = start + rounds.WINDOWS[day][2] * 3600
+        cache.header.side_effect = [{"timestamp": hex(start - 120)}, {"timestamp": hex(stop + 60)}]
         archive_rows = rows if other is None else other
         cache.logs.side_effect = lambda first, last, cross_check=False: archive_rows if cross_check else rows
         with redirect_stdout(io.StringIO()) as output:
-            rounds.report(cache, "2026-09-22", per_round=False, check_logs=True)
+            rounds.report(cache, day, per_round=False, check_logs=True)
         return output.getvalue()
 
-    def test_missing_latest_settlement_in_both_rpc_streams(self):
+    def test_missing_settlement_when_both_stored_rounds_are_in_the_window(self):
         earlier = award(807235, offset=self.offset, paid=10**15)
         latest = award(807239, offset=self.offset, paid=10**15, block=901)
-        self.assertIn("settled 2 |", self.report(earlier + latest, 807239))
-        for rows in (earlier, []):
-            with self.subTest(rows=len(rows)), self.assertRaisesRegex(ValueError, "807239"):
-                self.report(rows, 807239)
+        self.assertIn("settled 2 |", self.report(earlier + latest, 807239, previous=807235))
+        for rows, missing in ((earlier, "807239"), (latest, "807235"), ([], "807239")):
+            with self.subTest(missing=missing, rows=len(rows)), self.assertRaisesRegex(ValueError, missing):
+                self.report(rows, 807239, previous=807235)
+
+    def test_missing_penultimate_settlement_in_both_march_streams(self):
+        rows = [row for round_id in range(510602, 510724)
+                for row in award(round_id, offset=self.offset, block=round_id)]
+        # Round 510723 begins after the window. The preceding 120 are in it.
+        report = self.report(rows, 510723, previous=510722, day="2026-03-01")
+        self.assertIn("(244 logs)", report)
+        self.assertIn("settled 120 |", report)
+        del rows[-4:-2]  # Drop the assignment and award for 510722 from both streams.
+        with self.assertRaisesRegex(ValueError, "510722"):
+            self.report(rows, 510723, previous=510722, day="2026-03-01")
 
     def test_latest_settlement_outside_the_window(self):
-        self.assertIn("settled 0 |", self.report([], 805802))
+        self.assertIn("settled 0 |", self.report([], 805802, previous=805801))
         self.assertIn("settled 1 |", self.report(award(807235, offset=self.offset), 807243))
         with self.assertRaisesRegex(ValueError, "newer"):
             self.report(award(807239, offset=self.offset), 807235)
@@ -166,20 +194,10 @@ class AuctionTest(unittest.TestCase):
 
 
 class SettingsTest(unittest.TestCase):
-    def test_decodes_six_getters_and_uses_the_newest_resolved_round(self):
-        results = (
-            (2**256 - 9, 60, 15, 10),  # Sign-extended offset of -9 seconds.
-            (10**15,), (10**14,), (int(rounds.WETH, 16),),
-            (int(BIDDER, 16), 807239, int(OTHER, 16), 807235), (18,),
-        )
-        offsets, items = [], []
-        for result in results:
-            offsets.append(32 * (len(results) + len(items)))
-            # Each successful result is a (bool, bytes) tuple.
-            items.extend((1, 64, 32 * len(result), *result))
-        encoded = "0x" + "".join(map(rounds.word, [32, len(results), *offsets, *items]))
+    def test_decodes_six_getters_and_both_resolved_rounds_in_order(self):
+        encoded = encoded_getters(-9, 807239, 807235)
         self.assertEqual(rounds.decode_settings(encoded),
-                         rounds.Settings(-9, 60, 10**15, 10**14, 807239))
+                         rounds.Settings(-9, 60, 10**15, 10**14, (807239, 807235)))
         with self.assertRaisesRegex(ValueError, "incomplete Multicall3 result"):
             rounds.decode_settings(encoded[:-2])
 

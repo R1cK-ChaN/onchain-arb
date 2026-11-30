@@ -39,8 +39,9 @@ The reader pauses between batches and backs off on HTTP 429.
 3. Reads the proxy's settlement and controller events in block ranges.
    It matches each settlement to the initial controller assignment in the
    same transaction and follows later transfers in log order (PF-89, PF-90).
-   If the ending block's latest settled round starts in the window, the
-   reader must find its settlement before reporting a count.
+   It checks both rounds returned by `resolvedRounds()` at the ending block.
+   For each one that starts in the window, it must find the settlement before
+   reporting a count.
 4. Sums the clearing payment in integer WETH wei for each winning bidder.
    It groups prices by the UTC hour when control began. Means use settled
    rounds only and round down to the nearest wei. A slot without a winner has
@@ -60,7 +61,7 @@ checks the retired contract.
 |---|---|---:|---:|---:|---:|
 | Nov 30, 00:00–09:00 | 528690975–528801271 | 540 | 0 | 0 | — |
 | Sep 22, full day | 507605739–507945587 | 1,440 | 268 | 0.268 | 0.001000 |
-| Mar 1, 00:00–02:00 | 437024755–437054250 | 120 | 120 | 0.395455077598220535 | 0.003295 |
+| Mar 1, 00:00–02:00 | 437024755–437054251 | 120 | 120 | 0.395455077598220535 | 0.003295 |
 | Jan 18, full day | 422470807–422816395 | 1,440 | 1,265 | 2.19930891977209027 | 0.001739 |
 
 Before filtering by round start, each RPC returned 0 logs for November,
@@ -69,8 +70,12 @@ event identity and payload matched. The only field that differed was
 `blockTimestamp`. The reader groups wins by the scheduled round start,
 which it checks against the start time in each settlement event.
 
-At September's ending block, `resolvedRounds()` named round 807239. Its
-settlement and initial controller assignment were both among the 536 logs.
+At March block 437054251, `resolvedRounds()` named rounds 510723 and 510722.
+Round 510723 started just after the window. Round 510722 was its last slot.
+Both RPCs returned the settlement and initial controller assignment for 510722.
+
+At September's ending block, the getter named rounds 807239 and 807235.
+The 536 logs included the settlement and initial assignment for each.
 
 At the November ending block, `resolvedRounds()` still named round **808211**
 as the latest. Its scheduled start was **September 23 at 16:08:51 UTC**.
@@ -105,8 +110,10 @@ started. Prices are in WETH per settled round.
 | 18–24 | 354 | 0.002704 | 0.026424 | 66 | 0.001000 |
 
 On January 18 the last UTC hour had the highest hourly mean, 0.006653 WETH
-over 60 wins. On September 22 every settlement was a single-bid award at the
-reserve. The number sold varied through the day while the price stayed flat.
+over 60 wins. On September 22 all 268 awards used the single-bid settlement
+path and cleared at the reserve (PF-89). The events do not count bids sent
+to the auctioneer. The number sold varied through the day while the price
+stayed flat.
 
 ## Reading the result
 
@@ -138,8 +145,9 @@ and our controller count measure different things.
 
 ## What this lesson cannot tell
 
-The ending getter checks the latest settlement. If both RPCs omit the same
-earlier settlement and its assignment, that round can still go uncounted.
+The getter covers only the two most recent settlements at the ending block.
+If both RPCs omit an older round's settlement and its initial controller
+assignment, the reader can still miss that win.
 
 The auction logs identify who paid and who held control. They do not list
 which transactions used the lane, who paid for resale, or how much any
