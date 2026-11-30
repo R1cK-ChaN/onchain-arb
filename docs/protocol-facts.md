@@ -926,6 +926,122 @@ See also PF-19.
   09:26:56 UTC.
 - **Checked:** 2026-11-30
 
+## Ethereum mainnet
+
+### PF-276
+
+The Aave V3 Ethereum Core Pool in PF-104 emits
+`LiquidationCall(address,address,address,uint256,uint256,address,bool)`.
+Its first topic is
+`0xe413a321e8681d831f4dbccbca790d2952b56f977908e45be37335533e005286`.
+The three indexed topics identify the collateral asset, debt asset and
+borrower, in that order. The four data words give the actual debt repaid,
+collateral awarded, Pool caller and `receiveAToken` flag. Both amounts use
+the corresponding underlying token's smallest unit. A true flag means the
+liquidator received aTokens. A false flag means it received the underlying.
+The Pool caller can be a contract called by the transaction sender.
+
+- **Source:** [Aave's Ethereum address book for August 2024](https://github.com/aave-dao/aave-address-book/blob/19649cad1cbf51d22a978770e03aac99721b0cfa/src/AaveV3Ethereum.sol#L8-L17),
+  [V3.1 Pool event declaration](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/interfaces/IPool.sol#L167-L186)
+  and [event emission](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/protocol/libraries/logic/LiquidationLogic.sol#L215-L241).
+- **Checked:** 2026-11-30
+
+### PF-277
+
+In Aave V3.1, the Pool converts the covered debt into collateral units at
+oracle prices. It multiplies by the collateral reserve's configured
+liquidation bonus. The multiplier includes principal, so 10,500 basis
+points would award 5% extra collateral before fees. If the collateral belongs
+to the borrower's active efficiency-mode category, the category sets the
+bonus. V3.1 can also use a configured category price source. The Pool caps
+the award at the borrower's available collateral and adjusts the debt
+payment when this cap binds.
+
+The reserve's liquidation protocol fee applies to the bonus portion. The
+Pool deducts this fee before it emits the collateral amount in PF-276 and
+sends the fee to the treasury separately. Valuing the two event legs
+therefore gives an oracle mark for the bonus after the protocol fee and
+before transaction or trading costs.
+
+- **Source:** [Aave release dates](https://aave.com/docs/resources/changelog#aave-v31),
+  [V3.1 bonus and price-source selection](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/protocol/libraries/logic/LiquidationLogic.sol#L399-L432),
+  [debt, collateral and fee calculation](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/protocol/libraries/logic/LiquidationLogic.sol#L467-L525),
+  [treasury transfer](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/protocol/libraries/logic/LiquidationLogic.sol#L199-L218)
+  and [basis-point arithmetic](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/protocol/libraries/math/PercentageMath.sol#L7-L16).
+- **Checked:** 2026-11-30
+
+### PF-278
+
+The Ethereum Core Pool's addresses provider is
+`0x2f39d218133AFaB8F2B819B1066c7E434Ad94E9e`. Its `getPriceOracle()`
+identifies the market's oracle at the queried block. The oracle's
+`getAssetPrice(asset)` returns the price of one whole token in its base
+currency, scaled by `BASE_CURRENCY_UNIT()`. The zero `BASE_CURRENCY()`
+address designates USD, with 100,000,000 price units per dollar.
+An ordinary `eth_call` pinned to a block uses the state after that block's
+transactions. A later oracle update in the same block can change the mark
+between a liquidation and the end of its block.
+
+- **Source:** [Aave's Ethereum addresses](https://github.com/aave-dao/aave-address-book/blob/19649cad1cbf51d22a978770e03aac99721b0cfa/src/AaveV3Ethereum.sol#L8-L27),
+  [addresses provider](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/interfaces/IPoolAddressesProvider.sol#L168-L172),
+  [Aave oracle documentation](https://aave.com/docs/aave-v3/smart-contracts/oracles#getassetprice),
+  [base currency and unit interface](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/interfaces/IPriceOracleGetter.sol#L9-L29),
+  [Geth block selector](https://geth.ethereum.org/docs/interacting-with-geth/rpc/ns-eth#eth_call)
+  and [Ethereum block state root](https://ethereum.org/developers/docs/blocks/).
+- **Checked:** 2026-11-30
+
+### PF-279
+
+The sixth return value of the Pool's `getUserAccountData(user)` is the
+health factor. It compares the account's collateral value, weighted by
+liquidation thresholds, with its debt. Aave V3.1 requires a health factor
+strictly below `10**18` for liquidation. The chosen collateral must be
+enabled and the borrower must owe the chosen debt asset. The Pool also
+checks reserve status, liquidation grace periods and any configured oracle
+sentinel. The event in PF-276 records a successful liquidation. Its fields
+do not include the first block that passed those checks.
+
+- **Source:** [Aave V3.1 account data](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/interfaces/IPool.sol#L477-L497),
+  [health factor calculation](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/protocol/libraries/logic/GenericLogic.sol#L163-L176),
+  [health factor threshold](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/protocol/libraries/logic/ValidationLogic.sol#L43-L51)
+  and [liquidation eligibility checks](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/protocol/libraries/logic/ValidationLogic.sol#L519-L557).
+- **Checked:** 2026-11-30
+
+### PF-280
+
+The Aave V3 Pool's `FlashLoan` event includes the interest rate mode and
+premium. Mode zero means the loan is repaid within the transaction.
+The Balancer V2 Vault in PF-105 emits `FlashLoan` with a recipient, token,
+amount and fee. Morpho Blue on Ethereum at
+`0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb` emits `FlashLoan` with a
+caller, token and amount. Uniswap V3 pools emit `Flash` with the two
+amounts borrowed and the amounts paid. Other contracts can emit the same
+event signature. Verifying a V3 deployment requires checking its emitter.
+
+- **Source:** [Aave V3.1 Pool events](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/interfaces/IPool.sol#L147-L165),
+  [Balancer V2 Vault events](https://github.com/balancer/balancer-v2-monorepo/blob/e91a2b643a49856f51a648d175667c1b48cf3377/pkg/interfaces/contracts/vault/IVault.sol#L668-L676),
+  [Morpho's Ethereum deployment and events](https://github.com/morpho-org/blue-points-subgraph/blob/main/subgraph.yaml),
+  [Morpho Blue event declaration](https://github.com/morpho-org/morpho-blue/blob/main/src/libraries/EventsLib.sol)
+  and [Uniswap V3 pool events](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolEvents.sol#L80-L96).
+- **Checked:** 2026-11-30
+
+### PF-281
+
+The Balancer V2 Vault in PF-105 emits `Swap` with indexed pool ID, input
+token and output token, followed by the two token amounts. PF-74 and PF-75
+give the V2 and V3 swap events. A V2 flash swap can emit the same `Swap` as
+an ordinary swap after its callback (PF-9).
+
+On a Uniswap V3 swap with output due, the pool sends that output to the
+specified recipient and calls `uniswapV3SwapCallback` on the swap caller.
+The pool then checks that its input balance increased by at least the amount
+owed and emits `Swap`. This lets the caller use the output during the
+callback, including for a liquidation, before settling the input.
+
+- **Source:** [Balancer V2 Vault swap event](https://github.com/balancer/balancer-v2-monorepo/blob/e91a2b643a49856f51a648d175667c1b48cf3377/pkg/interfaces/contracts/vault/IVault.sol#L594-L604)
+  and [Uniswap V3 swap settlement](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L767-L787).
+- **Checked:** 2026-11-30
+
 ## Polymarket
 
 These entries are about Polymarket, whose order book is kept off-chain by an
