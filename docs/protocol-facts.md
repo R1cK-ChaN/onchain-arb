@@ -449,4 +449,164 @@ positive, the vault receives the withheld shares and collateral.
   one full YES share in all five questions after the initial splits. The
   conversions returned zero and one pUSD respectively. A positive fee was
   checked in source only.
+## Base
+
+### PF-63
+
+Base mainnet has chain ID 8453 and uses ETH. Its public read endpoint,
+`https://mainnet.base.org`, is free and rate limited. It serves a whole
+block's receipts with `eth_getBlockReceipts`. Base removed the `debug`
+and `trace` namespaces from this endpoint on October 8, 2026. Multicall3
+is deployed on Base at the address in PF-22.
+
+On November 30, 2026, the endpoint answered `eth_chainId` with `0x2105`
+and returned 11 receipts for block 64190607 without an account or API key.
+Its request filter rejected `debug_traceTransaction` for transaction
+`0x6a309c14c04fd48757417f7cbdc88f7e82c9f8f449bd6f04fda3a7b5f502aace`
+in that block with JSON-RPC error `-32611`.
+
+- **Source:** [Base network details](https://docs.base.org/get-started/connect-to-base),
+  [block receipts RPC](https://docs.base.org/base-chain/api-reference/ethereum-json-rpc-api/eth_getBlockReceipts),
+  [Multicall3 deployment list](https://github.com/mds1/multicall3/blob/main/deployments.json).
+- **Checked:** 2026-11-30
+
+### PF-64
+
+For an ordinary transaction, the fee charged on Base in wei is
+`gasUsed * effectiveGasPrice + l1Fee + operatorFee`. The receipt's
+`effectiveGasPrice` includes the L2 base fee and priority fee. Its
+`l1Fee` is the charge for publishing data to Ethereum. From Isthmus until
+Jovian, the operator fee was `(gasUsed * operatorFeeScalar) // 1_000_000
++ operatorFeeConstant`, with integer division. Jovian changed it to
+`gasUsed * operatorFeeScalar * 100 + operatorFeeConstant` and added the
+`daFootprintGasScalar` receipt field. The receipt includes both operator
+parameters when either is nonzero and omits both when they are zero.
+
+Deposits (type `0x7e`) consume block gas and pay zero fees on the L2
+side. A user who initiates a deposit on Ethereum pays for the L1 transaction
+there.
+
+- **Source:** [Base network fees](https://docs.base.org/specifications/transactions/network-fees),
+  [Jovian operator fee](https://docs.base.org/upgrades/jovian/exec-engine#operator-fee),
+  [Isthmus receipt fields and deposit exemption](https://docs.base.org/upgrades/isthmus/exec-engine#receipts),
+  [deposit execution](https://docs.base.org/specifications/base-protocol/bridging/deposits#execution).
+- **Checked:** 2026-11-30
+
+### PF-65
+
+Base mainnet enabled a minimum L2 base fee of 200,000 wei per gas on
+December 4, 2025. It raised the floor to 5,000,000 wei per gas
+(0.005 gwei) on February 19, 2026. Every unit of gas in an ordinary
+transaction incurs at least that floor while the setting is in force,
+including when the transaction emits no logs.
+
+- **Source:** [Base mainnet configuration changelog](https://docs.base.org/base-chain/network-information/configuration-changelog#base-mainnet),
+  [minimum base fee rule](https://docs.base.org/upgrades/jovian/exec-engine#minimum-base-fee).
+- **Checked:** 2026-11-30
+
+### PF-66
+
+In July 2025 Base introduced Flashblocks on mainnet. The builder streamed
+preconfirmations every 200 milliseconds within a two-second block. Denim
+replaced Flashblocks on November 5, 2026. Each 200-millisecond step is
+now a canonical L2 block with its own hash, receipts and state root.
+The ordinary block timestamp has whole-second resolution. The optional
+`timestampMs` gives milliseconds. In post-Denim blocks the first two
+transactions carry L1 information and the BaseTime update, respectively.
+Both are protocol deposits.
+
+- **Source:** [Base's Flashblocks launch retrospective](https://www.base.org/blog/flashblocks-deep-dive),
+  [Denim mainnet activation](https://docs.base.org/upgrades/denim/overview),
+  [Denim block format and RPC timestamps](https://docs.base.org/upgrades/denim/200ms-blocks).
+- **Checked:** 2026-11-30
+
+### PF-67
+
+An externally owned account on Base can delegate execution to a contract.
+Since Isthmus activated on May 9, 2025, the code of such an account can
+hold a 23-byte delegation indicator made up of `ef0100` followed by the
+20-byte address of the contract whose code will execute. A code lookup
+therefore also finds nonempty code at delegated accounts.
+
+- **Source:** [Base Isthmus activation](https://docs.base.org/upgrades/isthmus/overview),
+  [EIP-7702 delegation indicator](https://eips.ethereum.org/EIPS/eip-7702#delegation-indicator).
+- **Checked:** 2026-11-30
+
+### PF-68
+
+The projects list these pool factories on Base mainnet.
+
+| Deployment | Factory |
+|---|---|
+| Uniswap V2 | `0x8909Dc15e40173Ff4699343b6eB8132c65e18eC6` |
+| Uniswap V3 | `0x33128a8fC17869897dcE68Ed026d694621f6FDfD` |
+| PancakeSwap V3 | `0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865` |
+| Solidly V3 | `0x70Fe4a44EA505cFa3A57b95cF2862D4fd5F0f687` |
+| Aerodrome classic | `0x420DD381b31aEf6683db6B902084cB0FFECe40Da` |
+| Aerodrome Slipstream, initial | `0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A` |
+| Aerodrome Slipstream, Gauge Caps | `0xaDe65c38CD4849aDBA595a4323a8C7DdfE89716a` |
+| Aerodrome Slipstream, Gauges V3 | `0xf8f2eB4940CFE7d13603DDDD87f123820Fc061Ef` |
+
+Uniswap's V2 factory maps the two token addresses to a pool with
+`getPair`. Uniswap V3 and PancakeSwap V3 use the tokens and fee tier with
+`getPool`. Solidly V3 uses the two tokens and the pool's tick spacing
+with `getPool(address,address,int24)`.
+The two Aerodrome factory interfaces expose `isPool(address)` to check
+whether a pool came from that factory.
+
+Uniswap V4 uses a single PoolManager for its pools on Base,
+`0x498581ff718922c3f8e6a244956af099b2652b2b`. A pool ID identifies
+the individual pool in the manager's events.
+
+- **Source:** [Uniswap V2 deployments](https://developers.uniswap.org/docs/protocols/v2/deployments),
+  [Uniswap V3 Base deployments](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-base-deployments),
+  [Uniswap V4 Base deployments](https://developers.uniswap.org/docs/protocols/v4/deployments#base-8453),
+  [PancakeSwap V3 deployments](https://developer.pancakeswap.finance/contracts/v3/addresses),
+  [Solidly Base deployments](https://docs.solidly.com/resources/contract-addresses.html#base),
+  [Aerodrome classic deployments](https://github.com/aerodrome-finance/contracts#deployment),
+  [Slipstream deployments](https://github.com/aerodrome-finance/slipstream#deployments).
+  The factory interfaces specify the membership checks for
+  [Uniswap V2](https://github.com/Uniswap/v2-core/blob/master/contracts/interfaces/IUniswapV2Factory.sol),
+  [Uniswap V3](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/IUniswapV3Factory.sol),
+  [PancakeSwap V3](https://github.com/pancakeswap/pancake-v3-contracts/blob/main/projects/v3-core/contracts/interfaces/IPancakeV3Factory.sol),
+  [Solidly V3](https://sourcify.dev/server/v2/contract/8453/0x70Fe4a44EA505cFa3A57b95cF2862D4fd5F0f687?fields=abi),
+  [Aerodrome classic](https://github.com/aerodrome-finance/contracts/blob/main/contracts/interfaces/factories/IPoolFactory.sol)
+  and [Slipstream](https://github.com/aerodrome-finance/slipstream/blob/main/contracts/core/interfaces/ICLFactory.sol).
+- **Checked:** 2026-11-30
+
+### PF-69
+
+Uniswap V2 and Aerodrome classic pairs emit `Swap` with four unsigned
+amounts in the data, in the order token0 in, token1 in, token0 out,
+token1 out. The recipient appears last in the Uniswap event signature and
+second in Aerodrome's, so the first topics differ. On a simple swap,
+the nonzero input and output identify the direction.
+
+Uniswap V3, Solidly V3 and Aerodrome Slipstream use the same `Swap`
+event signature.
+The first two amounts are signed changes in the pool's balances of token0
+and token1. A positive change is input to the pool and a negative change
+is output from the pool. PancakeSwap V3 uses the same five data words
+followed by the protocol fees in token0 and token1, giving a distinct
+seven-word `Swap` event. The pool's `token0()` and `token1()` identify
+the assets on each leg.
+
+In V4 the manager emits `Swap` with an indexed pool ID and sender.
+Its two signed amounts are from the caller's perspective. For the swap,
+a negative amount is owed to the manager and a positive amount is due
+to the caller. The event precedes the `afterSwap` hook, which can change
+the caller's final settlement. The event omits the token addresses. An
+ERC-20 `Transfer` log identifies its token by the emitting address and
+records the sender, recipient and raw amount.
+
+- **Source:** [Uniswap V2 pair interface](https://github.com/Uniswap/v2-core/blob/master/contracts/interfaces/IUniswapV2Pair.sol),
+  [Aerodrome classic pool interface](https://github.com/aerodrome-finance/contracts/blob/main/contracts/interfaces/IPool.sol),
+  [Uniswap V3 pool events](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/pool/IUniswapV3PoolEvents.sol),
+  [PancakeSwap V3 pool events](https://github.com/pancakeswap/pancake-v3-contracts/blob/main/projects/v3-core/contracts/interfaces/pool/IPancakeV3PoolEvents.sol),
+  [verified Solidly V3 pool source on Base](https://sourcify.dev/server/v2/contract/8453/0x551a0e3d267bea87048f08cc94cc6035ad99221b?fields=abi,sources),
+  [Slipstream pool events](https://github.com/aerodrome-finance/slipstream/blob/main/contracts/core/interfaces/pool/ICLPoolEvents.sol),
+  [Uniswap V4 pool events](https://github.com/Uniswap/v4-core/blob/main/src/interfaces/IPoolManager.sol),
+  [PoolManager implementation](https://github.com/Uniswap/v4-core/blob/main/src/PoolManager.sol),
+  [V4 balance deltas](https://developers.uniswap.org/docs/protocols/v4/guides/flash-accounting),
+  [ERC-20 Transfer](https://eips.ethereum.org/EIPS/eip-20#transfer-1).
 - **Checked:** 2026-11-30
