@@ -622,6 +622,8 @@ records the sender, recipient and raw amount.
   [PoolManager implementation](https://github.com/Uniswap/v4-core/blob/main/src/PoolManager.sol),
   [V4 balance deltas](https://developers.uniswap.org/docs/protocols/v4/guides/flash-accounting),
   [ERC-20 Transfer](https://eips.ethereum.org/EIPS/eip-20#transfer-1).
+- **Checked:** 2026-11-30
+
 ### PF-93
 
 Gamma's public `GET /markets/keyset` accepts `closed`, `end_date_min`,
