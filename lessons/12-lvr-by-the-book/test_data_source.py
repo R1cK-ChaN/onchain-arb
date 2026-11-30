@@ -1,4 +1,4 @@
-"""Offline checks for gaps in source data and a rate-limited request."""
+"""Offline checks of the pinned pool, its events and Binance candle intervals."""
 
 import io
 import json
@@ -9,6 +9,49 @@ from unittest.mock import patch
 import data_source
 
 
+def opening_reply(pair=data_source.POOL, token0=data_source.USDC, token1=data_source.WETH):
+    # aggregate3 returns (success, bytes) for token0, token1, reserves and getPair.
+    words = (
+        32, 4, 128, 256, 384, 576,
+        1, 64, 32, int(token0, 16),
+        1, 64, 32, int(token1, 16),
+        1, 64, 96, 8_390_363_145_062, 4_926_546_758_075_863_699_231, 123,
+        1, 64, 32, int(pair, 16),
+    )
+    return json.dumps({"result": "0x" + "".join(f"{word:064x}" for word in words)}).encode()
+
+
+class OpeningReservesTest(unittest.TestCase):
+    def test_decode_reserves_and_look_up_pair_in_one_pinned_call(self):
+        block = 26_499_413
+        with patch.object(data_source, "read_url", return_value=opening_reply()) as rpc:
+            self.assertEqual(data_source.opening_reserves(block),
+                             [8_390_363_145_062, 4_926_546_758_075_863_699_231])
+        rpc.assert_called_once()
+        _, request = rpc.call_args.args
+        query, tag = request["params"]
+        self.assertEqual((request["method"], query["to"], tag),
+                         ("eth_call", data_source.MULTICALL3, hex(block)))
+        calldata = bytes.fromhex(query["data"][10:])  # skip the aggregate3 selector
+        factory_call = int.from_bytes(calldata[160:192], "big") + 64
+        self.assertEqual(calldata[factory_call + 12:factory_call + 32].hex(),
+                         "5c69bee701ef814a2b6a3edd4b1652cb9cc5aa6f")
+        self.assertEqual(int.from_bytes(calldata[factory_call + 96:factory_call + 128], "big"), 68)
+        args = "e6a43905" + data_source.USDC[2:].zfill(64) + data_source.WETH[2:].zfill(64)
+        self.assertEqual(calldata[factory_call + 128:factory_call + 196].hex(), args)
+
+    def test_rejects_wrong_factory_pair_even_with_matching_token_order(self):
+        with patch.object(data_source, "read_url", return_value=opening_reply(pair="0x1234")):
+            with self.assertRaisesRegex(RuntimeError, "factory"):
+                data_source.opening_reserves(26_499_413)
+
+    def test_rejects_reversed_token_order(self):
+        reply = opening_reply(token0=data_source.WETH, token1=data_source.USDC)
+        with patch.object(data_source, "read_url", return_value=reply):
+            with self.assertRaisesRegex(RuntimeError, "token order"):
+                data_source.opening_reserves(26_499_413)
+
+
 class DataSourceTest(unittest.TestCase):
     def test_stream_cannot_skip_a_block_even_if_the_other_block_has_no_logs(self):
         page = b'{"header":{"number":91,"timestamp":120}}\n{"header":{"number":93,"timestamp":144}}'
@@ -16,14 +59,42 @@ class DataSourceTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "92"):
                 data_source.chain_rows(91, 93)
 
+    def test_stream_attaches_gross_same_token_flows_to_the_preceding_sync(self):
+        swap = "0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822"
+
+        def log(index, topic, words):
+            return {"logIndex": index, "topics": [topic],
+                    "data": "0x" + "".join(f"{word:064x}" for word in words)}
+
+        flows = [1004, 0, 1000, 0]
+        standalone = log(1, data_source.SYNC, [10000, 5000])
+        sync_log = log(7, data_source.SYNC, [10004, 5000])
+        swap_log = log(8, swap, flows)
+        page = {"header": {"number": 91, "timestamp": 120}, "logs": [swap_log, sync_log, standalone]}
+        with patch.object(data_source, "read_url", return_value=json.dumps(page).encode()) as read:
+            expected = [[1, 10000, 5000, None], [7, 10004, 5000, flows]]
+            self.assertEqual(data_source.chain_rows(91, 91), [[91, 120, expected]])
+            self.assertEqual(set(read.call_args.args[1]["logs"][0]["topic0"]), {data_source.SYNC, swap})
+        # An earlier Sync in the same block cannot account for this Swap.
+        page["logs"] = [standalone, swap_log]
+        with patch.object(data_source, "read_url", return_value=json.dumps(page).encode()):
+            with self.assertRaisesRegex(RuntimeError, "preceding Sync"):
+                data_source.chain_rows(91, 91)
+
     def test_binance_rejects_a_short_page_and_a_duplicate_second(self):
-        row = [1000, "2000.00", "2000.00", "2000.00", "2000.00"]
+        row = [1000, "2000.00", "2000.00", "2000.00", "2000.00", "0", 1999]
         for rows in ([row], [row, row]):
             with self.subTest(rows=rows), patch.object(
                 data_source, "read_url", return_value=json.dumps(rows).encode()
             ):
                 with self.assertRaisesRegex(RuntimeError, "Binance"):
                     data_source.price_page(1, 2)
+
+    def test_binance_close_must_belong_to_the_requested_second(self):
+        row = [1000, "1999.00", "2001.00", "1999.00", "2001.00", "1", 2999]
+        with patch.object(data_source, "read_url", return_value=json.dumps([row]).encode()):
+            with self.assertRaisesRegex(RuntimeError, "Binance"):
+                data_source.price_page(1, 1)
 
     def test_rate_limit_honors_retry_after_before_reading_again(self):
         url = "https://example.invalid/"

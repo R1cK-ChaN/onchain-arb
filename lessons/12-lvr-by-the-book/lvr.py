@@ -27,17 +27,16 @@ class Markout:
     def before_fees(self):
         return self.fees - self.pool_net
 
-    def record(self, usdc, weth, price):
-        """Value one observed reserve change with lesson 6's signs and rounding."""
-        if usdc * weth >= 0:
+    def record(self, swap, price):
+        """Value the Swap paired with a Sync, using lesson 6's integer rounding."""
+        if swap is None:
             self.other += 1
             return
+        usdc_in, weth_in, usdc_out, weth_out = swap
         self.swaps += 1
-        self.pool_net += usdc + weth * price // WETH_UNIT
-        if usdc > 0:
-            self.fees += usdc * FEE_NUM // FEE_DEN
-        else:
-            self.fees += (weth * FEE_NUM // FEE_DEN) * price // WETH_UNIT
+        self.pool_net += usdc_in - usdc_out + (weth_in - weth_out) * price // WETH_UNIT
+        self.fees += usdc_in * FEE_NUM // FEE_DEN
+        self.fees += (weth_in * FEE_NUM // FEE_DEN) * price // WETH_UNIT
 
 
 @dataclass
@@ -49,40 +48,43 @@ class Reading:
     lesson6: Markout = field(default_factory=Markout)
 
 
+def last_close(prices, timestamp):
+    """At an integer timestamp the latest complete candle opened one second earlier (PF-19)."""
+    return prices[timestamp - 1]
+
+
 def compare(initial_reserves, timestamps, syncs, prices):
     """timestamps includes the parent. syncs contains only in-window events."""
     by_block = defaultdict(list)
-    for block, _, usdc, weth in sorted(syncs):
-        by_block[block].append((usdc, weth))
+    for block, _, usdc, weth, swap in sorted(syncs):
+        by_block[block].append((usdc, weth, swap))
 
     readings = {name: Reading() for name in ("parent", "block", "1s later")}
     reserves = initial_reserves
     seen_sync = False
     for block in range(min(timestamps) + 1, max(timestamps) + 1):
-        seconds = {
-            "parent": timestamps[block - 1],
-            "block": timestamps[block],
-            "1s later": timestamps[block] + 1,
+        marks = {
+            "parent": last_close(prices, timestamps[block - 1]),
+            "block": last_close(prices, timestamps[block]),
+            "1s later": last_close(prices, timestamps[block] + 1),
         }
         changes = by_block.get(block, ())
         for name, totals in readings.items():
-            trade = band_edge_trade(*reserves, prices[seconds[name]])
+            trade = band_edge_trade(*reserves, marks[name])
             if trade is not None:
                 totals.profit += trade.profit
                 totals.arb_blocks += 1
                 if not changes:
                     totals.arb_without_sync += 1
 
-        # Only observed Syncs advance the pool. Each delta uses the preceding
-        # Sync, even when several events occur in the same block (PF-5).
-        for after in changes:
-            usdc, weth = after[0] - reserves[0], after[1] - reserves[1]
+        # Only observed Syncs advance the pool, including non-swap updates (PF-5).
+        for usdc, weth, swap in changes:
             for name, totals in readings.items():
-                price = prices[seconds[name]]
-                totals.full.record(usdc, weth, price)
+                price = marks[name]
+                totals.full.record(swap, price)
                 if seen_sync:  # Lesson 6 starts its deltas at the first Sync.
-                    totals.lesson6.record(usdc, weth, price)
-            reserves = after
+                    totals.lesson6.record(swap, price)
+            reserves = usdc, weth
             seen_sync = True
     return readings
 
@@ -92,9 +94,9 @@ def block_volatility(timestamps, prices):
     first, last = min(timestamps), max(timestamps)
     elapsed = timestamps[last] - timestamps[first]
     squared_returns = Decimal(0)
-    previous = prices[timestamps[first]]
+    previous = last_close(prices, timestamps[first])
     for block in range(first + 1, last + 1):
-        current = prices[timestamps[block]]
+        current = last_close(prices, timestamps[block])
         log_return = (Decimal(current) / previous).ln()
         squared_returns += log_return**2
         previous = current
@@ -141,7 +143,8 @@ def main():
     at_block = readings["block"]
     print(f"{len(syncs):,} Syncs, {at_block.full.swaps:,} swaps, {at_block.full.other:,} other changes")
     print()
-    print("Binance close   band profit    actual fees   profit/fees   arb blocks   block share"
+    print("Each price is the last fully closed Binance one-second candle as of the indicated time.")
+    print("As of           band profit    actual fees   profit/fees   arb blocks   block share"
           "    markout*    LP net   markout*/fees")
     for name, r in readings.items():
         print(f"{name:12} {money(r.profit):>13} {money(r.full.fees):>14}"
@@ -150,8 +153,9 @@ def main():
               f" {money(r.full.pool_net):>9} {share(r.full.before_fees, r.full.fees):>14}")
     print("* Before-fee give-away on actual swaps = actual fees minus signed LP net. Amounts in USDC.")
     print(f"At the block timestamp, {at_block.arb_without_sync:,} profitable blocks had no Sync.")
-    legacy = at_block.lesson6
-    print(f"Lesson 6's first-Sync baseline: {legacy.swaps:,} swaps, {legacy.other:,} other changes,"
+    legacy = readings["1s later"].lesson6
+    print(f"At the close of the block's second, omitting the first Sync as in lesson 6:"
+          f" {legacy.swaps:,} swaps, {legacy.other:,} other changes,"
           f" {money(legacy.fees)} fees, {money(legacy.before_fees)} before fees,"
           f" {money(legacy.pool_net)} LP net, {share(legacy.before_fees, legacy.fees)} of fees.")
     sigma, dt = block_volatility(timestamps, prices)

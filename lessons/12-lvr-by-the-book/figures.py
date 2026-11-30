@@ -3,13 +3,13 @@
 from pathlib import Path
 
 
-# README.md, "Observed on blocks 26490414–26499413". Both columns are
+# README.md, "Observed on blocks 26524348–26527347". Both columns are
 # hundredths of a percent of actual fees: fee-band profit and swap give-away.
-FIRST_BLOCK, LAST_BLOCK = 26_490_414, 26_499_413
+FIRST_BLOCK, LAST_BLOCK = 26_524_348, 26_527_347
 READINGS = (
-    ("Parent block's second", 248, 5_325),
-    ("Block's second", 2_056, 9_313),
-    ("One second later", 2_268, 9_528),
+    ("Last close by parent timestamp", 121, 3_956),
+    ("Last close by block timestamp", 806, 5_513),
+    ("Last close by block timestamp + 1s", 799, 5_563),
 )
 
 
@@ -41,7 +41,7 @@ def render():
      role="img" aria-labelledby="title desc" font-family="system-ui, sans-serif" font-size="14"
      color="#1e2c23" fill="currentColor">
   <title id="title">{title}</title>
-  <desc id="desc">At block time, hypothetical fee-band profit after fees was 20.56% of actual fees. The before-fee give-away on actual swaps was 93.13%.</desc>
+  <desc id="desc">Each row uses the last completed one-second Binance candle at the indicated time. At the block timestamp, hypothetical fee-band profit after fees was 8.06% of actual fees. The before-fee give-away on actual swaps was 55.13%. The last row uses the close of the block's own second, observed one second later.</desc>
   <style>
     @media (prefers-color-scheme: dark) {{ svg {{ color: #f0f1e6; }} .paper {{ fill: #161d19; }} }}
     .profit {{ stroke: #307da2; stroke-width: 3; }}
