@@ -15,6 +15,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+from email.utils import parsedate_to_datetime
 from fractions import Fraction
 from math import isqrt
 from pathlib import Path
@@ -61,15 +62,41 @@ def cacheable(reply):
     return isinstance(reply, list)
 
 
-def http_json(url, body=None, cache_name=None):
+def retry_delay(header, attempt):
+    delay = 2**attempt
+    if header:
+        try:
+            seconds = int(header)
+        except ValueError:
+            try:
+                seconds = parsedate_to_datetime(header).timestamp() - time.time()
+            except (TypeError, ValueError, OverflowError):
+                return delay
+        return max(delay, seconds)
+    return delay
+
+
+def rpc_rate_limited(error):
+    if not isinstance(error, dict):
+        return False
+    message = str(error.get("message", "")).lower()
+    return error.get("code") == 429 or any(
+        hint in message for hint in ("too many requests", "rate limit", "http 429")
+    )
+
+
+def http_json(url, rpc_request=None, cache_name=None):
     if cache_name:
         path = DATA_DIR / cache_name
         if path.exists():
             reply = json.loads(path.read_text())
             if cacheable(reply):
+                # A cached log page is keyed by block range. Its ID belongs to the original read.
                 return reply
     headers = {"User-Agent": "onchain-arb-lesson"}
-    if body is not None:
+    body = None
+    if rpc_request is not None:
+        body = json.dumps(rpc_request).encode()
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(url, data=body, headers=headers)
     # The public endpoints refuse some requests at random; a retry usually works.
@@ -77,14 +104,27 @@ def http_json(url, body=None, cache_name=None):
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
                 reply = json.load(response)
-            if cache_name and cacheable(reply):
-                save_reply(path, reply)
-            return reply
         except urllib.error.HTTPError as error:
             detail = error.read()[:300].decode(errors="replace")
             if attempt == 3:
                 raise RuntimeError(f"HTTP {error.code} from {url[:60]}: {detail}") from None
-            time.sleep(2**attempt)
+            time.sleep(retry_delay((error.headers or {}).get("Retry-After"), attempt))
+            continue
+        if rpc_request is not None:
+            reply_id = reply.get("id") if isinstance(reply, dict) else None
+            if type(reply_id) is not int or reply_id != rpc_request["id"]:
+                raise RuntimeError(
+                    f"{rpc_request['method']} expected response ID {rpc_request['id']}, got {reply_id!r}"
+                )
+            if "error" in reply:
+                error = reply["error"]
+                if attempt == 3 or not rpc_rate_limited(error):
+                    raise RuntimeError(f"{rpc_request['method']} failed: {error}")
+                time.sleep(2**attempt)
+                continue
+        if cache_name and cacheable(reply):
+            save_reply(path, reply)
+        return reply
 
 
 class Rpc:
@@ -93,17 +133,13 @@ class Rpc:
         self.next_id = 1
 
     def call(self, method, params):
-        body = json.dumps(
-            {"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params}
-        ).encode()
+        request = {"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params}
         self.next_id += 1
         cache_name = None
         if method == "eth_getLogs":
             query = params[0]
             cache_name = f"usdc-weth-sync-swap-{query['fromBlock']}-{query['toBlock']}.json"
-        reply = http_json(self.url, body, cache_name)
-        if "error" in reply:
-            raise RuntimeError(f"{method} failed: {reply['error']}")
+        reply = http_json(self.url, request, cache_name)
         if reply.get("result") is None:
             raise RuntimeError(f"{method} returned no result for {params}")
         return reply["result"]
@@ -128,6 +164,7 @@ def fetch_events(rpc, first_block, last_block, chunk):
     """Return the in-window Sync snapshots and Swap flows, each in on-chain order."""
     syncs, swaps = [], []
     timestamps = {}
+    positions = {}
     low = first_block
     while low <= last_block:
         high = min(low + chunk - 1, last_block)
@@ -142,6 +179,12 @@ def fetch_events(rpc, first_block, last_block, chunk):
         )
         for log in logs:
             block = int(log["blockNumber"], 16)
+            index = int(log["logIndex"], 16)
+            tx_index = int(log["transactionIndex"], 16)
+            topic = log["topics"][0].lower()
+            if (block, index) in positions:
+                raise RuntimeError(f"duplicate log index {index} at block {block}")
+            positions[block, index] = (topic, tx_index)
             block_hash = (log.get("blockHash") or "").lower()
             if log.get("blockTimestamp") is not None:
                 timestamp = int(log["blockTimestamp"], 16)
@@ -158,10 +201,10 @@ def fetch_events(rpc, first_block, last_block, chunk):
             event = {
                 "block": block,
                 "timestamp": timestamp,
-                "log_index": int(log["logIndex"], 16),
-                "tx_index": int(log["transactionIndex"], 16),
+                "log_index": index,
+                "tx_index": tx_index,
             }
-            if log["topics"][0].lower() == SYNC_TOPIC:
+            if topic == SYNC_TOPIC:
                 event["usdc"], event["weth"] = amounts
                 syncs.append(event)
             else:
@@ -170,6 +213,11 @@ def fetch_events(rpc, first_block, last_block, chunk):
                              usdc_in=usdc_in, weth_in=weth_in)
                 swaps.append(event)
         low = high + 1
+    # The pair emits Sync immediately before Swap (PF-150). RPC rows may arrive unordered.
+    for swap in swaps:
+        block, index = swap["block"], swap["log_index"]
+        if positions.get((block, index - 1)) != (SYNC_TOPIC, swap["tx_index"]):
+            raise RuntimeError(f"Swap at block {block} log {index} lacks its preceding Sync")
     for events in (syncs, swaps):
         events.sort(key=lambda e: (e["block"], e["log_index"]))
     return syncs, swaps
@@ -192,10 +240,15 @@ def fetch_prices(first_second, last_second):
         if not rows:
             break
         for row in rows:
-            available_second = (row[6] + 999) // 1000
+            opened, closed = row[0], row[6]
+            if opened % 1000 or closed != opened + 999:
+                raise ValueError(f"unexpected {SYMBOL} candle interval {opened}..{closed}")
+            if opened < start_ms:
+                raise ValueError(f"duplicate or out-of-order {SYMBOL} candle at {opened}")
+            available_second = opened // 1000 + 1
             if first_second <= available_second <= last_second:
                 prices[available_second] = to_micro(row[4])
-        start_ms = rows[-1][0] + 1000
+            start_ms = opened + 1000
     return prices
 
 

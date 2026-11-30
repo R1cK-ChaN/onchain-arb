@@ -13,6 +13,16 @@ def candle(open_second, price):
 
 
 class PricingTest(unittest.TestCase):
+    def test_rejects_duplicate_or_malformed_one_second_candles(self):
+        first = candle(99, 200)
+        duplicate = candle(99, 201)
+        early_close = [*duplicate[:6], 99998]
+        shifted = [99001, *duplicate[1:6], 100000]
+        for rows in ([first, early_close], [first, duplicate], [early_close], [shifted]):
+            with self.subTest(rows=rows), patch.object(markout, "http_json", return_value=rows):
+                with self.assertRaisesRegex(ValueError, "candle"):
+                    markout.fetch_prices(100, 100)
+
     def test_lookback_uses_the_age_of_the_candle_close(self):
         with patch.object(markout, "http_json", return_value=[candle(39, 123)]):
             prices = markout.fetch_prices(40, 40)

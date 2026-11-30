@@ -37,6 +37,23 @@ def read_window(logs, end):
 
 
 class EventTest(unittest.TestCase):
+    def test_swap_requires_a_unique_index_and_its_preceding_sync(self):
+        sync = log(SYNC, 123, 100, 0, (1000, 1000))
+        swap = log(SWAP, 123, 100, 1, (100, 0, 0, 1))
+        rpc = Mock()
+        for case, rows, reason in [
+            ("repeated Swap", [sync, swap, swap], "duplicate"),
+            ("repeated Sync", [sync, sync, swap], "duplicate"),
+            ("missing Sync", [swap], "preceding Sync"),
+            ("index gap", [sync, dict(swap, logIndex="0x2")], "preceding Sync"),
+            ("other transaction", [sync, dict(swap, transactionIndex="0x5")], "preceding Sync"),
+            ("other block", [sync, dict(swap, blockNumber="0x7c")], "preceding Sync"),
+        ]:
+            with self.subTest(case=case):
+                rpc.call.return_value = rows
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    markout.fetch_events(rpc, 123, 124, 2)
+
     def fallback_log(self):
         row = log(SYNC, 10, 100, 2, (2_000 * USDC, WETH))
         del row["blockTimestamp"]
@@ -44,9 +61,15 @@ class EventTest(unittest.TestCase):
         return row
 
     def rpc_responses(self, results, cache):
-        replies = [io.BytesIO(json.dumps({"result": result}).encode()) for result in results]
+        results = iter(results)
+
+        def reply(request, timeout):
+            request_id = json.loads(request.data)["id"]
+            return io.BytesIO(json.dumps({"jsonrpc": "2.0", "id": request_id,
+                                          "result": next(results)}).encode())
+
         self.enterContext(patch.object(markout, "DATA_DIR", cache))
-        return self.enterContext(patch.object(markout.urllib.request, "urlopen", side_effect=replies))
+        return self.enterContext(patch.object(markout.urllib.request, "urlopen", side_effect=reply))
 
     def test_timestamp_fallback_rejects_another_header_at_the_same_height(self):
         row = self.fallback_log()

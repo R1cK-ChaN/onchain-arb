@@ -24,7 +24,9 @@ run needs an endpoint that still serves the window.
 1. Reads the pair's `Swap` and `Sync` logs across the same block range
    (PF-5, PF-125, PF-149). Each `Swap` gives the pool's signed token
    flows, including the first swap in the window. Each `Sync` gives one
-   post-update reserve price, including updates without a swap. If a log
+   post-update reserve price, including updates without a swap. The script
+   rejects repeated log indices within a block. It checks that the log just
+   before each `Swap` is a `Sync` from the same transaction (PF-150). If a log
    omits its timestamp, the script checks the block hash before using a
    timestamp from a header.
 2. For each block timestamp, takes the latest Binance one-second candle
@@ -32,6 +34,7 @@ run needs an endpoint that still serves the window.
    UTC it can use the close at 11:59:59.999 UTC. If a candle is missing,
    the script uses an earlier close only if it is at most 60 seconds old.
    A close at 11:58:59.999 UTC is already 60.001 seconds old and is excluded.
+   Repeated candles and rows with invalid one-second intervals stop the run.
 3. Values each swap in micro-USDC. It adds the net USDC received to the net
    WETH received times the reference price, rounding down to a whole
    micro-USDC. It groups positive, negative and zero results separately.
@@ -91,8 +94,8 @@ swaps were larger on average, at 1,110.90 USDC versus 522.56 USDC, and
 their losses outweighed the gains.
 
 Only the prices 12 s before and 1 min after block time put the pool ahead
-in this window. Replaying the preceding window (blocks 26526129..26527328)
-with the corrected script still gives positive totals at all five times,
+in this window. An earlier replay of blocks 26526129..26527328
+gave positive totals at all five times,
 including +606.596713 USDC at block time. Both windows had timestamps in
 every log and closes just 1 ms before every reference time. The change
 in sign comes from measuring different swaps and prices.
@@ -103,6 +106,14 @@ valuation instant. We have not revalued that window with the corrected method.
 
 ## What this lesson cannot tell
 
+- For blocks 26527329..26527841 the saved report records 42 paired swaps
+  and a close 1 ms before every price read. Only the summary and figure
+  were available for this audit. They cannot establish unique log indices,
+  individual Sync/Swap pairs, or unique, well-formed candle rows. The
+  script now checks response IDs on download. No request IDs or HTTP retry
+  headers were available for this window. A JSON-RPC rate-limit error
+  would have stopped the old run. An HTTP retry delay only changes when
+  the pinned data is retrieved.
 - The candles give a benchmark on one exchange. We did not check order-book
   depth, exchange fees, gas or payments for transaction position. A trader's
   realized profit and the time of their decision are unknown.
