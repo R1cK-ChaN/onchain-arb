@@ -1591,15 +1591,16 @@ The auction sells control for the **next** round. For round `r` the start is
 `offsetTimestamp + r * roundDurationSeconds` in Unix seconds. The end in the
 events is inclusive, `start + roundDurationSeconds - 1`. On Arbitrum One,
 `roundTimingInfo()` returned offset `1741687071` and duration `60` at blocks
-422816395, 437039731, 507945587 and 528801271. Rounds on that clock start
-at second 51 of each UTC minute. A change of clock emits
-`SetRoundTimingInfo(uint64,int64,uint64,uint64,uint64)`. The first pair
-returned by `resolvedRounds()` holds the controller and round number of the
-most recent settlement.
+422816395, 437054250 (original March scan), 437054251 (March replay),
+507945587 and 528801271. Rounds on that clock start at second 51 of each
+UTC minute. A change of clock emits
+`SetRoundTimingInfo(uint64,int64,uint64,uint64,uint64)`. The two pairs in
+`resolvedRounds()` hold the controller and round number for the two most
+recent settlements, newest first.
 
 See also PF-89, PF-90.
 - **Source:** [Round time calculation](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/RoundTimingInfo.sol),
-  [settlement for the next round](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol)
+  [settlement for the next round](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol),
   [timing event and getter](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol)
   and [resolved rounds in newest-first order](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L562-L566).
   Lesson 23 read the getter by block hash and checked each sampled award's timestamps.
@@ -1609,10 +1610,10 @@ See also PF-89, PF-90.
 
 `reservePrice()` is the active auction's minimum acceptable bid.
 `minReservePrice()` is the lower bound for setting that reserve. At Arbitrum
-One blocks 422816395, 437039731, 507945587 and 528801271 both getters returned
-`1000000000000000` wei of WETH (0.001 WETH). At the same blocks `biddingToken()`
-returned `0x82af49447d8a07e3bd95bd0d56f35241523fbab1`, whose `decimals()` was
-18. The November block still holds these settings after retirement.
+One blocks 422816395, 437054250, 437054251, 507945587 and 528801271 both
+getters returned `1000000000000000` wei of WETH (0.001 WETH). At the same
+blocks `biddingToken()` returned `0x82af49447d8a07e3bd95bd0d56f35241523fbab1`,
+whose `decimals()` was 18. The November block still holds these settings after retirement.
 Reserve updates emit `SetReservePrice(uint256,uint256)` (old and new values).
 
 See also PF-86, PF-89.
@@ -1628,11 +1629,16 @@ records one winning round. After the signature, the three topics are
 `isMultiBidAuction`, `firstPriceBidder` and `firstPriceExpressLaneController`.
 The data words are `round`, `firstPriceAmount`, `price`, `roundStartTimestamp`
 and `roundEndTimestamp`. The contract debits the winning bidder by `price`.
-A single valid bid pays the reserve. With two valid bids the winner pays
-the second bid. `firstPriceAmount` is the winner's offered amount.
+The contract trusts the auctioneer to choose the settlement path based on
+the qualifying bids it receives. On the single-bid path the auctioneer
+submits the winning bid and the winner pays the reserve. On the multi-bid
+path it submits the top two bids and the winner pays the second bid. The
+flag records that choice. The event omits the total number of bids the
+auctioneer received. `firstPriceAmount` is the winner's offered amount.
 
 See also PF-87, PF-88, PF-90.
-- **Source:** [Event declaration](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol#L83-L104)
+- **Source:** [Event declaration](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol#L83-L104),
+  [auctioneer's choice of settlement path](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol#L400-L420)
   and [charge to the winning bidder and settlement paths](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L349-L503).
 - **Checked:** 2026-11-30
 
