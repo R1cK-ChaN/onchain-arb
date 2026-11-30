@@ -3,13 +3,13 @@
 from pathlib import Path
 
 
-# README.md, "Observed on blocks 26528221–26528284", after the amounts table.
+# README.md, "Observed on blocks 26527619–26528118", after the amounts table.
 # All six percentages use measured income (priority plus net remainder).
-FIRST_BLOCK, LAST_BLOCK = 26528221, 26528284
-WINDOW_SHARE = 76.52
-BOOTSTRAP_LOW, BOOTSTRAP_HIGH = 29.27, 90.65
-BLOCK_MEDIAN = 18.81
-FIRST_QUARTILE, THIRD_QUARTILE = 3.92, 31.44
+FIRST_BLOCK, LAST_BLOCK = 26527619, 26528118
+WINDOW_SHARE = 41.65
+BOOTSTRAP_LOW, BOOTSTRAP_HIGH = 28.69, 54.12
+BLOCK_MEDIAN = 11.70
+FIRST_QUARTILE, THIRD_QUARTILE = 1.41, 36.74
 AXIS_MAX = 100
 
 

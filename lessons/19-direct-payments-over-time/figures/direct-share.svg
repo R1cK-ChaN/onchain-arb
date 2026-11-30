@@ -1,27 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="360" height="306" viewBox="0 0 360 306"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="16">
   <title id="title">Net remainder's share of income</title>
-  <desc id="desc">Across blocks 26528221–26528284, the net remainder was 76.52% of measured recipient income, with a 95% bootstrap interval of 29.27%–90.65%. The median block share was 18.81%, and the middle half of block shares spanned 3.92%–31.44%.</desc>
+  <desc id="desc">Across blocks 26527619–26528118, the net remainder was 41.65% of measured recipient income, with a 95% bootstrap interval of 28.69%–54.12%. The median block share was 11.70%, and the middle half of block shares spanned 1.41%–36.74%.</desc>
   <style>
     :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
   </style>
   <text x="16" y="27" font-size="21" font-weight="bold">Net remainder's share of income</text>
-  <text x="16" y="50">Blocks 26528221–26528284</text>
+  <text x="16" y="50">Blocks 26527619–26528118</text>
 
   <text x="16" y="84" font-weight="bold">Whole-window share</text>
-  <text x="264.86" y="105" text-anchor="middle">76.52%</text>
-  <path d="M113.66 117H310.08 M113.66 112v10 M310.08 112v10"
+  <text x="153.28" y="105" text-anchor="middle">41.65%</text>
+  <path d="M111.81 117H193.18 M111.81 112v10 M193.18 112v10"
         stroke="#168579" stroke-width="2.5" fill="none"/>
-  <circle cx="264.86" cy="117" r="5.5" fill="#168579"/>
+  <circle cx="153.28" cy="117" r="5.5" fill="#168579"/>
   <text x="16" y="146">95% bootstrap interval</text>
-  <text x="344" y="146" text-anchor="end">29.27%–90.65%</text>
+  <text x="344" y="146" text-anchor="end">28.69%–54.12%</text>
 
   <text x="16" y="181" font-weight="bold">Per-block median</text>
-  <text x="80.19" y="202" text-anchor="middle">18.81%</text>
-  <rect x="32.54" y="210" width="88.06" height="10" fill="#6e7f91"/>
-  <path d="M80.19 207v16" stroke="currentColor" stroke-width="3"/>
+  <text x="57.44" y="202" text-anchor="middle">11.70%</text>
+  <rect x="24.51" y="210" width="113.06" height="10" fill="#6e7f91"/>
+  <path d="M57.44 207v16" stroke="currentColor" stroke-width="3"/>
   <text x="16" y="244">Middle half of blocks</text>
-  <text x="344" y="244" text-anchor="end">3.92%–31.44%</text>
+  <text x="344" y="244" text-anchor="end">1.41%–36.74%</text>
 
   <path d="M20 259H340" stroke="currentColor"/>
   <path d="M20 259v5" stroke="currentColor"/>
