@@ -1075,7 +1075,7 @@ See also PF-13, PF-17, PF-39, PF-40, PF-96.
   for the table and the two position systems. The underlying tokens also
   match the [adapter's Polygon deployment file](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/addresses.json).
   The [split](https://github.com/Polymarket/ctf-exchange-v2/blob/ccc0596074f4dfd62c944fbca4de252893b82b4b/src/adapters/CtfCollateralAdapter.sol#L54-L75)
-  and [conversion](https://github.com/Polymarket/ctf-exchange-v2/blob/ccc0596074f4dfd62c944fbca4de252893b82b4b/src/adapters/NegRiskCtfCollateralAdapter.sol#L57-L90)
+  and [USDC.e wrap on conversion](https://github.com/Polymarket/ctf-exchange-v2/blob/ccc0596074f4dfd62c944fbca4de252893b82b4b/src/adapters/NegRiskCtfCollateralAdapter.sol#L86-L97)
   show how pUSD moves. At block 98215913 the pUSD adapter's getters matched
   Conditional Tokens, the Neg Risk Adapter, pUSD and both underlying tokens.
   The pUSD proxy reported six decimals.
@@ -1091,7 +1091,7 @@ NO token IDs using its wrapped collateral.
 
 See also PF-38, PF-40.
 - **Source:** [NegRiskIdLib](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/src/libraries/NegRiskIdLib.sol),
-  [NegRiskAdapter ID functions](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/src/NegRiskAdapter.sol#L70-L92).
+  [condition and position ID functions](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/src/NegRiskAdapter.sol#L79-L103).
   For Gamma event 770450 at block 98215913, the question count, all five
   condition IDs and all ten position IDs matched the adapter.
 - **Checked:** 2026-11-30
@@ -1105,7 +1105,7 @@ also releases `(k - 1) * (a - fee)` collateral units. When the fee is
 positive, the vault receives the withheld shares and collateral.
 
 See also PF-17, PF-38, PF-39.
-- **Source:** [NegRiskAdapter.convertPositions](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/src/NegRiskAdapter.sol#L212-L322).
+- **Source:** [fee calculation, collateral release and YES transfers in `NegRiskAdapter.convertPositions`](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/src/NegRiskAdapter.sol#L330-L355).
   At Polygon block 98215913 the adapter returned zero fee bps for Gamma
   event 770450. Fork conversions with one and two NO positions each left
   one full YES share in all five questions after the initial splits. The
