@@ -37,7 +37,7 @@ contract TwoPoolArb {
     error TransferFailed();
 
     function roundTrip(IPair first, IPair second, address tokenIn, uint256 amountIn) external returns (uint256 profit) {
-        // PF-7: a V2 pair expects its input to arrive before swap() is called.
+        // This route prepays each pair and calls swap() with empty callback data (PF-7).
         if (!IERC20(tokenIn).transferFrom(msg.sender, address(first), amountIn)) revert TransferFailed();
 
         (uint256 middle, address tokenMiddle) = _swap(first, tokenIn, amountIn, address(second));

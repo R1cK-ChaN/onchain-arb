@@ -27,6 +27,7 @@ contract TwoPoolArbTest {
     // PF-1, PF-3
     address private constant USDC = 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48;
     address private constant WETH = 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2;
+    // PF-103 identifies both USDC/WETH pairs.
     IPair private constant UNI = IPair(0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc);
     IPair private constant SUSHI = IPair(0x397FF1542f962076d0BFE58eA045FfA2d347ACa0);
 
@@ -246,19 +247,25 @@ library Sizing {
         pure
         returns (uint256)
     {
-        uint256 a = 997 * 997 * usdc1 * weth2;
-        uint256 b = 1000 * 1000 * weth1 * usdc2;
-        uint256 c = 997 * (1000 * usdc2 + 997 * usdc1);
-        if (a <= b) return 0;
-        // The split, floored roots avoid a 256-bit overflow and only seed the first-hop quote.
-        uint256 root = _sqrt(a) * _sqrt(b);
-        if (root <= b) return 0;
-        uint256 middle = V2Math.amountOut((root - b) / c, weth1, usdc1);
+        uint256 seed = splitRootSeed(usdc1, weth1, usdc2, weth2);
+        if (seed == 0) return 0;
+        uint256 middle = V2Math.amountOut(seed, weth1, usdc1);
 
         // Invert the first hop with ceiling division: this is the least WETH that buys this much USDC.
         uint256 denominator = 997 * (usdc1 - middle);
         uint256 input = (1000 * weth1 * middle + denominator - 1) / denominator;
         return V2Math.amountOut(middle, usdc2, weth2) > input ? input : 0;
+    }
+
+    function splitRootSeed(uint256 usdc1, uint256 weth1, uint256 usdc2, uint256 weth2) internal pure returns (uint256) {
+        uint256 a = 997 * 997 * usdc1 * weth2;
+        uint256 b = 1000 * 1000 * weth1 * usdc2;
+        if (a <= b) return 0;
+        // Taking the roots separately avoids overflow when a * b exceeds uint256.
+        uint256 root = _sqrt(a) * _sqrt(b);
+        if (root <= b) return 0;
+        uint256 c = 997 * (1000 * usdc2 + 997 * usdc1);
+        return (root - b) / c;
     }
 
     function _sqrt(uint256 x) private pure returns (uint256 y) {
@@ -283,7 +290,10 @@ contract SizingTest {
         uint256 smaller = 4_406_347_091_025_662_580;
         uint256 middle = 7_469_187_385;
 
-        require(V2Math.amountOut(published, weth1, usdc1) == middle, "published first hop");
+        uint256 splitSeed = Sizing.splitRootSeed(usdc1, weth1, usdc2, weth2);
+        require(splitSeed == published, "split-root seed");
+        require(V2Math.amountOut(splitSeed, weth1, usdc1) == middle, "split-root first hop");
+        require(V2Math.amountOut(4_406_347_091_505_514_388, weth1, usdc1) == middle, "joint-root first hop");
         require(V2Math.amountOut(smaller, weth1, usdc1) == middle, "smaller first hop");
         require(V2Math.amountOut(smaller - 1, weth1, usdc1) < middle, "lower edge");
         uint256 back = V2Math.amountOut(middle, usdc2, weth2);

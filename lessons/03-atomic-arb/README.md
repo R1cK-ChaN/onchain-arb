@@ -21,12 +21,13 @@ to a free public Ethereum endpoint that does.
 
 ## What it does
 
-The trader wraps ETH into WETH on the fork (PF-8). In these tests, `roundTrip`
-transfers the caller's WETH into Uniswap. Uniswap sends USDC directly to
-SushiSwap, and SushiSwap sends WETH back to the caller (PF-7). If the caller
-receives **at most the input**, the call reverts, undoing both swaps and the
-transfer. The caller never has to hold USDC between the two swaps. Anyone
-can call the contract, and it trusts the supplied pool addresses.
+On the fork, the test contract wraps ETH (PF-8) and transfers the WETH to
+the trader. The trader approves `TwoPoolArb` to spend it. In these tests,
+`roundTrip` transfers the caller's WETH into Uniswap. Uniswap sends USDC
+directly to SushiSwap, and SushiSwap sends WETH back to the caller (PF-7).
+If the caller receives **at most the input**, the call reverts, undoing both
+swaps and the transfer. The caller never has to hold USDC between the two
+swaps. Anyone can call the contract, and it trusts the supplied pool addresses.
 [Contract](src/TwoPoolArb.sol) · [Protocol facts](../../docs/protocol-facts.md)
 
 1. **Untouched pools.** The test checks that the starting prices are inside
@@ -57,7 +58,7 @@ All profits are before gas.
 | Measurement | Result |
 |---|---:|
 | Gap before the sale | +3.82 bps |
-| 1 WETH on the untouched pools | 0.978585762217428441 WETH quoted, reverted |
+| 1 WETH on the untouched pools | Quoted return of 0.978585762217428441 WETH, a loss of 0.021414237782571559 WETH. The trade reverted. |
 | Sale on SushiSwap | 5 WETH for 7,667.011989 USDC |
 | Value of the 5 WETH at the pre-sale Uniswap spot price | 8,272.285823 USDC |
 | Gap after the sale | −1,363.22 bps |
@@ -69,7 +70,7 @@ All profits are before gas.
 | Exact break-even check after the sale | 697,730,027 wei of WETH in and out in the quote, reverted |
 | Same candidate input after the rival traded | 4.124265435532794202 WETH quoted, reverted |
 
-![At block 26527187 the first trader after the sale gained 0.321 WETH before gas. The untouched-pool and late trades reverted with zero WETH balance change.](figures/round-trip-outcomes.svg)
+![On a fork of block 26527187, the untouched pools quoted a loss of 0.021 WETH and the late trade a loss of 0.281 WETH. Both trades reverted with zero WETH balance change. The first trader after the sale gained 0.321 WETH before gas.](figures/round-trip-outcomes.svg)
 
 ## Reading the result
 
@@ -86,13 +87,15 @@ its WETH balance unchanged. At exact break-even the revert also restored
 both pools' reserves and the trader's balance.
 
 Integer rounding matters even when two trial sizes earn less. At the
-original block 26499325, the published 4.406347091505514387 WETH and the
-smaller 4.406347091025662580 WETH both bought 7,469.187385 USDC and
-returned 4.732193294363645966 WETH. The smaller input earned 479,851,807
-wei more. At that block, taking the two square roots separately shifted the
-starting estimate down by one wei. Both estimates bought the same amount
-of USDC. At both blocks the profitable trade succeeded and the two trades
-quoted at a loss reverted.
+original block 26499325, rounding the two square roots separately gave
+4.406347091505514387 WETH. Taking the square root of the product gave
+4.406347091505514388 WETH, one wei more. The first swap quoted 7,469.187385
+USDC for either input. The smallest input for that much USDC was
+4.406347091025662580 WETH. The quoted final return was 4.732193294363645966
+WETH for all three inputs. The smallest input therefore earned 479,851,807
+wei more than the split-root estimate would have earned.
+At both blocks the profitable trade succeeded and the two trades quoted
+at a loss reverted.
 
 ## What this lesson cannot tell
 
@@ -102,15 +105,17 @@ also accounts for calldata, its own access history and any end-of-transaction
 refund (PF-135). The test recorded no standalone transaction receipt.
 
 The test sets the trade order and gives the trader its starting WETH.
-It does not measure competition for that position. Lesson 4 explores
-borrowing the input within the transaction.
+It does not measure competition for that position. In lesson 4, the contract
+borrows USDC from Uniswap, swaps it for WETH on SushiSwap, and repays
+Uniswap with part of that WETH in the same transaction (PF-103).
 
 ## Offline checks
 
 With Python, Foundry and solc 0.8.30 installed, run these from the repository
-root. The sizing regression uses fixed reserves from block 26499325. The
-figure test regenerates the SVG twice and compares the bytes. Only the fork
-scenarios need RPC state.
+root. At the fixed reserves from block 26499325, Python checks both starting
+estimates. Solidity checks the estimate used by the test and the smallest
+input that buys the same USDC. The figure test regenerates the SVG twice
+and compares the bytes. Only the fork scenarios need RPC state.
 
 ```bash
 python3 lessons/03-atomic-arb/figures.py

@@ -6,10 +6,11 @@ from pathlib import Path
 # README.md, "Observed on a fork of block 26527187". WETH amounts are in wei.
 FORK_BLOCK = 26_527_187
 WETH = 10**18
+UNTOUCHED_LOSS = WETH - 978_585_762_217_428_441
 CANDIDATE_INPUT = 4_404_983_422_107_371_163
 PROFIT = 320_685_892_563_254_695
 SCENARIOS = (
-    ("Inside the fee band", "Reverted", 978_585_762_217_428_441 - WETH, 0),
+    ("Inside the fee band", "Reverted", -UNTOUCHED_LOSS, 0),
     ("First after the sale", "Filled", PROFIT, PROFIT),
     ("Second, same trade", "Reverted", 4_124_265_435_532_794_202 - CANDIDATE_INPUT, 0),
 )
@@ -47,7 +48,7 @@ def round_trip_outcomes():
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 320 320"
      role="img" aria-labelledby="title desc" font-family="Roboto, Arial, sans-serif" font-size="15" fill="currentColor">
   <title id="title">Two losing round trips revert</title>
-  <desc id="desc">On a local fork of block {FORK_BLOCK}, only the first trader after the sale gains WETH. Both negative quotes revert with zero WETH balance change before gas.</desc>
+  <desc id="desc">On a local fork of block {FORK_BLOCK}, the untouched pools quoted a loss of {UNTOUCHED_LOSS / WETH:.3f} WETH. That trade and the late trade both reverted with zero WETH balance change. Only the first trader after the sale gained WETH before gas.</desc>
   <style>
     svg {{ color: #20262e; background: #fff; }}
     @media (prefers-color-scheme: dark) {{ svg {{ color: #e7edf3; background: #151a20; }} }}
