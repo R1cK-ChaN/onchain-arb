@@ -252,6 +252,8 @@ caller's WETH balance and sends the caller `wad` wei of ETH.
   On a local fork of block 26499325, withdrawing 244384180092141387 units
   reduced WETH's ETH balance by that many wei. The calling contract sent
   the same amount on to the test fee recipient.
+- **Checked:** 2026-11-30
+
 ### PF-113
 
 Under Ethereum's Osaka rules, an ordinary call transaction with an empty

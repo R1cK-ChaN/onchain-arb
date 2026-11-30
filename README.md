@@ -28,6 +28,7 @@ to a live network. See [AGENTS.md](AGENTS.md) for the rules.
 | 20 | [When the YES and NO books disagree](lessons/20-mirror-exceptions/) | Python 3 | ready |
 | 24 | [Buying a near-certain Polymarket outcome](lessons/24-near-certain-prices/) | Python 3 | ready |
 | 27 | [Paying the builder from profit](lessons/27-paying-the-builder-from-profit/) | Python 3, Foundry | ready |
+| 28 | [The gas of a round trip](lessons/28-gas-of-a-round-trip/) | Python 3, Foundry | ready |
 
 Protocol facts the lessons rely on are in
 [docs/protocol-facts.md](docs/protocol-facts.md).
