@@ -16,7 +16,7 @@ allowance is unknown, omit the option. The report will skip the gas comparison.
 lesson=lessons/14-why-tokens-refuse
 gas_units=177185
 RPC_URL=https://eth.drpc.org python3 lessons/09-long-tail-census/census.py \
-  --block 26527315 --gas-units "$gas_units" --top 0 --save "$lesson/data/candidates.json"
+  --block 26527825 --gas-units "$gas_units" --top 0 --save "$lesson/data/candidates.json"
 python3 "$lesson/prepare.py" "$lesson/data/candidates.json" --gas-units "$gas_units"
 ~/.foundry/bin/forge test --root "$lesson" -j 1 -vv > "$lesson/data/fork.log"
 python3 "$lesson/report.py"
@@ -31,7 +31,7 @@ Forge caches fork storage by block. The candidates, sample and raw
 measurements stay in the ignored `data/` directory. Once the log exists,
 `report.py` needs no endpoint.
 
-The census used the free dRPC endpoint at finalized Ethereum block 26527315
+The census used the free dRPC endpoint at finalized Ethereum block 26527825
 on November 30, 2026. All swaps below took place inside `forge test`.
 
 ## What it does
@@ -52,12 +52,14 @@ on November 30, 2026. All swaps below took place inside `forge test`.
    Record a successful swap with zero credit separately.
 4. **Search for a payout boundary.** The ceiling is the token output quoted
    for the largest WETH payment that still leaves the pool's WETH balance
-   within the reserve field (PF-23). Try the census quote and the ceiling.
-   When larger requests fail, divide by 16 down to one raw token unit or a
-   success. Bisect between the largest success and the next tested failure
-   until they are one unit apart. Every trial starts with the same wallet
-   and pool state. The ceiling is a local stress test and can require a
-   large amount of made-up ETH.
+   within the reserve field (PF-23). If the ceiling is zero, there is no
+   positive amount to try. Test the census quote if it lies within the
+   search range. Starting at the ceiling, divide requests by 16 to look
+   for a payout, down to one raw unit if needed. If a larger tested size
+   gave no observed credit, bisect between the largest success and the
+   nearest such size until they are one unit apart. Every trial
+   starts with the same wallet and pool state. The ceiling is a local
+   stress test and can require a large amount of made-up ETH.
 5. **Follow the tokens.** Measure pool-to-buyer receipts on both venues.
    Use the census quote where it paid, or the first paying size found on
    the descending search. Fund the buyer from the cheaper venue when
@@ -85,33 +87,33 @@ transfers. It obtains every candidate token through a paid swap.
 The protocol entries give the contract sources and the dates checked.
 [Protocol facts](../../docs/protocol-facts.md)
 
-## Observed at block 26527315
+## Observed at block 26527825
 
-The 27 rows follow the saved census order. C is the cheaper pool. D is the other pool.
+The 29 rows follow the saved census order. C is the cheaper pool. D is the other pool.
 All token amounts are in each token's smallest unit. All WETH amounts are in wei.
 
-- Both pools paid the buyer for 11 tokens. Only C paid for 1, only D for 2, and neither for 13.
-- 20 pools paid at the search ceiling. 5 paid at a smaller boundary and failed one unit above it. 29 never credited the buyer at any tested size.
-- For 26 of 27 tokens all pool balances were readable. 0 tokens showed a reserve mismatch and 0 showed a balance change in the empty local step.
-- Of 14 funded wallets, 10 sold to C, 8 sold to D, and 11 delivered tokens to the peer.
-- At the original input, 0 tokens gained. Across 3,070 route and input combinations, 205 gained, 4 broke even, and 431 completed at a loss. 4 tokens had a gain before gas. 0 cleared the census gas allowance of 44671698459155 wei at this block.
-- In the USDC control, both routes returned 11502653931270931 wei from 10000000000000000 wei.
+- The search observed buyer credits from both pools for 12 tokens, only from C for 1, only from D for 2, and from neither for 14.
+- 22 pools paid at the search ceiling. For 5, the largest request observed to credit the buyer was below the ceiling. 31 had no observed credit at the tested sizes.
+- For 28 of 29 tokens all pool balances were readable. 0 tokens showed a reserve mismatch and 0 showed a balance change in the empty local step.
+- Of 15 funded wallets, 11 sold to C, 9 sold to D, and 12 delivered tokens to the peer.
+- At the original input, 0 tokens gained. Across 3,342 route and input combinations, 291 gained, 14 broke even, and 469 completed at a loss. 5 tokens had a gain before gas. 0 cleared the census gas allowance of 36884788025805 wei at this block.
+- In the USDC control, both routes returned 11524074941233418 wei from 10000000000000000 wei.
 
 ### Where the tokens arrived
 
-Each column counts tokens. A failed call returned no accepted transfer. An unfunded wallet had no tokens to send. A zero means a successful call left the recipient's balance unchanged.
+Each column counts tokens. A failed call returned no accepted transfer. An unfunded wallet had no tokens to send. A zero means a successful call left the recipient's balance unchanged. Untried means the search ceiling was zero.
 
-| Direction | Full | Short | Extra | Zero | Fell | Failed | Unreadable | Unfunded |
-|---|---|---|---|---|---|---|---|---|
-| C → buyer | 5 | 7 | 0 | 1 | 0 | 14 | 0 | 0 |
-| D → buyer | 7 | 6 | 0 | 1 | 0 | 13 | 0 | 0 |
-| Buyer → C | 3 | 6 | 1 | 0 | 0 | 4 | 0 | 13 |
-| Buyer → D | 4 | 4 | 1 | 0 | 0 | 5 | 0 | 13 |
-| Buyer → peer | 5 | 6 | 0 | 0 | 0 | 3 | 0 | 13 |
+| Direction | Full | Short | Extra | Zero | Fell | Failed | Unreadable | Unfunded | Untried |
+|---|---|---|---|---|---|---|---|---|---|
+| C → buyer | 6 | 7 | 0 | 1 | 0 | 15 | 0 | 0 | 0 |
+| D → buyer | 7 | 7 | 0 | 1 | 0 | 14 | 0 | 0 | 0 |
+| Buyer → C | 4 | 6 | 1 | 0 | 0 | 4 | 0 | 14 | 0 |
+| Buyer → D | 4 | 5 | 1 | 0 | 0 | 5 | 0 | 14 | 0 |
+| Buyer → peer | 6 | 6 | 0 | 0 | 0 | 3 | 0 | 14 | 0 |
 
 ### Pool inventory and largest payout
 
-Gaps are balance minus reserve before any trade. Idle changes are from the empty local step. Both columns give C / D. `top` reached the search ceiling. A failure beside a positive amount is the result at one more raw unit. For `none`, the label is the result at one unit. A dash marks an unreadable balance.
+Gaps are balance minus reserve before any trade. Idle changes are from the empty local step. Both columns give C / D. `top` reached the search ceiling. Any other label beside a positive amount is the result at one more raw unit. For `none`, the label is the result at one unit. A dash marks an unreadable balance.
 
 | # | Token | C | Reserve gap C / D | Idle C / D | Largest C | Largest D |
 |---|---|---|---|---|---|---|
@@ -142,10 +144,12 @@ Gaps are balance minus reserve before any trade. Idle changes are from the empty
 | 25 | `0xc12d1c73ee7dc3615ba4e37e4abfdbddfa38907e` | Sushi | 0 / 0 | 0 / 0 | none (pair-transfer) | none (pair-transfer) |
 | 26 | `0x3d113440db67caf7819d85de16ae4ead7aa9cae8` | Uni | 0 / 0 | 0 / 0 | 750000000000000000000000 (pair-transfer) | none (pair-transfer) |
 | 27 | `0x1321f1f1aa541a56c31682c57b80ecfccd9bb288` | Sushi | 0 / 0 | 0 / 0 | none (pair-transfer) | none (pair-transfer) |
+| 28 | `0x8762db106b2c2a0bccb3a80d1ed41273552616e8` | Sushi | 0 / 0 | 0 / 0 | none (pair-transfer) | none (pair-transfer) |
+| 29 | `0xc50ef449171a51fbeafd7c562b064b6471c36caa` | Sushi | 0 / 0 | 0 / 0 | 80181705788372353350 (top) | 275801596415250801234004 (top) |
 
 ### Receipts and sales
 
-Percentages are the change in the recipient's balance divided by the amount requested, truncated toward zero to two decimal places. Inequality signs distinguish a tiny credit from zero and a small excess from exactly 100%. The two sell columns give the transfer share and sale outcome. An `@` marks the smaller raw amount used when the full wallet failed. The watch column shows the change at the untouched pool during the funding buy and across the selected peer transfer attempt. A dash marks a missing measurement. Tokens absent here had no accepted payout to measure.
+Percentages are the change in the recipient's balance divided by the amount requested, truncated toward zero to two decimal places. Inequality signs distinguish a tiny change from zero and a small excess from exactly 100%. The two sell columns give the transfer share and sale outcome. An `@` marks the smaller raw amount used when the full wallet failed. The watch column shows the change at the untouched pool during the funding buy and across the selected peer transfer attempt. A dash marks a missing measurement. This table includes tokens with a measured buyer receipt, including zero or a decrease.
 
 | # | C → buyer | D → buyer | Funding pool | Buyer → C / sell | Buyer → D / sell | Buyer → peer | Untouched pool, buy / peer |
 |---|---|---|---|---|---|---|---|
@@ -164,6 +168,7 @@ Percentages are the change in the recipient's balance divided by the amount requ
 | 23 | 95% | 95% | C | 95% / ok | 1301913023.85% / ok | 95% | 0 / 0 |
 | 24 | 90% | 90% | C | 90% / ok | 90% / ok | 90% | +20598800084418245958 / 0 |
 | 26 | 95% | — | C | 95% / ok | token-refused / token-refused | 100% | 0 / 0 |
+| 29 | 100% | 88% | C | 100% / ok | 88% / ok | 100% | +910174715331778920 / 0 |
 
 ### Round trips by input size
 
@@ -198,10 +203,12 @@ Each count gives completed / tried. Best is the largest signed WETH change befor
 | 25 | 0/64 | — | 0/64 | — |
 | 26 | 0/53 | — | 0/53 | — |
 | 27 | 0/51 | — | 0/51 | — |
+| 28 | 0/69 | — | 0/69 | — |
+| 29 | 67/67 | +1563452107892 @ 70368744177664 | 67/67 | +1563452107892 @ 70368744177664 |
 
 The fixed-share upper bound is at most one on direct rows 11, 18 and via-buyer rows 9, 11, 18. Its assumptions are in **Reading the result**.
 
-![At block 26527315, neither pool credited the buyer for 13 of the 27 tokens. Four tokens gained WETH at a smaller input. None cleared the census gas allowance.](figures/payouts-and-gains.svg)
+![At block 26527825, neither pool credited the buyer for 14 of the 29 tokens. Five tokens gained WETH at a smaller input. None cleared the census gas allowance.](figures/payouts-and-gains.svg)
 
 ## Reading the result
 
@@ -212,19 +219,23 @@ without putting even one unit in the buyer's wallet. On row 7 the cheap
 pool paid a request for 420,000,000,000,000 raw units and refused a request
 for one more. A trial at just the larger size would miss that distinction.
 
-Row 9 shows why the route matters. About 9% arrived on each of its measured
-transfers. At the census input even the direct swap lost WETH. At a
-smaller input the direct route gained before gas. Sending through the buyer
-added a second short transfer and produced no gain in the sweep. On row 22
-both sales from the buyer failed, yet a smaller direct round trip gained
-16,280,789,438,542 wei. This was the largest gain measured at block 26527315.
-The census allowed 177,185 gas at 252,118,963 wei per gas, or 44,671,698,459,155 wei.
-None of the four tokens with a gain cleared that allowance. At the earlier
-block 26499575, the same token gained 46,102,904,821,720 wei and was the
-only one to clear that block's allowance of 26,203,628,124,940 wei.
-The actual gas cost of either route was not measured.
+On row 9, about 9% of each measured transfer reached the recipient.
+At block 26527825 the direct route spent the census input of
+507,911,645,800,098 wei and returned 257,141,421,891,991 wei, a loss of
+250,770,223,908,107 wei. At a smaller
+input the direct route gained before gas. Sending through the buyer added
+a second short transfer and produced no gain in the sweep.
 
-On rows 18 and 24, the dear pool's balance increased while the cheap pool
+On row 22 both sales from the buyer failed. A smaller direct round trip
+gained 16,280,789,438,542 wei, the largest gain at block 26527825. The
+census allowed 177,185 gas at 208,171,053 wei per gas, or 36,884,788,025,805 wei.
+Five of 29 tokens gained before gas, up from four of 27 at block 26527315.
+None cleared its block's allowance in either sample. At block 26499575,
+the token now on row 22 gained 46,102,904,821,720 wei and was the only one
+to clear that block's allowance of 26,203,628,124,940 wei. The actual gas
+cost of either route was not measured.
+
+On rows 18, 24 and 29, the dear pool's balance increased while the cheap pool
 was paying the buyer. On row 18 it increased again during a transfer between
 the two ordinary addresses. All their initial balances matched reserves,
 and all stood still in the empty local step. An extra credit during a
@@ -253,7 +264,7 @@ results in the tables use actual receipts and WETH repayments at each size.
   the token's own error. `token-refused` means the direct wallet call
   reverted or gave an unsuccessful return. In the round-trip log, `dust` at
   the buy step means the quote rounded to zero raw token units. At the sell
-  step it means the WETH quote rounded to zero wei. At block 26527315 the
+  step it means the WETH quote rounded to zero wei. At block 26527825 the
   log contained 46 buy-stage and 60 sell-stage `dust` results. These outcomes locate a failed step. They do not
   identify a pause, a wallet rule, a blacklist or the author's intent.
 - The largest payout is the largest **request** observed to credit this
@@ -263,7 +274,7 @@ results in the tables use actual receipts and WETH repayments at each size.
   a different recipient or a wallet with a prior balance could behave
   differently. The round-trip grid likewise gives a best tested input.
 - The idle step has no real intervening transactions. Only the
-  27 after-gas candidates at block 26527315, two venues and one buy direction
+  29 after-gas candidates at block 26527825, two venues and one buy direction
   were tested. Actual gas, ordering, other callers and later blocks were
   not checked.
 
@@ -281,9 +292,10 @@ python3 -m unittest discover -s "$lesson"
 The Solidity checks need the pinned compiler (0.8.30) already installed.
 The local Solidity tests cover integer funding, payout boundaries, both
 units of `dust`, receipt selection across sizes, old pool balances, clock
-changes and rollback. The Python tests also check that the gas allowance
-reaches the report, a readable pool balance is kept after a peer transfer
-attempt, and the saved figure can be reproduced exactly.
+changes and rollback. The Python tests check how the report counts untried
+and unreadable payouts and displays small balance decreases. They also check
+the census gas allowance, the pool balance after a peer transfer attempt,
+and byte-for-byte reproduction of the figure.
 With `data/fork.log` from the published block, also run:
 
 ```bash

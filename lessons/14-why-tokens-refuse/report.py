@@ -27,14 +27,13 @@ def difference(after, before):
 def percent(credit, asked):
     if not asked:
         return "—"
-    if credit < 0:
-        return "-" + percent(-credit, asked)
-    scaled, remainder = divmod(credit * 10_000, asked)
+    scaled, remainder = divmod(abs(credit) * 10_000, asked)
     if remainder and scaled == 0:
-        return "<0.01%"
+        return "-0.01% < change < 0%" if credit < 0 else "<0.01%"
     if remainder and scaled == 10_000:
-        return ">100%"
-    return f"{scaled // 100}.{scaled % 100:02d}%".replace(".00%", "%")
+        return "<-100%" if credit < 0 else ">100%"
+    sign = "-" if credit < 0 else ""
+    return f"{sign}{scaled // 100}.{scaled % 100:02d}%".replace(".00%", "%")
 
 
 @dataclass
@@ -63,8 +62,22 @@ class Payout:
     uncredited: int
     leg: Leg
 
+    @property
+    def outcome(self):
+        if self.largest:
+            return "top" if self.largest == self.ceiling else "below"
+        if self.failure == "empty-domain":
+            return "untried"
+        if self.failure == "unreadable":
+            return "unreadable"
+        return "no-credit"
+
     def bound(self):
-        if self.largest == 0:
+        if self.outcome == "untried":
+            return "untried (empty-domain)"
+        if self.outcome == "unreadable":
+            return "unknown (unreadable at one unit)"
+        if self.outcome == "no-credit":
             return f"none ({self.failure})"
         return f"{self.largest} ({self.failure or 'top'})"
 
@@ -251,14 +264,14 @@ def receipt_class(leg, missing):
 
 
 def receipt_rows(cases):
-    classes = ("full", "short", "extra", "zero", "fell", "failed", "unreadable", "unfunded")
+    classes = ("full", "short", "extra", "zero", "fell", "failed", "unreadable", "unfunded", "untried")
     directions = ("C → buyer", "D → buyer", "Buyer → C", "Buyer → D", "Buyer → peer")
     for column, name in enumerate(directions):
         counts = Counter()
         for case in cases:
             if column < 2:
                 payout = case.payouts[column]
-                missing = "unreadable" if payout.failure == "unreadable" else "failed"
+                missing = payout.outcome if payout.outcome in ("untried", "unreadable") else "failed"
                 counts[receipt_class(payout.leg, missing)] += 1
             else:
                 leg, _ = case.outgoing.get(column - 2, (None, None))
@@ -268,7 +281,9 @@ def receipt_rows(cases):
 
 def render(header, control, cases):
     block, _, base_fee, _, gas_units = header
-    groups = Counter(tuple(bool(payout.largest) for payout in case.payouts) for case in cases)
+    groups = Counter(tuple(bool(payout.largest) for payout in case.payouts) for case in cases
+                     if all(payout.outcome not in ("untried", "unreadable") for payout in case.payouts))
+    unresolved = len(cases) - sum(groups.values())
     outcomes = Counter("gain" if trip.net > 0 else "even" if trip.net == 0 else "loss"
                        for case in cases for trip in case.trips if trip.status == "ok")
     attempts = sum(len(case.trips) for case in cases)
@@ -284,19 +299,22 @@ def render(header, control, cases):
                        zip(case.idle[:2], (case.cheap_token, case.dear_token))) for case in cases)
     drift = sum(any(difference(after, before) not in (None, 0) for before, after in
                     zip(case.idle[:2], case.idle[2:])) for case in cases)
-    payouts = [payout for case in cases for payout in case.payouts]
-    top = sum(payout.largest > 0 and payout.largest == payout.ceiling for payout in payouts)
-    edge = sum(0 < payout.largest < payout.ceiling for payout in payouts)
+    payouts = Counter(payout.outcome for case in cases for payout in case.payouts)
     census_gains = sum(any(trip.size == case.input and trip.status == "ok" and trip.net > 0
                            for trip in case.trips) for case in cases)
     lines = [
         f"## Observed at block {block}", "",
         f"The {len(cases)} rows follow the saved census order. C is the cheaper pool. D is the other pool.",
         "All token amounts are in each token's smallest unit. All WETH amounts are in wei.", "",
-        f"- Both pools paid the buyer for {groups[True, True]} tokens. Only C paid for {groups[True, False]}, "
-        f"only D for {groups[False, True]}, and neither for {groups[False, False]}.",
-        f"- {top} pools paid at the search ceiling. {edge} paid at a smaller boundary and failed one unit above it. "
-        f"{len(payouts) - top - edge} never credited the buyer at any tested size.",
+        f"- The search observed buyer credits from both pools for {groups[True, True]} tokens, "
+        f"only from C for {groups[True, False]}, only from D for {groups[False, True]}, "
+        f"and from neither for {groups[False, False]}."
+        + (f" For {unresolved}, at least one pool was untried or unreadable." if unresolved else ""),
+        f"- {payouts['top']} pools paid at the search ceiling. For {payouts['below']}, the largest request "
+        "observed to credit the buyer was below the ceiling. "
+        f"{payouts['no-credit']} had no observed credit at the tested sizes."
+        + (f" {payouts['untried']} had no positive size to try and {payouts['unreadable']} had an unreadable "
+           "one-unit result." if unresolved else ""),
         f"- For {readable} of {len(cases)} tokens all pool balances were readable. {mismatch} tokens showed a reserve "
         f"mismatch and {drift} showed a balance change in the empty local step.",
         f"- Of {len(funded)} funded wallets, {sum(case.outgoing[0][1] == 'ok' for case in funded)} sold to C, "
@@ -308,24 +326,26 @@ def render(header, control, cases):
         f"- In the USDC control, both routes returned {control[2]} wei from {control[1]} wei.", "",
         "### Where the tokens arrived", "",
         "Each column counts tokens. A failed call returned no accepted transfer. An unfunded wallet had no "
-        "tokens to send. A zero means a successful call left the recipient's balance unchanged.", "",
+        "tokens to send. A zero means a successful call left the recipient's balance unchanged. "
+        "Untried means the search ceiling was zero.", "",
     ]
-    lines.extend(table(["Direction", "Full", "Short", "Extra", "Zero", "Fell", "Failed", "Unreadable", "Unfunded"],
+    lines.extend(table(["Direction", "Full", "Short", "Extra", "Zero", "Fell", "Failed", "Unreadable", "Unfunded", "Untried"],
                        receipt_rows(cases)))
     lines += ["", "### Pool inventory and largest payout", "",
         "Gaps are balance minus reserve before any trade. Idle changes are from the empty local step. "
-        "Both columns give C / D. `top` reached the search ceiling. A failure beside a positive amount "
+        "Both columns give C / D. `top` reached the search ceiling. Any other label beside a positive amount "
         "is the result at one more raw unit. For `none`, the label is the result at one unit. "
         "A dash marks an unreadable balance.", "",
     ]
     lines.extend(table(["#", "Token", "C", "Reserve gap C / D", "Idle C / D", "Largest C", "Largest D"], pool_rows(cases)))
     lines += ["", "### Receipts and sales", "",
               "Percentages are the change in the recipient's balance divided by the amount requested, "
-              "truncated toward zero to two decimal places. Inequality signs distinguish a tiny credit from zero "
+              "truncated toward zero to two decimal places. Inequality signs distinguish a tiny change from zero "
               "and a small excess from exactly 100%. The two sell columns give the transfer share and sale outcome. "
               "An `@` marks the smaller raw amount used when the full wallet failed. The watch column shows the change "
               "at the untouched pool during the funding buy and across the selected peer transfer attempt. "
-              "A dash marks a missing measurement. Tokens absent here had no accepted payout to measure.", ""]
+              "A dash marks a missing measurement. This table includes tokens with a measured buyer receipt, "
+              "including zero or a decrease.", ""]
     lines.extend(table(["#", "C → buyer", "D → buyer", "Funding pool", "Buyer → C / sell", "Buyer → D / sell",
                         "Buyer → peer", "Untouched pool, buy / peer"], direction_rows(cases)))
     lines += ["", "### Round trips by input size", "",

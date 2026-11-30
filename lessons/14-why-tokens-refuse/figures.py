@@ -1,16 +1,16 @@
 from pathlib import Path
 
 
-# README.md, "Observed at block 26527315": pools that credited the buyer,
+# README.md, "Observed at block 26527825": pools that credited the buyer,
 # tokens with a round-trip gain, and tokens that cleared the census gas allowance.
-BLOCK = 26_527_315
+BLOCK = 26_527_825
 PAYOUTS = (
-    ("Both pools", 11),
+    ("Both pools", 12),
     ("Cheaper pool only", 1),
     ("Dearer pool only", 2),
-    ("Neither pool", 13),
+    ("Neither pool", 14),
 )
-GAINS = (("At the census input", 0), ("At a smaller input", 4))
+GAINS = (("At the census input", 0), ("At a smaller input", 5))
 CLEARED_ALLOWANCE = 0
 
 
@@ -30,7 +30,7 @@ def payout_and_gains():
 
     for heading, top, counts, color in (
         ("Pools that paid the buyer", 82, PAYOUTS, "#168579"),
-        ("Round trips that gained WETH before gas", 226, GAINS, "#6e7f91"),
+        ("Tokens with a WETH gain before gas", 226, GAINS, "#6e7f91"),
     ):
         parts.append(f'  <text x="12" y="{top}" font-weight="bold">{heading}</text>')
         bottom = top + 25 * len(counts) + 8

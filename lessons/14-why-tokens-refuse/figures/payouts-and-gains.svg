@@ -5,12 +5,12 @@
   Gains count tokens for which a tested round trip returned more WETH than it cost before gas.</desc>
   <style>:root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }</style>
   <text x="12" y="26" font-size="20" font-weight="bold">Pool payouts and round-trip gains</text>
-  <text x="12" y="50">27 candidate tokens · Local fork of block 26527315</text>
+  <text x="12" y="50">29 candidate tokens · Local fork of block 26527825</text>
   <text x="12" y="82" font-weight="bold">Pools that paid the buyer</text>
   <path d="M151 92V190" stroke="currentColor"/>
   <text x="12" y="111">Both pools</text>
-  <rect x="151" y="100" width="132" height="12" fill="#168579"/>
-  <text x="290" y="111">11</text>
+  <rect x="151" y="100" width="144" height="12" fill="#168579"/>
+  <text x="302" y="111">12</text>
   <text x="12" y="136">Cheaper pool only</text>
   <rect x="151" y="125" width="12" height="12" fill="#168579"/>
   <text x="170" y="136">1</text>
@@ -18,16 +18,16 @@
   <rect x="151" y="150" width="24" height="12" fill="#168579"/>
   <text x="182" y="161">2</text>
   <text x="12" y="186">Neither pool</text>
-  <rect x="151" y="175" width="156" height="12" fill="#168579"/>
-  <text x="314" y="186">13</text>
-  <text x="12" y="226" font-weight="bold">Round trips that gained WETH before gas</text>
+  <rect x="151" y="175" width="168" height="12" fill="#168579"/>
+  <text x="326" y="186">14</text>
+  <text x="12" y="226" font-weight="bold">Tokens with a WETH gain before gas</text>
   <path d="M151 236V284" stroke="currentColor"/>
   <text x="12" y="255">At the census input</text>
   <rect x="151" y="244" width="0" height="12" fill="#6e7f91"/>
   <text x="158" y="255">0</text>
   <text x="12" y="280">At a smaller input</text>
-  <rect x="151" y="269" width="48" height="12" fill="#6e7f91"/>
-  <text x="206" y="280">4</text>
+  <rect x="151" y="269" width="60" height="12" fill="#6e7f91"/>
+  <text x="218" y="280">5</text>
   <path d="M151 284h168" stroke="currentColor"/>
   <path d="M151 284v5" stroke="currentColor"/>
   <text x="151" y="305" text-anchor="middle">0</text>
@@ -36,5 +36,5 @@
   <path d="M319 284v5" stroke="currentColor"/>
   <text x="319" y="305" text-anchor="middle">14</text>
   <text x="235" y="324" text-anchor="middle">Number of tokens</text>
-  <text x="12" y="350">0 of the 4 cleared the census gas allowance.</text>
+  <text x="12" y="350">0 of the 5 cleared the census gas allowance.</text>
 </svg>

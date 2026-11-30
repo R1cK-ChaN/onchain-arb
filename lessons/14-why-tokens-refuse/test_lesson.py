@@ -36,6 +36,30 @@ def fork_log():
 
 
 class ReportTest(unittest.TestCase):
+    def test_untried_and_unreadable_payouts_in_all_summaries(self):
+        lines = fork_log()
+        lines[4] = record("payout", 0, 0, 0, "empty-domain", 0, "", 0, 0, 0)
+        lines[5] = record("payout", 9, 0, 0, "unreadable", 0, "", 0, 0, 0)
+        result = render(*parse(lines))
+        self.assertIn("neither for 0. For 1, at least one pool was untried or unreadable.", result)
+        self.assertIn("0 had no observed credit at the tested sizes. "
+                      "1 had no positive size to try and 1 had an unreadable one-unit result.", result)
+        self.assertIn("| C → buyer | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |", result)
+        self.assertIn("| D → buyer | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |", result)
+        self.assertIn("| untried (empty-domain) | unknown (unreadable at one unit) |", result)
+
+        lines[4] = record("payout", 99, 1, 1, "unreadable", 0, "ok", 1, 0, 1)
+        lines[6:6] = [
+            record("outgoing", 0, "ok", 1, 0, 1, "ok", 1, 1),
+            record("outgoing", 1, "ok", 1, 0, 1, "ok", 1, 1),
+            record("outgoing", 2, "ok", 1, 0, 1, "", 0, 0),
+            record("watch", 1, 1, 10, 1, 10, "ok", 1, 10),
+        ]
+        result = render(*parse(lines))
+        self.assertIn("only from C for 0, only from D for 0, and from neither for 0. For 1,", result)
+        self.assertIn("| 1 (unreadable) | unknown (unreadable at one unit) |", result)
+        self.assertIn("| C → buyer | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |", result)
+
     def test_watch_uses_other_pool_readings_across_peer_attempt(self):
         for status, known, balance, expected in (
             ("zero-credit", 1, 120, "+10 / +20"),
@@ -89,6 +113,11 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(percent(1, 3), "33.33%")
         self.assertEqual(percent(-1, 2), "-50%")
         self.assertEqual(percent(-1, 3), "-33.33%")
+
+    def test_negative_receipt_inequalities(self):
+        self.assertEqual(percent(-1, 20_000), "-0.01% < change < 0%")
+        self.assertEqual(percent(-2, 20_000), "-0.01%")
+        self.assertEqual(percent(-20_001, 20_000), "<-100%")
 
 
 class PrepareTest(unittest.TestCase):
