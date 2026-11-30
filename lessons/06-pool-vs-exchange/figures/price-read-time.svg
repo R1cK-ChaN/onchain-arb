@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320"
      role="img" aria-labelledby="title desc" font-family="Roboto, sans-serif" font-size="14"
      color="#1f2328" fill="currentColor">
-  <title id="title">Pool ahead at two of five times</title>
-  <desc id="desc">For the same 42 swaps, only the prices 12 seconds before and 1 minute after block time put the pool ahead. The scale runs from -5 to 20 USDC.</desc>
+  <title id="title">Pool ahead at all five times</title>
+  <desc id="desc">Across 835 swaps in blocks 26519000–26527999, the pool markout ranged from +514.11 USDC at 12 seconds after block time to +2,745.81 USDC at 12 seconds before.</desc>
   <style>
     @media (prefers-color-scheme: dark) {
       svg { color: #e6edf3; }
@@ -10,34 +10,34 @@
     }
   </style>
   <rect class="paper" width="320" height="320" fill="white"/>
-  <text x="16" y="27" font-size="18" font-weight="bold">Pool ahead at two of five times</text>
-  <text x="16" y="49">Blocks 26527329–26527841</text>
-  <text x="16" y="69">42 swaps in the window</text>
+  <text x="16" y="27" font-size="18" font-weight="bold">Pool ahead at all five times</text>
+  <text x="16" y="49">Blocks 26519000–26527999</text>
+  <text x="16" y="69">835 swaps in the window</text>
   <text x="16" y="96" font-weight="bold">Binance price read</text>
   <text x="304" y="96" text-anchor="end" font-weight="bold">Pool result (USDC)</text>
   <text x="16" y="119">12 s before</text>
-  <text x="304" y="119" text-anchor="end">+17.76</text>
-  <path d="M30 130h260 M82 126v8" stroke="currentColor" stroke-opacity=".4"/>
-  <circle cx="266.72" cy="130" r="4" fill="#307da2"/>
+  <text x="304" y="119" text-anchor="end">+2,745.81</text>
+  <path d="M30 130h261" stroke="currentColor" stroke-opacity=".4"/>
+  <circle cx="268.89" cy="130" r="4" fill="#307da2"/>
   <text x="16" y="157">At block time</text>
-  <text x="304" y="157" text-anchor="end">-1.87</text>
-  <path d="M30 168h260 M82 164v8" stroke="currentColor" stroke-opacity=".4"/>
-  <circle cx="62.58" cy="168" r="4" fill="#307da2"/>
+  <text x="304" y="157" text-anchor="end">+668.92</text>
+  <path d="M30 168h261" stroke="currentColor" stroke-opacity=".4"/>
+  <circle cx="88.20" cy="168" r="4" fill="#307da2"/>
   <text x="16" y="195">12 s after</text>
-  <text x="304" y="195" text-anchor="end">-1.40</text>
-  <path d="M30 206h260 M82 202v8" stroke="currentColor" stroke-opacity=".4"/>
-  <circle cx="67.47" cy="206" r="4" fill="#307da2"/>
+  <text x="304" y="195" text-anchor="end">+514.11</text>
+  <path d="M30 206h261" stroke="currentColor" stroke-opacity=".4"/>
+  <circle cx="74.73" cy="206" r="4" fill="#307da2"/>
   <text x="16" y="233">1 min after</text>
-  <text x="304" y="233" text-anchor="end">+3.72</text>
-  <path d="M30 244h260 M82 240v8" stroke="currentColor" stroke-opacity=".4"/>
-  <circle cx="120.73" cy="244" r="4" fill="#307da2"/>
+  <text x="304" y="233" text-anchor="end">+640.07</text>
+  <path d="M30 244h261" stroke="currentColor" stroke-opacity=".4"/>
+  <circle cx="85.69" cy="244" r="4" fill="#307da2"/>
   <text x="16" y="271">5 min after</text>
-  <text x="304" y="271" text-anchor="end">-3.03</text>
-  <path d="M30 282h260 M82 278v8" stroke="currentColor" stroke-opacity=".4"/>
-  <circle cx="50.52" cy="282" r="4" fill="#307da2"/>
-  <path d="M30 295h260 M30 295v5 M82 295v5 M186 295v5 M290 295v5" fill="none" stroke="currentColor"/>
-  <text x="30" y="314" text-anchor="middle">-5</text>
-  <text x="82" y="314" text-anchor="middle">0</text>
-  <text x="186" y="314" text-anchor="middle">10</text>
-  <text x="290" y="314" text-anchor="middle">20</text>
+  <text x="304" y="271" text-anchor="end">+1,255.02</text>
+  <path d="M30 282h261" stroke="currentColor" stroke-opacity=".4"/>
+  <circle cx="139.19" cy="282" r="4" fill="#307da2"/>
+  <path d="M30 295h261 M30 295v5 M117 295v5 M204 295v5 M291 295v5" fill="none" stroke="currentColor"/>
+  <text x="30" y="314" text-anchor="middle">0</text>
+  <text x="117" y="314" text-anchor="middle">1,000</text>
+  <text x="204" y="314" text-anchor="middle">2,000</text>
+  <text x="291" y="314" text-anchor="middle">3,000</text>
 </svg>
