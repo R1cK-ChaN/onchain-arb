@@ -625,6 +625,50 @@ reserve can stay unchanged.
 - **Source:** [UniswapV2Pair events](https://github.com/Uniswap/v2-core/blob/816075049f811f1b061bca81d5d040b96f4c07eb/contracts/UniswapV2Pair.sol#L44-L54),
   [reserve update](https://github.com/Uniswap/v2-core/blob/816075049f811f1b061bca81d5d040b96f4c07eb/contracts/UniswapV2Pair.sol#L73-L79)
   and [swap accounting and event order](https://github.com/Uniswap/v2-core/blob/816075049f811f1b061bca81d5d040b96f4c07eb/contracts/UniswapV2Pair.sol#L159-L170).
+### PF-74
+
+The Uniswap V2 pair emits `Swap(address,uint256,uint256,uint256,uint256,address)`.
+Its first log topic is
+`0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822`.
+The next two topics hold the caller (`sender`) and output recipient (`to`).
+The four unsigned words in the data are `amount0In`, `amount1In`,
+`amount0Out` and `amount1Out`. The subscripts refer to the pair's
+`token0()` and `token1()`. The inputs are the amounts the pair infers from
+its balances (PF-7). The outputs are the amounts it asked the tokens to
+transfer. The pair emits the event after any swap callback has returned.
+
+- **Source:** [UniswapV2Pair.sol, v1.0.1](https://github.com/Uniswap/v2-core/blob/v1.0.1/contracts/UniswapV2Pair.sol)
+  (`Swap`, `swap`, `token0`, `token1`). Topic computed with `cast keccak`.
+- **Checked:** 2026-11-30
+
+### PF-75
+
+The Uniswap V3 pool emits `Swap(address,address,int256,int256,uint160,uint128,int24)`.
+Its first log topic is
+`0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67`.
+The next two topics hold the caller (`sender`) and output recipient
+(`recipient`). The first two data words are signed amounts for the pool's
+`token0()` and `token1()`. A positive amount is owed to the pool. A
+negative amount gives the quantity the pool pays out, by absolute value.
+The remaining words are the price field `sqrtPriceX96`, active liquidity
+and tick after the swap. The pool emits the event after the swap callback.
+
+- **Source:** [IUniswapV3PoolEvents.sol, v1.0.0](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolEvents.sol),
+  [pool token getters](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolImmutables.sol)
+  and [UniswapV3Pool.swap](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol).
+  Topic computed with `cast keccak`.
+- **Checked:** 2026-11-30
+
+### PF-76
+
+Tether's Ethereum USD₮ contract is `0xdac17f958d2ee523a2206206994597c13d831ec7`.
+It reports the symbol `USDT` and uses 6 decimal places.
+
+- **Source:** [Tether supported protocols, Ethereum Network](https://tether.to/en/supported-protocols/)
+  lists the address. At block 26527180
+  (`0xdaf88386ab49598c79a7f4e263658493f2223abf4d1bba7fdb5672888de859e5`),
+  `symbol()` returned `USDT` and `decimals()` returned 6 in one
+  Multicall3 read (PF-22).
 - **Checked:** 2026-11-30
 
 ## Polymarket
