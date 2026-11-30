@@ -12,11 +12,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from chain import Reader
-from swaps import cycle_route, decode_swap, is_v4_swap, swap_emitters, swap_logs, verified_pools
+from swaps import cycle_route, is_verified_swap, swap_emitters, swap_logs, verified_pools
 
 
 DATA = Path(__file__).resolve().parent / "data"
-END_BLOCK = 64_209_817
+END_BLOCK = 64_238_567
 DEFAULT_RPC = "https://mainnet.base.org"
 DEPOSIT = 0x7E
 
@@ -105,11 +105,7 @@ def classify(reader, blocks, minimum):
     for group in groups.values():
         for tx in group:
             if tx.status == 1 and tx.logs:
-                for log in swap_logs(tx.logs):
-                    pool = pools.get(log["address"].lower())
-                    if is_v4_swap(log) or (pool and decode_swap(log, pool)):
-                        tx.has_swap = True
-                        break
+                tx.has_swap = any(is_verified_swap(log, pools) for log in swap_logs(tx.logs))
                 tx.route = cycle_route(tx.logs, pools, tx.target)
     return rows, groups, pools
 

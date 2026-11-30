@@ -31,6 +31,7 @@ SWAP_BY_FACTORY = {
     **dict.fromkeys(SLIPSTREAM, V3_SWAP),
 }
 SWAP_TOPICS = set(SWAP_BY_FACTORY.values()) | {V4_SWAP}
+POOL_SWAP_WORDS = {V2_SWAP: 4, AERO_SWAP: 4, V3_SWAP: 5, PANCAKE_SWAP: 7}
 
 FACTORY = "0xc45a0155"
 TOKEN0 = "0x0dfe1681"
@@ -155,24 +156,30 @@ class Leg:
     amount_out: int
 
 
-def decode_swap(log, pool):
-    """Return the input and output reported by this pool, in raw token units."""
-    topic = log["topics"][0].lower()
-    if topic != SWAP_BY_FACTORY[pool.factory] or len(log["topics"]) != 3:
+def pool_swap_data(log, pool):
+    """Return the data if this log matches its verified pool's Swap event."""
+    topics = log["topics"]
+    topic = SWAP_BY_FACTORY[pool.factory]
+    if len(topics) != 3 or topics[0].lower() != topic:
         return None
     data = bytes.fromhex(log["data"][2:])
+    return data if len(data) == 32 * POOL_SWAP_WORDS[topic] else None
+
+
+def decode_swap(log, pool):
+    """Return a simple leg's input and output in raw token units."""
+    data = pool_swap_data(log, pool)
+    if data is None:
+        return None
+    topic = log["topics"][0].lower()
     if topic in (V3_SWAP, PANCAKE_SWAP):
-        # Pancake adds two protocol fee words after the tick.
-        words = 7 if topic == PANCAKE_SWAP else 5
-        if len(data) != words * 32:
-            return None
         delta0 = int.from_bytes(data[:32], "big", signed=True)
         delta1 = int.from_bytes(data[32:64], "big", signed=True)
         if delta0 > 0 > delta1:
             return Leg(pool.token0, pool.token1, delta0, -delta1)
         if delta1 > 0 > delta0:
             return Leg(pool.token1, pool.token0, delta1, -delta0)
-    elif len(data) == 4 * 32:
+    else:
         in0, in1, out0, out1 = (
             int.from_bytes(data[i : i + 32], "big") for i in range(0, len(data), 32)
         )
@@ -197,13 +204,16 @@ def v4_deltas(log):
     delta1 = int.from_bytes(data[32:64], "big", signed=True)
     if not all(-(1 << 127) <= d < 1 << 127 for d in (delta0, delta1)):
         return None
-    if (delta0 < 0 < delta1) or (delta1 < 0 < delta0):
-        return delta0, delta1
-    return None
+    return delta0, delta1
 
 
-def is_v4_swap(log):
-    return v4_deltas(log) is not None
+def is_verified_swap(log, pools):
+    """Recognize a supported Swap event even when it has no simple route leg."""
+    address = log["address"].lower()
+    if address == V4_MANAGER:
+        return v4_deltas(log) is not None
+    pool = pools.get(address)
+    return pool is not None and pool_swap_data(log, pool) is not None
 
 
 def v4_cycle(logs, manager_swap, pool_swap, pools, target):
@@ -221,10 +231,12 @@ def v4_cycle(logs, manager_swap, pool_swap, pools, target):
     # supplies the candidate pair in sorted order. Check both tokens and
     # both amounts against transfers at both venues before accepting it.
     delta0, delta1 = deltas
-    if delta0 < 0:
+    if delta0 < 0 < delta1:
         manager_leg = Leg(pool.token0, pool.token1, -delta0, delta1)
-    else:
+    elif delta1 < 0 < delta0:
         manager_leg = Leg(pool.token1, pool.token0, -delta1, delta0)
+    else:
+        return ()
     if manager_leg.token_in != pool_leg.token_out or manager_leg.token_out != pool_leg.token_in:
         return ()
 
@@ -233,6 +245,8 @@ def v4_cycle(logs, manager_swap, pool_swap, pools, target):
         topics = log["topics"]
         if not topics or topics[0].lower() != TRANSFER:
             continue
+        if len(topics) == 4 and log["data"] == "0x":
+            continue  # ERC-721 indexes the token ID and has no data word.
         if len(topics) != 3 or len(log["data"]) != 66:
             return ()
         sender, recipient = map(abi_address, topics[1:])

@@ -19,7 +19,7 @@ def block_fixture():
     receipts = [
         {"transactionIndex": hex(i), "transactionHash": tx, "blockHash": block_hash,
          "blockNumber": "0x10", "gasUsed": "0x9", "cumulativeGasUsed": hex(9 * (i + 1)),
-         "logs": []}
+         "logs": [], "logsBloom": "0x" + "00" * 256}
         for i, tx in enumerate(header["transactions"])
     ]
     return header, receipts
@@ -46,11 +46,25 @@ class BlockTests(unittest.TestCase):
         header, receipts = block_fixture()
         log = {"logIndex": "0x0", "transactionHash": "tx0", "blockHash": header["hash"]}
         receipts[0]["logs"] = [log]
+        receipts[0]["logsBloom"] = "0x" + "00" * 255 + "07"
         self.assertEqual(validate_block(16, header, receipts), receipts)
         for field, value in (("logIndex", "0x1"), ("transactionHash", "tx1"), ("removed", True)):
             receipts[0]["logs"] = [dict(log, **{field: value})]
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, "mismatched log"):
                 validate_block(16, header, receipts)
+
+    def test_clearing_last_logging_receipt_fails(self):
+        header, receipts = block_fixture()
+        receipt = receipts[0]
+        receipt["logs"] = [
+            {"logIndex": hex(i), "transactionHash": "tx0", "blockHash": header["hash"]}
+            for i in range(3)
+        ]
+        receipt["logsBloom"] = "0x" + "00" * 255 + "07"
+        self.assertEqual(validate_block(16, header, receipts), receipts)
+        receipt["logs"].clear()
+        with self.assertRaisesRegex(ValueError, "bloom"):
+            validate_block(16, header, receipts)
 
     def test_cached_block_round_trip_and_missing_block(self):
         header, receipts = block_fixture()

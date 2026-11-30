@@ -61,6 +61,8 @@ def validate_block(number, header, receipts, parent=None):
         gas += int(receipt["gasUsed"], 16)
         if gas != int(receipt["cumulativeGasUsed"], 16):
             raise ValueError(f"wrong cumulative gas at block {number}, position {index}")
+        if bool(int(receipt["logsBloom"], 16)) != bool(receipt["logs"]):
+            raise ValueError(f"receipt bloom disagrees with logs at block {number}, position {index}")
         for log in receipt["logs"]:
             if (
                 int(log["logIndex"], 16) != next_log

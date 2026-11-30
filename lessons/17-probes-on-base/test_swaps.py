@@ -25,7 +25,7 @@ POOLS = {
 }
 
 
-def event(pool, *amounts):
+def event(pool, *amounts, sender=address(77), recipient=address(88)):
     topic = swaps.SWAP_BY_FACTORY[POOLS[pool].factory]
     values = amounts
     if topic in (swaps.V3_SWAP, swaps.PANCAKE_SWAP):
@@ -34,8 +34,16 @@ def event(pool, *amounts):
         values += (7, 0)
     return {
         "address": pool,
-        "topics": [topic, "0x" + word(77), "0x" + word(88)],
+        "topics": [topic, "0x" + word(int(sender, 16)), "0x" + word(int(recipient, 16))],
         "data": "0x" + "".join(map(word, values)),
+    }
+
+
+def transfer(token, sender, recipient, amount):
+    return {
+        "address": token,
+        "topics": [swaps.TRANSFER, "0x" + word(int(sender, 16)), "0x" + word(int(recipient, 16))],
+        "data": "0x" + word(amount),
     }
 
 
@@ -83,6 +91,30 @@ class FactoryChecks(unittest.TestCase):
 
 
 class ReceiptCycles(unittest.TestCase):
+    def test_pool_only_cycle_can_join_two_independent_orders(self):
+        x, y, router = map(address, (201, 202, 203))
+        logs = [
+            transfer(TOKEN_A, x, PAIR_AB, 10),
+            transfer(TOKEN_B, PAIR_AB, x, 20),
+            event(PAIR_AB, 10, 0, 0, 20, sender=router, recipient=x),
+            transfer(TOKEN_A, CL_AB, y, 11),
+            transfer(TOKEN_B, y, CL_AB, 20),
+            event(CL_AB, -11, 20, sender=router, recipient=y),
+        ]
+        self.assertEqual(swaps.cycle_route(logs, POOLS, router), (TOKEN_A, TOKEN_B, TOKEN_A))
+
+    def test_verified_pool_swap_needs_the_factory_event_layout_but_no_simple_leg(self):
+        log = event(CL_AB, 1, 0)
+        self.assertTrue(swaps.is_verified_swap(log, POOLS))
+        self.assertIsNone(swaps.decode_swap(log, POOLS[CL_AB]))
+        for bad in (
+            dict(log, address=address(201)),
+            dict(log, topics=[swaps.V2_SWAP, *log["topics"][1:]]),
+            dict(log, topics=log["topics"][:-1]),
+            dict(log, data=log["data"][:-64]),
+        ):
+            self.assertFalse(swaps.is_verified_swap(bad, POOLS))
+
     def test_v2_v3_round_trip_and_flash_callback_order(self):
         buy = event(PAIR_AB, 9, 0, 0, 2**190)
         sell = event(CL_AB, -10, 2**190)
@@ -142,13 +174,6 @@ class ReceiptCycles(unittest.TestCase):
 class V4Cycles(unittest.TestCase):
     target = address(201)
 
-    def transfer(self, token, sender, recipient, amount):
-        return {
-            "address": token,
-            "topics": [swaps.TRANSFER, "0x" + word(int(sender, 16)), "0x" + word(int(recipient, 16))],
-            "data": "0x" + word(amount),
-        }
-
     def manager_swap(self, amount0, amount1):
         return {
             "address": swaps.V4_MANAGER,
@@ -160,20 +185,29 @@ class V4Cycles(unittest.TestCase):
         manager = swaps.V4_MANAGER
         self.logs = [
             self.manager_swap(13, -50),
-            self.transfer(TOKEN_A, manager, self.target, 13),
-            self.transfer(TOKEN_B, PANCAKE_AB, manager, 50),
-            self.transfer(TOKEN_A, self.target, PANCAKE_AB, 10),
+            transfer(TOKEN_A, manager, self.target, 13),
+            transfer(TOKEN_B, PANCAKE_AB, manager, 50),
+            transfer(TOKEN_A, self.target, PANCAKE_AB, 10),
             event(PANCAKE_AB, 10, -50),
         ]
 
     def test_manager_returns_starting_token_and_three_transfers_close(self):
-        self.assertTrue(swaps.is_v4_swap(self.logs[0]))
+        self.assertTrue(swaps.is_verified_swap(self.logs[0], POOLS))
         self.assertEqual(swaps.swap_emitters(self.logs), {PANCAKE_AB})
         self.assertEqual(swaps.cycle_route(self.logs, POOLS, self.target), (TOKEN_A, TOKEN_B, TOKEN_A))
 
     def test_unrelated_event_preserves_v4_cycle(self):
         other = {"address": address(50), "topics": ["0x" + word(99)], "data": "0x"}
         self.assertEqual(swaps.cycle_route([*self.logs, other], POOLS, self.target),
+                         (TOKEN_A, TOKEN_B, TOKEN_A))
+
+    def test_erc721_transfer_preserves_v4_cycle(self):
+        nft_transfer = {
+            "address": address(50),
+            "topics": [swaps.TRANSFER, "0x" + word(51), "0x" + word(52), "0x" + word(1)],
+            "data": "0x",
+        }
+        self.assertEqual(swaps.cycle_route([*self.logs, nft_transfer], POOLS, self.target),
                          (TOKEN_A, TOKEN_B, TOKEN_A))
 
     def test_v2_sync_before_swap_preserves_v4_cycle(self):
@@ -184,9 +218,9 @@ class V4Cycles(unittest.TestCase):
         }
         receipt = [
             self.manager_swap(13, -50),
-            self.transfer(TOKEN_A, swaps.V4_MANAGER, self.target, 13),
-            self.transfer(TOKEN_A, self.target, PAIR_AB, 10),
-            self.transfer(TOKEN_B, PAIR_AB, swaps.V4_MANAGER, 50),
+            transfer(TOKEN_A, swaps.V4_MANAGER, self.target, 13),
+            transfer(TOKEN_A, self.target, PAIR_AB, 10),
+            transfer(TOKEN_B, PAIR_AB, swaps.V4_MANAGER, 50),
             sync,
             event(PAIR_AB, 10, 0, 0, 50),
         ]
@@ -196,9 +230,9 @@ class V4Cycles(unittest.TestCase):
     def test_manager_can_receive_the_initial_payment(self):
         manager = swaps.V4_MANAGER
         receipt = [self.manager_swap(-10, 50), event(PANCAKE_AB, -13, 50),
-                   self.transfer(TOKEN_B, manager, PANCAKE_AB, 50),
-                   self.transfer(TOKEN_A, self.target, manager, 10),
-                   self.transfer(TOKEN_A, PANCAKE_AB, self.target, 13)]
+                   transfer(TOKEN_B, manager, PANCAKE_AB, 50),
+                   transfer(TOKEN_A, self.target, manager, 10),
+                   transfer(TOKEN_A, PANCAKE_AB, self.target, 13)]
         self.assertEqual(swaps.cycle_route(receipt, POOLS, self.target), (TOKEN_A, TOKEN_B, TOKEN_A))
 
     def test_requires_unique_target_verified_addresses_and_exact_settlement(self):
@@ -218,15 +252,20 @@ class V4Cycles(unittest.TestCase):
         self.assertEqual(swaps.cycle_route(logs, POOLS), ())
         self.assertEqual(swaps.cycle_route(logs, POOLS, address(333)), ())
 
-    def test_recognizable_v4_leg_needs_canonical_delta_width_and_opposite_signs(self):
+    def test_recognizable_v4_swap_needs_the_manager_and_event_layout(self):
         for log in (
             self.manager_swap(1 << 127, -1),
-            self.manager_swap(1, 2),
-            self.manager_swap(0, 0),
+            dict(self.logs[0], address=address(333)),
             dict(self.logs[0], data=self.logs[0]["data"][:-64]),
             dict(self.logs[0], topics=self.logs[0]["topics"][:-1]),
         ):
-            self.assertFalse(swaps.is_v4_swap(log))
+            self.assertFalse(swaps.is_verified_swap(log, POOLS))
+
+    def test_one_sided_v4_swap_counts_but_route_requires_opposing_deltas(self):
+        self.assertTrue(swaps.is_verified_swap(self.manager_swap(-1, 0), POOLS))
+        for deltas in ((-1, 0), (1, 2), (0, 0)):
+            logs = [self.manager_swap(*deltas), *self.logs[1:]]
+            self.assertEqual(swaps.cycle_route(logs, POOLS, self.target), ())
 
 
 if __name__ == "__main__":

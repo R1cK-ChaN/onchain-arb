@@ -121,6 +121,17 @@ class WindowTests(unittest.TestCase):
         self.assertIn("silent at cycle targets | 0 | 0 | 0.000% | 0", report)
         self.assertIn("Fill rate at cycle targets 0/0 = n/a", report)
 
+    def test_verified_v2_swap_with_two_inputs_counts_without_a_simple_leg(self):
+        # At reserves (100000, 100000), the fee-adjusted product after this
+        # swap is 10000259031988918, above the required 10000000000000000.
+        log = swap(PAIR, (102, 1, 0, 100))
+        self.blocks = [block(15, [receipt(BOT, 10), receipt(BOT, 25, logs=[log])])]
+        _, groups, _ = self.classify(1)
+        tx = groups[BOT][1]
+        self.assertTrue(tx.has_swap)
+        self.assertIsNone(swaps.decode_swap(log, POOLS[PAIR]))
+        self.assertEqual(tx.route, ())
+
     def test_later_contract_code_does_not_qualify_an_earlier_transfer(self):
         reader = Mock()
         def codes(targets, header):
