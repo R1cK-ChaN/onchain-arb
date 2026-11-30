@@ -380,6 +380,8 @@ returned `0xce88686553686DA562CE7Cea497CE749DA109f9F` and that contract's
   [fixed-point multiplication](https://github.com/balancer/balancer-v2-monorepo/blob/e91a2b643a49856f51a648d175667c1b48cf3377/pkg/solidity-utils/contracts/math/FixedPoint.sol)
   and [Balancer error codes](https://github.com/balancer/balancer-v2-monorepo/blob/e91a2b643a49856f51a648d175667c1b48cf3377/pkg/interfaces/contracts/solidity-utils/helpers/BalancerErrors.sol).
   Collector and rate read at block 26527187.
+- **Checked:** 2026-11-30
+
 ### PF-123
 
 Receipt status `0x0` means the top-level execution failed. Its ETH value
