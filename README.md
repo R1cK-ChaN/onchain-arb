@@ -25,6 +25,7 @@ to a live network. See [AGENTS.md](AGENTS.md) for the rules.
 | 14 | [Why tokens refuse](lessons/14-why-tokens-refuse/) | Python 3, Foundry | ready |
 | 17 | [Silent calls and arbitrage fills on Base](lessons/17-probes-on-base/) | Python 3 | ready |
 | 18 | [Do outcome prices sit at the edge of their fee band?](lessons/18-fee-band-by-category/) | Python 3 | ready |
+| 20 | [When the YES and NO books disagree](lessons/20-mirror-exceptions/) | Python 3 | ready |
 
 Protocol facts the lessons rely on are in
 [docs/protocol-facts.md](docs/protocol-facts.md).
