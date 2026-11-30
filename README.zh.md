@@ -44,6 +44,7 @@
 | 30 | [Base 上已成交的原子套利普查](lessons/30-arbitrage-census-on-base/) | Python 3 | 可运行 |
 | 31 | [跨链的价差](lessons/31-gaps-across-chains/) | Python 3 | 可运行 |
 | 32 | [Polymarket 上的挂单](lessons/32-resting-orders-on-polymarket/) | Python 3 | 可运行 |
+| 33 | [Uniswap V3 上的即时流动性](lessons/33-jit-liquidity/) | Python 3 | 可运行 |
 | 34 | [清算奖励流向哪里](lessons/34-liquidations/) | Python 3 | 可运行 |
 | 35 | [价差多快被抹平](lessons/35-how-fast-a-gap-closes/) | Python 3 | 可运行 |
 

@@ -48,6 +48,7 @@ which blocks or over which window, and what it could not tell.
 | 30 | [A census of executed atomic arbitrage on Base](lessons/30-arbitrage-census-on-base/) | Python 3 | ready |
 | 31 | [Gaps across chains](lessons/31-gaps-across-chains/) | Python 3 | ready |
 | 32 | [Resting orders on Polymarket](lessons/32-resting-orders-on-polymarket/) | Python 3 | ready |
+| 33 | [Just-in-time liquidity on Uniswap V3](lessons/33-jit-liquidity/) | Python 3 | ready |
 | 34 | [Where the liquidation bonus goes](lessons/34-liquidations/) | Python 3 | ready |
 | 35 | [How fast does a gap close?](lessons/35-how-fast-a-gap-closes/) | Python 3 | ready |
 
