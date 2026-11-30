@@ -97,6 +97,8 @@ The 95% bootstrap interval was 17.40%–45.98%. The per-block median was
 12.63%, with the middle half of blocks between 2.31% and 35.79%. All 500
 blocks had positive recipient income.
 
+![Across blocks 26527006–26527505, direct payments supplied 28.37% of total fee-recipient income. The median per-block share was 12.63%.](figures/direct-share.svg)
+
 The four most frequent labels in the same window were as follows. The last
 three columns use fee-recipient income as the denominator.
 
@@ -160,6 +162,7 @@ weekly average.
 
 ```bash
 python3 -m unittest discover -s lessons/19-direct-payments-over-time
+python3 lessons/19-direct-payments-over-time/figures.py
 ```
 
 The tests use made-up blocks, receipts and recordings. They check the wei

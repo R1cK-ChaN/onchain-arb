@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="306" viewBox="0 0 360 306"
+    role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="16">
+  <title id="title">Direct payments over 500 blocks</title>
+  <desc id="desc">Direct payments supplied 28.37% of total fee-recipient income. The median of the per-block shares was 12.63%.</desc>
+  <style>
+    :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
+  </style>
+  <text x="16" y="27" font-size="21" font-weight="bold">Direct payments over 500 blocks</text>
+  <text x="16" y="50">Blocks 26527006–26527505</text>
+
+  <text x="16" y="84" font-weight="bold">Whole-window share</text>
+  <text x="201.57" y="105" text-anchor="middle">28.37%</text>
+  <path d="M131.36 117H314.27 M131.36 112v10 M314.27 112v10"
+        stroke="#168579" stroke-width="2.5" fill="none"/>
+  <circle cx="201.57" cy="117" r="5.5" fill="#168579"/>
+  <text x="16" y="146">95% bootstrap interval</text>
+  <text x="344" y="146" text-anchor="end">17.40%–45.98%</text>
+
+  <text x="16" y="181" font-weight="bold">Per-block median</text>
+  <text x="100.83" y="202" text-anchor="middle">12.63%</text>
+  <rect x="34.78" y="210" width="214.27" height="10" fill="#6e7f91"/>
+  <path d="M100.83 207v16" stroke="currentColor" stroke-width="3"/>
+  <text x="16" y="244">Middle half of blocks</text>
+  <text x="344" y="244" text-anchor="end">2.31%–35.79%</text>
+
+  <path d="M20 259H340" stroke="currentColor"/>
+  <path d="M20 259v5" stroke="currentColor"/>
+  <text x="20" y="280" text-anchor="middle">0</text>
+  <path d="M84 259v5" stroke="currentColor"/>
+  <text x="84" y="280" text-anchor="middle">10</text>
+  <path d="M148 259v5" stroke="currentColor"/>
+  <text x="148" y="280" text-anchor="middle">20</text>
+  <path d="M212 259v5" stroke="currentColor"/>
+  <text x="212" y="280" text-anchor="middle">30</text>
+  <path d="M276 259v5" stroke="currentColor"/>
+  <text x="276" y="280" text-anchor="middle">40</text>
+  <path d="M340 259v5" stroke="currentColor"/>
+  <text x="340" y="280" text-anchor="middle">50</text>
+  <text x="180" y="300" text-anchor="middle">Direct share of fee-recipient income (%)</text>
+</svg>
