@@ -57,6 +57,15 @@ def event(markets, **fields):
 
 
 class DiscoveryTest(unittest.TestCase):
+    def test_malformed_enabled_fee_is_unknown(self):
+        for schedule in (
+            {"exponent": True, "rate": "0.01", "takerOnly": True},
+            ["0.01"],
+            {"exponent": 1, "rate": "-0.01"},
+        ):
+            with self.subTest(schedule=schedule):
+                self.assertIsNone(collect_books.fee_rate(market(11, feeSchedule=schedule)))
+
     def test_unknown_mixed_and_off_target_fees_do_not_enter_a_class(self):
         for extra_market in (
             market(23, feeSchedule=None),
@@ -72,6 +81,14 @@ class DiscoveryTest(unittest.TestCase):
         newer = market(93, "0", version="v2", positionIds=["13", "14"])
         spec = collect_books.event_spec(event([legacy, newer]), 50)
         self.assertEqual((spec["rate"], spec["tokens"], spec["discovery_ms"]), (0, ["11", "13"], 50))
+
+    def test_yes_positions_must_be_distinct(self):
+        for pair in (["011", "15"], ["013", "13"], ["13", None]):
+            with self.subTest(pair=pair):
+                markets = [market(11), market(13, clobTokenIds=pair)]
+                self.assertIsNone(collect_books.event_spec(event(markets), 50))
+        newer = market(13, version="v2", positionIds=["013", "14"])
+        self.assertEqual(collect_books.event_spec(event([market(11), newer]), 50)["tokens"], ["11", "13"])
 
     def test_missing_or_unsupported_version_excludes_the_event(self):
         unknown = market(11, version="v3", positionIds=["21", "22"])
@@ -140,6 +157,30 @@ class DiscoveryTest(unittest.TestCase):
 
 
 class BooksTest(unittest.TestCase):
+    def test_top_skips_zero_size(self):
+        empty = {"price": "0.30", "size": "0"}
+        quoted = {"price": "0.60", "size": "100"}
+        self.assertEqual(collect_books.top([empty, quoted], min), [600_000, 100_000_000])
+        self.assertEqual(collect_books.top([quoted, dict(empty, price="0.90")], max), [600_000, 100_000_000])
+        self.assertIsNone(collect_books.top([empty], max))
+        with self.assertRaises(ValueError):
+            collect_books.top([dict(empty, size="-1"), quoted], min)
+
+    def test_unpinned_bids_are_not_priced(self):
+        spec = collect_books.event_spec(event([market(11), market(13)]), 0)
+        for book_hash in (" ", 123):
+            with self.subTest(book_hash=book_hash):
+                reply = [
+                    {"asset_id": token, "hash": book_hash, "timestamp": "10",
+                     "bids": [{"price": "0.60", "size": "100"}], "asks": []}
+                    for token in spec["tokens"]
+                ]
+                with patch.object(collect_books, "fetch_json", return_value=reply):
+                    poll = collect_books.read_poll([spec], 0)
+                fee_band.check_poll(poll, set(spec["tokens"]), -1, 0)
+                result = analyze({"events": [spec], "interval_ms": 1000}, [poll])
+                self.assertEqual(result.by_rate[10_000, "bid"].gaps, [])
+
     def test_best_bid_and_ask_keep_their_size_in_either_order(self):
         bids = [{"price": "0.45", "size": "2.5"}, {"price": "0.44", "size": "7"}]
         asks = [{"price": "0.46", "size": "8"}, {"price": "0.47", "size": "3.5"}]
@@ -282,6 +323,29 @@ class MeasurementsTest(unittest.TestCase):
 
 
 class RecordingTest(unittest.TestCase):
+    def replay_two_bids(self, tokens, book_hash):
+        header, polls = recording()
+        header["events"] = [dict(header["events"][0], tokens=tokens)]
+        poll = polls[0]
+        poll["books"] = {
+            token: {"bid": [600_000, 100_000_000], "ask": None, "hash": book_hash,
+                    "timestamp_ms": 10, "read_ms": poll["ended_ms"]}
+            for token in tokens
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "two-bids.jsonl"
+            path.write_text(json.dumps(header) + "\n" + json.dumps(poll) + "\n")
+            return fee_band.replay(path).by_rate[0, "bid"].gaps
+
+    def test_replay_rejects_aliased_yes_tokens(self):
+        with self.assertRaisesRegex(ValueError, "line 1: .*distinct YES tokens"):
+            self.replay_two_bids(["11", "011"], "h")
+        self.assertEqual(self.replay_two_bids(["11", "013"], "h"), [200_000])
+
+    def test_replay_rejects_blank_hash(self):
+        with self.assertRaisesRegex(ValueError, "line 2: invalid book identity"):
+            self.replay_two_bids(["11", "13"], " ")
+
     def test_capture_only_polls_on_full_intervals(self):
         header, _ = recording()
         for duration, expected in ((59, [0]), (60, [0, 60]), (61, [0, 60])):

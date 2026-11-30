@@ -113,13 +113,23 @@ def is_complete(event):
 def fee_rate(market):
     if market.get("feesEnabled") is False:
         return 0
-    schedule = market.get("feeSchedule") or {}
-    if market.get("feesEnabled") is not True or schedule.get("exponent") != 1:
+    schedule = market.get("feeSchedule")
+    if market.get("feesEnabled") is not True or not isinstance(schedule, dict):
+        return None
+    exponent = schedule.get("exponent")
+    if isinstance(exponent, bool) or exponent != 1:
         return None
     try:
-        return to_micro(schedule["rate"])
+        rate = to_micro(schedule["rate"])
     except (KeyError, ValueError, InvalidOperation):
         return None
+    return rate if rate >= 0 else None
+
+
+def canonical_token_id(token):
+    if not isinstance(token, str) or not token.isascii() or not token.isdecimal():
+        return None
+    return token.lstrip("0") or "0"
 
 
 def yes_token(market):
@@ -131,7 +141,12 @@ def yes_token(market):
     else:
         return None
     ids = as_list(market.get(key))
-    return str(ids[0]) if len(ids) == 2 and ids[0] else None
+    if len(ids) != 2:
+        return None
+    yes, no = (canonical_token_id(str(token)) for token in ids)
+    if yes is None or no is None or yes == no:
+        return None
+    return yes
 
 
 def event_spec(event, discovery_ms):
@@ -226,13 +241,19 @@ def event_batches(events):
 
 
 def top(levels, best_price):
-    if not levels:
-        return None
-    level = best_price(levels, key=lambda level: to_micro(level["price"]))
-    price, size = to_micro(level["price"]), to_micro(level["size"])
-    if not 0 <= price <= MICRO or size <= 0:
-        raise ValueError("Invalid top of book")
-    return [price, size]
+    quotes = []
+    for level in levels or ():
+        price, size = to_micro(level["price"]), to_micro(level["size"])
+        if not 0 <= price <= MICRO or size < 0:
+            raise ValueError("Invalid book level")
+        if size:
+            quotes.append([price, size])
+    return best_price(quotes, key=lambda quote: quote[0], default=None)
+
+
+def has_book_hash(book):
+    value = book.get("hash")
+    return isinstance(value, str) and bool(value.strip())
 
 
 def read_poll(events, index):
@@ -255,7 +276,7 @@ def read_poll(events, index):
             if token not in requested:
                 continue
             requested.remove(token)
-            if not book.get("hash") or not book.get("timestamp"):
+            if not has_book_hash(book) or not book.get("timestamp"):
                 continue
             poll["books"][token] = {
                 "bid": top(book["bids"], max),

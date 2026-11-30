@@ -34,15 +34,19 @@ timestamps and local read times. Each finished poll is saved immediately.
 1. Read pages of open events from Gamma in descending order of 24-hour
    volume. Keep negative-risk events with at least two tradable outcomes
    and one known target fee rate across those outcomes. Each tradable
-   outcome must have a YES identifier for a supported market version (PF-14).
-   A rate must be exact in millionths to enter a class. Take turns picking
+   outcome must have distinct YES and NO identifiers for its market version
+   (PF-14). Drop an event if a YES identifier repeats, including spellings
+   that differ only by leading zeros. For enabled fees, require a schedule
+   with numeric exponent 1 and a rate exact in millionths. Take turns picking
    distinct events from the three classes. If a class runs short within the
    search limit, use the remaining slots in the others. Hold that roster
    fixed for the run.
 2. Fetch the YES books in batches. Keep every leg of an event in the same
-   response. Select the highest bid and lowest ask by price, along with
-   the size at each price. A returned book with an empty bid contributes
-   zero proceeds. If the response omits a book, skip that event for that read.
+   response. Ignore zero-size levels, then take the highest bid and lowest
+   ask with their quoted sizes. A book with no bid left contributes zero
+   proceeds. If any book is missing or lacks a nonblank state hash, skip
+   that event for that read. Replay reports a recording with a blank hash
+   as invalid.
 3. Price one set at the best levels. On bids the gap in pUSD is the sum of
    bids minus 1. On asks it is 1 minus the sum of asks. Use the ask side
    only if every outcome that can still win is tradable, the event cannot
@@ -178,6 +182,16 @@ waiting for resolution.
 Eligibility and rates come from the pinned discovery pages. The cohort
 favours higher-volume events within each available fee class. It cannot
 establish that a fee change would move the same event's prices.
+
+The book recording and Gamma pages for the 11:51–11:53 UTC window on
+2026-11-30 were unavailable for this audit. A nonempty list in place of
+an enabled market's fee schedule would have stopped discovery when the
+collector read it. Selecting a zero-size level as the best bid or ask would
+have stopped a poll. Discovery and all five polls finished. No bid gap
+exceeded its fee, which rules out a counted two-leg basket with both bids
+at 0.60 pUSD. The published tables do not show fee exponent types, token
+IDs or book hashes. They cannot establish whether a boolean exponent,
+a repeated YES position or a whitespace-only hash affected other reads.
 
 ## Offline checks
 

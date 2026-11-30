@@ -30,7 +30,8 @@ def roster_tokens(header):
     events = header.get("events")
     if not isinstance(events, list) or not events:
         raise ValueError("the header must list the selected events")
-    event_ids, tokens = set(), set()
+    event_ids = set()
+    recorded_tokens = {}
     for event in events:
         event_id = event["id"]
         if not isinstance(event_id, str) or not event_id or event_id in event_ids:
@@ -44,17 +45,16 @@ def roster_tokens(header):
         ):
             raise ValueError(f"invalid event metadata for {event_id}")
         legs = event["tokens"]
-        if (
-            not isinstance(legs, list)
-            or len(legs) < 2
-            or not all(isinstance(token, str) and token for token in legs)
-            or len(set(legs)) != len(legs)
-            or tokens.intersection(legs)
-        ):
-            raise ValueError(f"expected distinct YES tokens for {event_id}")
+        if not isinstance(legs, list) or len(legs) < 2:
+            raise ValueError(f"expected at least two YES tokens for {event_id}")
+        for token in legs:
+            identity = collect_books.canonical_token_id(token)
+            if identity is None or identity in recorded_tokens:
+                raise ValueError(f"expected distinct YES tokens for {event_id}")
+            # Earlier recordings can use leading zeros in their book keys.
+            recorded_tokens[identity] = token
         event_ids.add(event_id)
-        tokens.update(legs)
-    return tokens
+    return set(recorded_tokens.values())
 
 
 def check_poll(poll, tokens, last_seq, last_end):
@@ -71,7 +71,7 @@ def check_poll(poll, tokens, last_seq, last_end):
         if (
             not is_integer(book["read_ms"], start) or book["read_ms"] > end
             or not is_integer(book["timestamp_ms"])
-            or not isinstance(book["hash"], str) or not book["hash"]
+            or not collect_books.has_book_hash(book)
         ):
             raise ValueError(f"invalid book identity or time for {token}")
         for side in ("bid", "ask"):
