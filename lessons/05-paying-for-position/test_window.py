@@ -1,14 +1,35 @@
-"""Offline check for balance snapshots at adjacent block boundaries."""
+"""Offline checks for the balance snapshots and the reported window."""
 
+import re
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from payments import MULTICALL3, read_window
+from figures import PRIORITY_WEI, RESIDUAL_WEI
+from payments import MULTICALL3, eth, read_window
 
 
 class WindowTest(unittest.TestCase):
+    def test_report_distinguishes_tips_only_difference_from_adjusted_residual(self):
+        # Sums in wei from blocks 26527294..26527309.
+        balance_change = 108_220_194_418_084_556
+        withdrawals = 0
+        recipient_fees = 178_780_548_431_113
+        outgoing_value = 118_525_481_035_803_789
+        less_tips = balance_change - PRIORITY_WEI
+        adjusted = less_tips - withdrawals + recipient_fees + outgoing_value
+        self.assertEqual(adjusted, RESIDUAL_WEI)
+
+        for filename, heading in (("README.md", "Reading the result"),
+                                  ("README.zh.md", "如何解读结果")):
+            with self.subTest(filename=filename):
+                report = Path(__file__).with_name(filename).read_text(encoding="utf-8")
+                reading = report.split("## " + heading + "\n", 1)[1].split("\n## ", 1)[0]
+                amounts = re.findall(r"([+-]?\d+\.\d+)\s+ETH", reading.replace("−", "-"))
+                self.assertIn(eth(less_tips), amounts)
+                self.assertIn(eth(adjusted), amounts)
+
     def test_shared_state_is_batched_and_the_window_replays_offline(self):
         miner_a, miner_b = "0x" + "11" * 20, "0x" + "22" * 20
         first = {"number": "0x1", "parentHash": "h0", "hash": "h1",

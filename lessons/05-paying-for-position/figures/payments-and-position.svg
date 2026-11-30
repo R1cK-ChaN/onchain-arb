@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 324"
      role="img" aria-labelledby="title desc" font-family="Roboto, sans-serif" font-size="14"
      color="#1f2328" fill="currentColor">
-  <title id="title">Fees and block position</title>
-  <desc id="desc">The balance residual is 35.6% of priority fees plus the residual. The lower bars show the share of transactions with zero priority fee in each position group.</desc>
+  <title id="title">Adjusted residual of 0.0807 ETH. Zero tips were more common early.</title>
+  <desc id="desc">In blocks 26527294–26527309, the adjusted residual was 35.6% of priority fees plus the residual. The lower bars compare the share of zero-tip transactions in the first three positions with the share in later positions.</desc>
   <style>
     @media (prefers-color-scheme: dark) {
       svg { color: #e6edf3; }
@@ -10,11 +10,14 @@
     }
   </style>
   <rect class="paper" width="320" height="324" fill="white"/>
-  <text x="16" y="27" font-size="20" font-weight="bold">Fees and block position</text>
-  <text x="16" y="49">Blocks 26527294–26527309</text>
+  <g font-size="15" font-weight="bold">
+    <text x="16" y="22">Adjusted residual of 0.0807 ETH</text>
+    <text x="16" y="41">Zero tips were more common early</text>
+  </g>
+  <text x="16" y="60">Blocks 26527294–26527309</text>
   <text x="16" y="80" font-weight="bold">Fee recipient balance accounting</text>
   <text x="16" y="106">Priority fees</text>
-  <text x="304" y="106" text-anchor="end">Balance residual</text>
+  <text x="304" y="106" text-anchor="end">Adjusted residual</text>
   <text x="16" y="126">0.1462 ETH</text>
   <text x="304" y="126" text-anchor="end">0.0807 ETH</text>
   <rect x="16" y="136" width="185.61" height="16" fill="#307da2"/>

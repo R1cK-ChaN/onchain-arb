@@ -23,6 +23,9 @@ python3 lessons/05-paying-for-position/payments.py --blocks 16 --to-block 265273
 The script saves blocks, receipts and balances in the lesson's ignored
 `data/` directory. A cached window replays offline. For an uncached window,
 the endpoint must still serve the requested state.
+On 2026-11-30, PublicNode returned HTTP 403 for a historical balance read
+in the reported window. The replay used PublicNode blocks and receipts
+and balances from `rpc.mevblocker.io` at the same block hashes.
 
 ## What it does
 
@@ -62,7 +65,7 @@ the unrounded amounts or counts for this window.
 |---|---:|
 | Execution and blob base fees burned | 0.1010 |
 | Priority fees | 0.1462 |
-| Balance residual | 0.0807 |
+| Adjusted balance residual | 0.0807 |
 | Priority fees + residual | 0.2269 |
 | Value sent by recipients to other addresses in their own transactions | 0.1185 |
 
@@ -90,12 +93,16 @@ first three positions. One sent three, another sent two and five sent one
 each. In 3,482 of 4,309 adjacent pairs (80.8%), the earlier transaction
 paid at least as much priority fee per gas as the later one.
 
-![In blocks 26527294–26527309, the balance residual was 35.6% of priority fees plus residual. Zero priority fees occurred in 20.8% of the first three positions and 2.6% of later positions.](figures/payments-and-position.svg)
+![In blocks 26527294–26527309, the adjusted balance residual was 35.6% of priority fees plus residual. Zero priority fees occurred in 20.8% of the first three positions and 2.6% of later positions.](figures/payments-and-position.svg)
 
 ## Reading the result
 
-In blocks 26527294..26527309, priority fees alone left a positive balance
-residual overall. Zero-tip transactions appeared more often near the start,
+Across blocks 26527294..26527309, fee recipients' balances rose by a total
+of 0.1082 ETH. Subtracting 0.1462 ETH in priority fees leaves −0.0380 ETH.
+The recipients received no withdrawals. Adding back 0.0002 ETH in fees
+they paid and 0.1185 ETH they sent gives an adjusted residual of 0.0807 ETH.
+
+In those 16 blocks, zero-tip transactions appeared more often near the start,
 and some later transactions paid a higher tip per gas than their neighbour
 immediately before them. Sorting by descending tip per gas would produce a
 different order. Neither the balance calculation nor the ordering identifies
@@ -117,8 +124,9 @@ replayed, so the difference cannot be attributed to the accounting fix.
 
 - Balances and receipts do not link the residual to a particular transaction
   or show the gross internal transfers. We did not read execution traces.
-- A fee recipient address and its block's `extraData` do not identify who
-  built the block or whether a validator built it locally (PF-11). Sender
+- The block's `miner` gives the fee recipient, and `extraData` can contain
+  a self-declared label (PF-82). These fields do not identify who built the
+  block or whether a validator built it locally (PF-11). Sender
   counts do not establish an arrangement with a builder. We did not check
   relay records, destination code or address ownership.
 - Outgoing value can come from an opening balance. These 16 blocks do not

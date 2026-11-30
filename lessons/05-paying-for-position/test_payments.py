@@ -132,6 +132,19 @@ class AccountBlockTest(unittest.TestCase):
 
 
 class PositionStatsTest(unittest.TestCase):
+    def test_fee_order_compares_tips_per_gas_and_counts_ties(self):
+        transactions = [
+            {
+                "from": ALICE,
+                "priority_per_gas": rate,
+                "gas_used": gas_used,
+                "priority": rate * gas_used,
+            }
+            for rate, gas_used in [(2, 21_000), (1, 100_000), (1, 21_000)]
+        ]
+        _, _, in_fee_order, pairs, _ = position_stats([{"transactions": transactions}])
+        self.assertEqual((in_fee_order, pairs), (2, 2))
+
     def test_counts_zero_fee_transactions_at_the_top_and_elsewhere(self):
         def t(sender, per_gas):
             return {"from": sender, "gas_used": 1, "priority": per_gas, "priority_per_gas": per_gas}

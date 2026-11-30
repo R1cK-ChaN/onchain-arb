@@ -30,12 +30,13 @@ def render():
   <text x="304" y="{label_y}" text-anchor="end">{rate:.1%}</text>
   <rect x="16" y="{label_y + 6}" width="{width:.2f}" height="10" fill="#307da2"/>''')
     bars = "\n".join(rows)
-    title = "Fees and block position"
+    balance_title = f"Adjusted residual of {eth_label(RESIDUAL_WEI)}"
+    position_title = "Zero tips were more common early"
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 324"
      role="img" aria-labelledby="title desc" font-family="Roboto, sans-serif" font-size="14"
      color="#1f2328" fill="currentColor">
-  <title id="title">{title}</title>
-  <desc id="desc">The balance residual is {residual_share:.1%} of priority fees plus the residual. The lower bars show the share of transactions with zero priority fee in each position group.</desc>
+  <title id="title">{balance_title}. {position_title}.</title>
+  <desc id="desc">In blocks {FIRST_BLOCK}–{LAST_BLOCK}, the adjusted residual was {residual_share:.1%} of priority fees plus the residual. The lower bars compare the share of zero-tip transactions in the first three positions with the share in later positions.</desc>
   <style>
     @media (prefers-color-scheme: dark) {{
       svg {{ color: #e6edf3; }}
@@ -43,11 +44,14 @@ def render():
     }}
   </style>
   <rect class="paper" width="320" height="324" fill="white"/>
-  <text x="16" y="27" font-size="20" font-weight="bold">{title}</text>
-  <text x="16" y="49">Blocks {FIRST_BLOCK}–{LAST_BLOCK}</text>
+  <g font-size="15" font-weight="bold">
+    <text x="16" y="22">{balance_title}</text>
+    <text x="16" y="41">{position_title}</text>
+  </g>
+  <text x="16" y="60">Blocks {FIRST_BLOCK}–{LAST_BLOCK}</text>
   <text x="16" y="80" font-weight="bold">Fee recipient balance accounting</text>
   <text x="16" y="106">Priority fees</text>
-  <text x="304" y="106" text-anchor="end">Balance residual</text>
+  <text x="304" y="106" text-anchor="end">Adjusted residual</text>
   <text x="16" y="126">{eth_label(PRIORITY_WEI)}</text>
   <text x="304" y="126" text-anchor="end">{eth_label(RESIDUAL_WEI)}</text>
   <rect x="16" y="136" width="{priority_width:.2f}" height="16" fill="#307da2"/>
