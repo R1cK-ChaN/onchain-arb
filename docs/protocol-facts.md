@@ -438,7 +438,7 @@ at `1 - p` match each other: their `1 pUSD` becomes a new complete set.
 
 ### PF-14
 
-Two public endpoints need no account or key.
+These public requests need no account or key.
 
 `GET https://gamma-api.polymarket.com/markets` lists markets. A market's two
 outcome identifiers are the JSON-encoded string `clobTokenIds` when `version`
@@ -447,6 +447,9 @@ populated. Other versions are unsupported. The IDs follow the order of the
 outcome labels. The first outcome is called YES and the second NO in lesson 7,
 including markets whose labels are team names.
 `feesEnabled` and `feeSchedule` carry the fee parameters (PF-16).
+
+`GET https://clob.polymarket.com/book?token_id=...` returns a single token's
+book, including its `asset_id`, `bids`, `asks`, `timestamp` and `hash`.
 
 `POST https://clob.polymarket.com/books` with a body of
 `[{"token_id": "..."}, ...]` (at most 500) returns one book per identifier:
@@ -457,6 +460,7 @@ two outcomes of a market normally carry the same timestamp. A market that is
 not accepting orders is left out of the response.
 
 - **Source:** [Market Details](https://docs.polymarket.com/market-data/market-details.md),
+  [Get order book](https://docs.polymarket.com/api-reference/market-data/get-order-book.md),
   [Prices and Order Books](https://docs.polymarket.com/market-data/prices-order-books.md).
   The last three sentences are observations, not documentation: over four
   reads two seconds apart of 11 markets, a book's timestamp changed exactly
@@ -464,7 +468,8 @@ not accepting orders is left out of the response.
   in 15,000 pairs read by lesson 7, the two timestamps differed in 127. Only
   `v1` markets were observed; the `v2` identifier rule is from the
   documentation.
-- **Checked:** 2026-11-30 (clarified unsupported versions and outcome labels).
+- **Checked:** 2026-11-30 (added the single-book request and its response fields,
+  and clarified unsupported versions and outcome labels).
 
 ### PF-15
 
