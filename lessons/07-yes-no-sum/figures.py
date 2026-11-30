@@ -8,17 +8,17 @@ ASK_COLOR = "#b57324"
 
 # README.md, "Observed on 2026-11-30": both sums missed 1 by the YES spread
 # in every pair with both sums. Spreads below are in millionths of a pUSD.
-WINDOW = "2026-11-30, 09:45:27–09:46:26 UTC"
-PAIRS_WITH_BOTH_SUMS = 568
+WINDOW = "2026-11-30, 11:45:35–11:46:33 UTC"
+PAIRS_WITH_BOTH_SUMS = 483
 SPREADS = (
-    ("Median spread", 4_000),
+    ("Median spread", 1_000),
     ("90th percentile spread", 10_000),
-    ("Widest spread", 30_000),
+    ("Widest spread", 10_000),
 )
 
 
 def position(offset):
-    return 160 + offset * 3_000 // MICRO
+    return 160 + offset * 10_000 // MICRO
 
 
 def quote_spreads():
@@ -35,9 +35,9 @@ def quote_spreads():
   <text x="{ask + 7}" y="{row + 4}">+{amount}</text>""")
 
     ticks = []
-    for cents in range(-4, 5, 2):
-        tick = position(cents * MICRO // 100)
-        label = f"{cents / 100:+.2f}".replace("-", "−") if cents else "0"
+    for milli in range(-10, 11, 5):
+        tick = position(milli * MICRO // 1_000)
+        label = f"{milli / 1_000:+.3f}".replace("-", "−") if milli else "0"
         ticks.append(f"""  <path d="M{tick} 235v4" stroke="currentColor"/>
   <text x="{tick}" y="255" text-anchor="middle">{label}</text>""")
 

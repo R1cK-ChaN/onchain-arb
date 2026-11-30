@@ -36,6 +36,19 @@ def run_report(books, **fee_fields):
 
 
 class ReportTest(unittest.TestCase):
+    def test_cost_includes_both_usdc_fees_at_parity(self):
+        yes = book(bids=[("0.38", "100")], asks=[("0.40", "100")])
+        output = run_report(
+            [(yes, NO)], feesEnabled=True, feeSchedule={"rate": "0.05", "exponent": 1}
+        )
+        # At asks of 0.40 and 0.62, the two fees are 1.20000 and 1.17800 USDC.
+        lines = [" ".join(line.split()) for line in output.splitlines()]
+        self.assertIn("paid above 100 pUSD median 2.00000 90% 2.00000 max 2.00000 pUSD", lines)
+        self.assertIn("taker fees median 2.37800 90% 2.37800 max 2.37800 USDC", lines)
+        self.assertIn("loss, before gas median 4.37800 90% 4.37800 max 4.37800 pUSD", lines)
+        self.assertIn("smallest loss 4.37800 pUSD", lines)
+        self.assertIn("1 USDC = 1 pUSD", output)
+
     def test_shallow_quote_is_excluded_from_100_pair_costs(self):
         # 80 YES at 0.40, then 20 at 0.41, plus 100 NO at 0.62 costs 102.20.
         # The first quote still contributes to the per-pair ask sum.

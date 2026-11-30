@@ -1,9 +1,15 @@
 """Offline checks for yes_no.py. Run: python3 -m unittest discover -s lessons/07-yes-no-sum"""
 
 import unittest
+from decimal import Decimal
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from yes_no import MICRO, measure, mirror_differences, observe, quantile, taker_fee, to_micro
+from yes_no import (
+    MICRO, fetch_json, measure, mirror_differences, observe, quantile, taker_fee, to_micro,
+)
 
 
 def book(bids, asks):
@@ -145,9 +151,23 @@ class TakerFeeTest(unittest.TestCase):
 
 
 class QuantileTest(unittest.TestCase):
+    def test_exact_rank_at_decimal_boundary(self):
+        self.assertEqual(quantile(range(1, 51), 0.14), 7)
+
     def test_quantile_returns_an_observed_value(self):
         values = [5, 1, 3, 2, 4]
         self.assertEqual([quantile(values, q) for q in (0.5, 0.9, 1.0)], [3, 5, 5])
+
+
+class FetchTest(unittest.TestCase):
+    def test_cache_preserves_raw_response(self):
+        raw = b'[ { "rate": 0.1234567890123456789 } ]\n'
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "markets-0.json"
+            with patch("yes_no.urllib.request.urlopen", return_value=BytesIO(raw)):
+                result = fetch_json("https://example.invalid/markets", cache_path=path)
+            self.assertEqual(path.read_bytes(), raw)
+        self.assertEqual(result, [{"rate": Decimal("0.1234567890123456789")}])
 
 
 if __name__ == "__main__":

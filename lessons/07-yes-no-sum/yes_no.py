@@ -23,15 +23,15 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 GAMMA_URL = "https://gamma-api.polymarket.com"
 CLOB_URL = "https://clob.polymarket.com"
 
-# Prices, sizes, fee rates and pUSD amounts are integers in millionths.
-# Outcome tokens and pUSD have 6 decimals; no API value seen is finer.
+# Prices, sizes, fee rates and amounts in pUSD or USDC are integers in millionths.
 MICRO = 10**6
 
-# PF-16: fees are kept to 5 decimal places of pUSD.
+# Ten micro-USDC per fee step (PF-16).
 FEE_STEP = 10
 
 REFERENCE_PAIRS = 100 * MICRO  # the published fee table also uses 100 shares
@@ -54,9 +54,8 @@ def levels(side):
 def mirror_differences(yes, no):
     """Price levels where the NO book is not the YES book seen from the other side.
 
-    PF-15: every YES bid at p should be a NO ask at 1 - p of the same size, and
-    every YES ask a NO bid. Returns (NO side, NO price, size the YES book
-    implies, size the NO book shows) for each level that disagrees.
+    Flip the YES prices and keep their sizes as the prediction (PF-15).
+    For each mismatch return (NO side, NO price, predicted size, displayed size).
     """
     differences = []
     for no_side, yes_side in (("asks", "bids"), ("bids", "asks")):
@@ -96,7 +95,7 @@ def measure(yes, no):
 
 
 def taker_fee(shares, price, rate):
-    """PF-16: shares * rate * p * (1 - p), cut off after the fifth decimal."""
+    """Estimate one leg's fee in micro-USDC, assuming a floor to the PF-16 step."""
     steps = shares * rate * price * (MICRO - price) // (MICRO**3 * FEE_STEP)
     return steps * FEE_STEP
 
@@ -104,11 +103,12 @@ def taker_fee(shares, price, rate):
 def quantile(values, q):
     """Nearest-rank quantile: always one of the observed values."""
     ordered = sorted(values)
-    rank = -(-q * len(ordered) // 1)  # ceiling
-    return ordered[max(int(rank), 1) - 1]
+    numerator, denominator = Decimal(str(q)).as_integer_ratio()
+    rank = (numerator * len(ordered) + denominator - 1) // denominator
+    return ordered[max(rank, 1) - 1]
 
 
-def fetch_json(url, payload=None):
+def fetch_json(url, payload=None, cache_path=None):
     body = None if payload is None else json.dumps(payload).encode()
     request = urllib.request.Request(
         url,
@@ -118,7 +118,11 @@ def fetch_json(url, payload=None):
     for attempt in range(4):
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
-                return json.load(response, parse_float=Decimal)
+                raw = response.read()
+            decoded = json.loads(raw, parse_float=Decimal)
+            if cache_path is not None:
+                cache_path.write_bytes(raw)
+            return decoded
         except (urllib.error.URLError, TimeoutError) as error:
             if attempt == 3:
                 raise RuntimeError(f"{url} failed: {error}") from None
@@ -143,47 +147,69 @@ def fee_rate(market):
     return rate if rate >= 0 else None
 
 
-def pick_markets(count):
-    """The `count` most traded binary markets that accept orders. PF-14."""
-    listed = fetch_json(
-        f"{GAMMA_URL}/markets?active=true&closed=false"
-        f"&order=volume24hr&ascending=false&limit={count * 3}"
-    )
-    markets = []
-    for market in listed:
+def listed_markets(page_size, cache_dir):
+    """Walk the volume-ordered Gamma listing until the caller has enough markets."""
+    offset = 0
+    while True:
+        listed = fetch_json(
+            f"{GAMMA_URL}/markets?active=true&closed=false"
+            f"&order=volume24hr&ascending=false&limit={page_size}&offset={offset}",
+            cache_path=cache_dir / f"markets-{offset}.json" if cache_dir is not None else None,
+        )
+        yield from listed
+        if len(listed) < page_size:
+            return
+        offset += len(listed)
+
+
+def pick_markets(count, cache_dir=None):
+    """Up to `count` distinct binary markets that accept orders, by 24h volume (PF-14)."""
+    markets = {}
+    for market in listed_markets(min(count * 3, 100), cache_dir):
         if not (market.get("enableOrderBook") and market.get("acceptingOrders")):
+            continue
+        condition = market.get("conditionId")
+        if not condition or condition in markets:
             continue
         version = market.get("version")
         if version == "v2":
-            ids = market.get("positionIds") or []
+            ids = market.get("positionIds")
         elif version == "v1":
-            ids = json.loads(market.get("clobTokenIds") or "[]")
+            try:
+                ids = json.loads(market.get("clobTokenIds"))
+            except (TypeError, ValueError):
+                continue
         else:
             continue
-        if len(ids) != 2:
+        if not isinstance(ids, list) or len(ids) != 2:
             continue
-        markets.append(
-            {
-                "question": market["question"],
-                "condition": market["conditionId"],
-                "yes": str(ids[0]),
-                "no": str(ids[1]),
-                "rate": fee_rate(market),
-            }
-        )
+        if any(type(token) not in (str, int) or not str(token).strip() for token in ids):
+            continue
+        yes, no = map(str, ids)
+        if yes == no:
+            continue
+        markets[condition] = {
+            "question": market["question"],
+            "condition": condition,
+            "yes": yes,
+            "no": no,
+            "rate": fee_rate(market),
+        }
         if len(markets) == count:
             break
-    return markets
+    return list(markets.values())
 
 
-def observe(markets, polls, interval):
+def observe(markets, polls, interval, cache_dir=None):
     """Poll the books. Returns (measurements, counts of pairs left out)."""
     request = [{"token_id": market[side]} for market in markets for side in ("yes", "no")]
     measurements = []
     skipped = {"missing": 0, "different_state": 0, "empty_side": 0}
     for poll in range(polls):
         started = time.monotonic()
-        books = {book["asset_id"]: book for book in fetch_json(f"{CLOB_URL}/books", request)}
+        cache_path = cache_dir / f"books-{poll + 1}.json" if cache_dir is not None else None
+        batch = fetch_json(f"{CLOB_URL}/books", request, cache_path=cache_path)
+        books = {book["asset_id"]: book for book in batch}
         for market in markets:
             yes, no = books.get(market["yes"]), books.get(market["no"])
             if any(
@@ -239,14 +265,14 @@ def report(markets, measurements, skipped, polls):
     count = len(measurements)
 
     unmirrored = [m for m in measurements if m["differences"]]
-    print("the NO book is the YES book with every price p turned into 1 - p")
+    print("mirror check: displayed NO sizes against YES sizes at complementary prices")
     print(f"  holds at every price level in {count - len(unmirrored)} of {count} measured pairs")
     for m in unmirrored[:10]:
         side, price, implied, shown = m["differences"][0]
         print(
             f"  ! {m['market']['question'][:40]}, state {m['state'][0]}:"
             f" {len(m['differences'])} level(s) differ, first is NO {side} at {pusd(price, 3)}:"
-            f" {pusd(shown, 2)} shown, {pusd(implied, 2)} implied by the YES book"
+            f" {pusd(shown, 2)} shown, {pusd(implied, 2)} predicted from the YES book"
             f" (best NO bid/ask {pusd(m['no_bid'], 3)}/{pusd(m['no_ask'], 3)})"
         )
     print()
@@ -291,8 +317,9 @@ def report(markets, measurements, skipped, polls):
             for m in priced
         ]
         loss = [a + b for a, b in zip(over, fees)]
+        print("  model assumes 1 USDC = 1 pUSD and floors each leg's fee to a 0.00001 USDC step")
         print(f"  paid above {pairs} pUSD   {spread_line(over, 5)} pUSD")
-        print(f"  taker fees            {spread_line(fees, 5)} pUSD")
+        print(f"  taker fees            {spread_line(fees, 5)} USDC")
         print(f"  loss, before gas      {spread_line(loss, 5)} pUSD")
         print(f"  smallest loss         {pusd(min(loss), 5)} pUSD")
     print()
@@ -333,12 +360,18 @@ def main():
     if not 1 <= args.markets <= 250:
         parser.error("--markets must be between 1 and 250 (one request carries all books)")
 
-    markets = pick_markets(args.markets)
+    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    cache_dir = Path(__file__).resolve().parent / "data" / run_id
+    cache_dir.mkdir(parents=True)
+    print(f"Raw market listings and book batches: {cache_dir}", flush=True)
+    markets = pick_markets(args.markets, cache_dir=cache_dir)
     if not markets:
-        raise SystemExit("No market that accepts orders was listed.")
+        raise SystemExit("The listing contained no eligible binary markets.")
+    if len(markets) < args.markets:
+        print(f"Listing exhausted: selected {len(markets)} of {args.markets} requested markets.")
 
     started = datetime.now(timezone.utc)
-    measurements, skipped = observe(markets, args.polls, args.interval)
+    measurements, skipped = observe(markets, args.polls, args.interval, cache_dir=cache_dir)
     ended = datetime.now(timezone.utc)
     print(
         f"{len(markets)} markets, {args.polls} reads {args.interval:g} s apart,"

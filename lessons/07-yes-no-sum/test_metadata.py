@@ -3,6 +3,7 @@
 import io
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 from yes_no import fee_rate, fetch_json, pick_markets
 
@@ -35,21 +36,65 @@ class FeeMetadataTest(unittest.TestCase):
                     self.assertEqual(fee_rate(fetch_json("https://example.test")), expected)
 
 
+def listing(condition, **fields):
+    return {
+        "enableOrderBook": True,
+        "acceptingOrders": True,
+        "conditionId": condition,
+        "question": "Will it happen?",
+        "version": "v2",
+        "clobTokenIds": '["old-yes","old-no"]',
+        "positionIds": ["new-yes", "new-no"],
+        "feesEnabled": False,
+        **fields,
+    }
+
+
 class MarketVersionTest(unittest.TestCase):
     def test_only_supported_versions_select_their_own_ids(self):
-        common = {
-            "enableOrderBook": True,
-            "acceptingOrders": True,
-            "conditionId": "condition",
-            "question": "Will it happen?",
-            "clobTokenIds": '["old-yes","old-no"]',
-            "positionIds": ["new-yes", "new-no"],
-            "feesEnabled": False,
-        }
-        listings = [dict(common, version=version) for version in ("v3", None, "v2", "v1")]
+        listings = [listing(str(version), version=version) for version in ("v3", None, "v2", "v1")]
         with patch("yes_no.fetch_json", return_value=listings):
             selected = pick_markets(2)
         self.assertEqual(
             [(market["yes"], market["no"]) for market in selected],
             [("new-yes", "new-no"), ("old-yes", "old-no")],
         )
+
+    def test_null_id_in_either_version_skips_the_market(self):
+        for fields in (
+            {"positionIds": [None, "23"]},
+            {"version": "v1", "clobTokenIds": '["11",null]'},
+        ):
+            with self.subTest(fields=fields):
+                rows = [listing("bad", **fields), listing("good")]
+                with patch("yes_no.fetch_json", return_value=rows):
+                    selected = pick_markets(1)
+                self.assertEqual([m["condition"] for m in selected], ["good"])
+
+    def test_eligible_market_after_full_ineligible_page(self):
+        rows = [listing(str(i), acceptingOrders=False) for i in range(3)] + [listing("good")]
+
+        def page(url, *, cache_path=None):
+            query = parse_qs(urlsplit(url).query)
+            offset = int(query.get("offset", ["0"])[0])
+            limit = int(query["limit"][0])
+            return rows[offset:offset + limit]
+
+        with patch("yes_no.fetch_json", side_effect=page):
+            selected = pick_markets(1)
+        self.assertEqual([m["condition"] for m in selected], ["good"])
+
+    def test_same_token_cannot_supply_both_outcomes(self):
+        for ids in (["23", "23"], [23, "23"]):
+            with self.subTest(ids=ids):
+                rows = [listing("repeated", positionIds=ids), listing("binary")]
+                with patch("yes_no.fetch_json", return_value=rows):
+                    selected = pick_markets(1)
+                self.assertEqual([m["condition"] for m in selected], ["binary"])
+
+    def test_exhausted_listing_counts_a_repeated_condition_once(self):
+        row = listing("one")
+        with patch("yes_no.fetch_json", side_effect=[[row, row], []]) as fetch:
+            selected = pick_markets(2)
+        self.assertEqual([m["condition"] for m in selected], ["one"])
+        fetch.assert_called_once()
