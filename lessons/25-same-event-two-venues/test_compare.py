@@ -1,0 +1,260 @@
+"""Offline checks for lesson 25, using invented books and one mocked HTTP retry."""
+
+import io
+import json
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+import capture
+import compare
+
+
+AS_OF = "2026-11-30T12:00:00Z"
+
+
+def batch(data, end=AS_OF):
+    return {"start": AS_OF, "end": end, "data": data}
+
+
+def poly_row(identifier, price):
+    return {
+        "asset_id": identifier, "timestamp": "42", "min_order_size": "5",
+        "bids": [], "asks": [{"price": price, "size": "100"}],
+    }
+
+
+def sample():
+    return {
+        "poly": batch([poly_row("away", ".35"), poly_row("home", ".68")]),
+        "kalshi": batch({"orderbooks": [{"ticker": "GAME-26-HOME", "orderbook_fp": {
+            "yes_dollars": [[".70", "100"]], "no_dollars": [[".25", "200"]],
+        }}]}),
+    }
+
+
+def metadata():
+    pair = {
+        "name": "Home wins", "gamma_id": "44", "poly_yes": "Home", "kalshi_ticker": "GAME-26-HOME",
+        "kalshi_yes": "Home", "sources": "Two results services.", "deadline": "End of the day.",
+        "exception": "Draws differ.", "hedge": "Assume a winner.", "poly_reference": AS_OF,
+        "reference_basis": "Illustrative result time.",
+    }
+    market = {
+        "id": "44", "question": "Who wins?", "description": "Read the final score.",
+        "active": True, "closed": False, "acceptingOrders": True, "feesEnabled": False,
+        "outcomes": '["Away", "Home"]', "version": "v1", "clobTokenIds": '["away", "home"]',
+    }
+    kalshi = {
+        "ticker": pair["kalshi_ticker"], "yes_sub_title": "Home", "title": "Home to win",
+        "status": "active", "rules_primary": "Use the league result.", "rules_secondary": "A tie pays half.",
+        "close_time": "2026-12-01T12:00:00Z", "latest_expiration_time": "2026-12-02T12:00:00Z",
+        "expected_expiration_time": "2026-12-01T12:00:00Z", "settlement_timer_seconds": 300,
+    }
+    event = {"series_ticker": "GAME", "fee_multiplier_override": 0}
+    series = {"fee_type": "quadratic", "fee_multiplier": 1, "contract_terms_url": "example.pdf"}
+    return {
+        "pairs": [pair], "gamma": batch([market]),
+        "events": {"GAME-26": batch({"markets": [kalshi], "event": event})},
+        "series": {"GAME": batch({"series": series})},
+    }
+
+
+class OrdersTest(unittest.TestCase):
+    def test_named_outcome_can_be_the_second_token_on_either_api_version(self):
+        market = metadata()["gamma"]["data"][0]
+        self.assertEqual(compare.aligned_tokens(market, "Home"), ("home", "away"))
+        market.update(version="v2", positionIds=["red", "blue"], outcomes=["Yes", "No"])
+        self.assertEqual(compare.aligned_tokens(market, "No"), ("blue", "red"))
+        with self.assertRaises(ValueError):
+            compare.aligned_tokens(market, "Home")
+
+    def test_kalshi_opposite_bids_give_asks_in_price_order_with_their_sizes(self):
+        yes, no = compare.kalshi_books({
+            "yes_dollars": [[".5012", "3.25"], [".3", "50"]],
+            "no_dollars": [[".42", "14"], [".22", "90"]],
+        })
+        self.assertEqual(yes.top(), "0.5012/0.58")
+        self.assertEqual(no.top(), "0.42/0.4988")
+        self.assertEqual(no.asks, [(498_800, 3_250_000), (700_000, 50_000_000)])
+
+    def test_poly_best_price_is_independent_of_wire_order(self):
+        raw = poly_row("home", ".68")
+        raw["asks"].extend([{"price": ".12", "size": "15"}, {"price": ".11", "size": "0"}])
+        raw["bids"] = [{"price": ".10", "size": "12"}, {"price": ".08", "size": "8"}]
+        self.assertEqual(compare.poly_book(raw).top(), "0.1/0.12")
+
+    def test_depth_walk_uses_part_of_second_level_and_fees_per_venue(self):
+        poly = compare.Book(None, [(400_000, 25_500_000), (600_000, 100_000_000)])
+        kalshi = compare.Book(None, [(500_000, 150_000_000)])
+        total = compare.route(poly, kalshi, 50_000, compare.UNIT)
+        self.assertEqual(total, compare.Total(104_900_000, 1_200_000, 1_750_000))
+        self.assertEqual(compare.per_share(total.cost), "1.0785")
+        self.assertEqual(compare.top_only(poly, kalshi, 50_000, compare.UNIT), "0.9295 (25.5 units at the top)")
+
+    def test_insufficient_depth_or_minimum_prevents_a_full_sweep(self):
+        book = compare.Book(None, [(500_000, 99_990_000)])
+        self.assertIsNone(compare.buy(compare.Book(None, []), 0, "K"))
+        self.assertIsNone(compare.buy(book, 0, "P"))
+        self.assertIsNone(compare.buy(compare.Book(None, book.asks, 5_000_000), 0, "P", contracts=1))
+
+    def test_finer_precision_is_not_silently_truncated(self):
+        with self.assertRaises(ValueError):
+            compare.units(".0000007")
+        with self.assertRaisesRegex(ValueError, "finer than a millionth"):
+            compare.buy(compare.Book(None, [(500_000, 1)]), 0, "P")
+
+
+class FeesTest(unittest.TestCase):
+    def test_poly_fees_floor_at_five_decimal_places(self):
+        self.assertEqual(compare.poly_fee(1_000, compare.UNIT, 10_000), 0)
+        self.assertEqual(compare.poly_fee(1_000, 2 * compare.UNIT, 10_000), 10)
+        self.assertEqual(compare.poly_rate({"feesEnabled": False}), 0)
+        with self.assertRaises(ValueError):
+            compare.poly_rate({"feesEnabled": True, "feeSchedule": {"exponent": 2, "rate": ".01"}})
+
+    def test_direct_member_rounding_accumulates_and_rebates_within_the_order(self):
+        fee, carry = compare.kalshi_fee(5_000, compare.UNIT, compare.UNIT, 5_000, 0)
+        self.assertEqual((fee, carry), (400, 51))
+        self.assertEqual(compare.kalshi_fee(5_000, compare.UNIT, compare.UNIT, 5_000, carry), (300, 2))
+
+    def test_rounding_aligns_cost_plus_fee_including_fractional_fills(self):
+        fee, carry = compare.kalshi_fee(127_400, 10_000, compare.UNIT, 1_274, 0)
+        self.assertEqual((fee, carry), (126, 48))
+        self.assertEqual(1_274 + fee, 1_400)
+
+    def test_zero_override_waiver_and_unsupported_fee_schedule(self):
+        series = {"fee_type": "quadratic_with_maker_fees", "fee_multiplier": ".5"}
+        as_of = compare.stamp(AS_OF)
+        self.assertEqual(compare.kalshi_multiplier(series, {}, {}, as_of), 500_000)
+        self.assertEqual(compare.kalshi_multiplier(series, {"fee_multiplier_override": 0}, {}, as_of), 0)
+        self.assertEqual(compare.kalshi_multiplier(series, {}, {"fee_waiver_expiration_time": AS_OF}, as_of), 500_000)
+        waiver = {"fee_waiver_expiration_time": "2026-12-01T00:00:00Z"}
+        self.assertEqual(compare.kalshi_multiplier(series, {}, waiver, as_of), 0)
+        with self.assertRaises(ValueError):
+            compare.kalshi_multiplier(series, {"fee_type_override": "flat"}, {}, as_of)
+
+
+class CaptureTest(unittest.TestCase):
+    def test_429_honors_retry_after_and_keeps_the_read_anonymous(self):
+        limit = HTTPError(capture.KALSHI, 429, "rate limit", {"Retry-After": "7"}, None)
+        reply = io.BytesIO(b'{"price":0.0251}')
+        reply.headers = {}
+        with patch("urllib.request.urlopen", side_effect=[limit, reply]) as opened, patch("time.sleep") as sleep:
+            result = capture.public_read(capture.KALSHI + "/markets/orderbooks?tickers=GAME")
+        self.assertEqual(result["data"]["price"], "0.0251")
+        sleep.assert_called_once_with(7)
+        request = opened.call_args.args[0]
+        self.assertEqual(request.get_method(), "GET")
+        self.assertFalse(request.has_header("Authorization"))
+
+    def test_auth_denial_stops_and_archived_event_does_not(self):
+        for code in (401, 403, 404):
+            error = HTTPError(capture.KALSHI, code, "denied or missing", {}, None)
+            with patch("urllib.request.urlopen", side_effect=error) as opened:
+                if code == 404:
+                    self.assertIsNone(capture.public_read(capture.KALSHI, allow_missing=True)["data"])
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "anonymous"):
+                        capture.public_read(capture.KALSHI, allow_missing=True)
+                opened.assert_called_once()
+
+    def test_only_paired_open_markets_go_in_the_book_batches(self):
+        meta = metadata()
+        body, query = capture.book_requests(meta)
+        self.assertEqual(body, [{"token_id": "away"}, {"token_id": "home"}])
+        self.assertEqual(query, "tickers=GAME-26-HOME")
+        meta["gamma"]["data"][0]["closed"] = True
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(capture.book_requests(meta), ([], ""))
+
+    def test_market_and_event_clarifications_are_batched_and_paginated(self):
+        meta = metadata()
+        meta["gamma"]["data"][0]["events"] = [{"id": "999"}]
+        pages = [batch([{}] * 100), batch([{}]), batch([])]
+        with patch("capture.public_read", side_effect=pages) as fetch:
+            notes = capture.fetch_clarifications(meta)
+        self.assertEqual(len(notes["market_id"]["data"]), 101)
+        self.assertIn("market_id=44", fetch.call_args_list[0].args[0])
+        self.assertIn("offset=100", fetch.call_args_list[1].args[0])
+        self.assertIn("event_id=999", fetch.call_args_list[2].args[0])
+
+
+class ReplayTest(unittest.TestCase):
+    def setUp(self):
+        meta = metadata()
+        self.kalshi = meta["events"]["GAME-26"]["data"]["markets"][0]
+        self.ids = ("home", "away")
+
+    def test_missing_bid_leaves_only_one_direction_unpriced(self):
+        books = sample()
+        books["kalshi"]["data"]["orderbooks"][0]["orderbook_fp"]["yes_dollars"] = []
+        quotes, (first, second) = compare.assess(books, self.ids, self.kalshi, 0, 0)
+        self.assertIn("K Y -/0.75", quotes)
+        self.assertIsNone(first)
+        self.assertEqual(second.cost, 110_000_000)
+
+    def test_incoherent_wide_and_closed_reads_are_excluded(self):
+        books = sample()
+        books["poly"]["data"][0]["timestamp"] = "45"
+        self.assertIn("different P", compare.assess(books, self.ids, self.kalshi, 0, 0)[0])
+        books = sample()
+        books["kalshi"]["end"] = "2026-11-30T12:00:11Z"
+        self.assertEqual(compare.assess(books, self.ids, self.kalshi, 0, 0)[1], (None, None))
+        self.kalshi["close_time"] = AS_OF
+        self.assertIn("past K trading close", compare.assess(sample(), self.ids, self.kalshi, 0, 0)[0])
+
+    def test_offline_replay_prints_rules_horizon_and_both_costs(self):
+        with TemporaryDirectory() as directory, patch("urllib.request.urlopen", side_effect=AssertionError):
+            root = Path(directory)
+            capture.save(root / "metadata.json.gz", metadata())
+            capture.save(root / "sample-001.json.gz", sample())
+            output = io.StringIO()
+            with redirect_stdout(output):
+                compare.report(root)
+        text = output.getvalue()
+        self.assertIn("POLYMARKET", text)
+        self.assertIn("A tie pays half.", text)
+        self.assertIn("Hedge: Assume a winner.", text)
+        self.assertIn("1d 0h 5m", text)
+        self.assertIn("A (P Yes + K No): 0.98", text)
+        self.assertIn("B (P No + K Yes): 1.1", text)
+        self.assertIn("below 1 on 1 reads", text)
+
+    def test_hold_uses_the_slower_payout_and_the_sports_override(self):
+        meta = metadata()
+        pair = meta["pairs"][0]
+        pair["poly_reference"] = "2026-12-02T12:00:00Z"
+        with redirect_stdout(io.StringIO()) as output:
+            compare.print_lock(pair, {"customLiveness": 900}, self.kalshi, compare.stamp(AS_OF))
+        self.assertIn("later payout is 2d 0h 15m", output.getvalue())
+
+    def test_event_note_does_not_attach_a_sibling_markets_rule(self):
+        meta = metadata()
+        poly, kalshi, event, series = compare.terms(meta, meta["pairs"][0])
+        poly["events"] = [{"id": "999"}]
+        notes = {"event_id": batch([
+            {"marketId": None, "eventId": 999, "id": 1, "content": "Event-wide update."},
+            {"marketId": 45, "eventId": 999, "id": 2, "content": "Sibling-only update."},
+        ])}
+        with redirect_stdout(io.StringIO()) as output:
+            compare.print_rules(meta["pairs"][0], poly, kalshi, event, series, notes)
+        self.assertIn("Event-wide update.", output.getvalue())
+        self.assertNotIn("Sibling-only update.", output.getvalue())
+
+    def test_hand_review_has_two_unique_market_identifiers_per_pair(self):
+        pairs = json.loads((capture.ROOT / "pairs.json").read_text(encoding="utf-8"))
+        self.assertTrue(5 <= len(pairs) <= 10)
+        for key in ("gamma_id", "kalshi_ticker"):
+            self.assertEqual(len({pair[key] for pair in pairs}), len(pairs))
+        for pair in pairs:
+            for key in ("sources", "deadline", "exception", "hedge", "poly_yes", "kalshi_yes"):
+                self.assertTrue(pair[key])
+            self.assertIsNotNone(compare.stamp(pair["poly_reference"]).utcoffset())
+
+
+if __name__ == "__main__":
+    unittest.main()

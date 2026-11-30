@@ -1,0 +1,93 @@
+[
+  {
+    "name": "Espanyol beats Getafe",
+    "gamma_id": "7266277",
+    "poly_yes": "Yes",
+    "kalshi_ticker": "KXLALIGAGAME-26NOV30ESPGET-ESP",
+    "kalshi_yes": "Espanyol",
+    "sources": "Both start with the league. Polymarket can use Flashscore, then Sofascore, then reporting. Kalshi's contract lists the organizer, then Reuters and other named sources.",
+    "deadline": "Kickoff is Nov 30 at 3 pm ET. Polymarket allows a start or an official abandonment ruling through Dec 2 at 11:59 pm ET. Kalshi's 48-hour start window ends Dec 2 at 3 pm ET.",
+    "exception": "A draw after regulation plus stoppage time loses on both. On a pre-kickoff cancellation, Polymarket pays No and Kalshi uses a fair price.",
+    "hedge": "Assume an ordinary regulation result. A replay starting late on Dec 2 can still count on Polymarket after Kalshi has switched to fair value.",
+    "poly_reference": "2026-11-30T22:00:00Z",
+    "reference_basis": "Illustrative finish two hours after kickoff, assuming prompt publication."
+  },
+  {
+    "name": "Tampa Bay beats Carolina",
+    "gamma_id": "6930374",
+    "poly_yes": "Buccaneers",
+    "kalshi_ticker": "KXNFLGAME-26NOV30CARTB-TB",
+    "kalshi_yes": "Tampa Bay",
+    "sources": "Polymarket links NFL scores. Kalshi's contract ranks the governing league first and lists fallback sports/news sources.",
+    "deadline": "Kickoff is Nov 30 at 8:15 pm ET. Polymarket's no-result cutoff is Dec 2 at 11:59 pm ET. Kalshi's 48 hours end Dec 2 at 8:15 pm ET.",
+    "exception": "Overtime counts and an official tie pays half on each side here. An unresolved cancellation pays half on Polymarket. Kalshi uses its last fair price when the game never starts within 48 hours.",
+    "hedge": "Accept the difference between a fixed half and an exchange-set price on cancellation, and the gap between the two restart deadlines.",
+    "poly_reference": "2026-12-01T04:15:00Z",
+    "reference_basis": "Illustrative finish three hours after kickoff, assuming prompt publication."
+  },
+  {
+    "name": "NYC high near 61 F (offset brackets)",
+    "gamma_id": "7414488",
+    "poly_yes": "Yes",
+    "kalshi_ticker": "KXHIGHNY-26NOV30-B61.5",
+    "kalshi_yes": "61° to 62°",
+    "sources": "Polymarket takes routine LaGuardia (KLGA) observations. Kalshi takes The Weather Company's official value for CLINYC (Central Park).",
+    "deadline": "Both name Nov 30 local time. Polymarket reads the next day's first METAR or Dec 1 at 11:59 pm ET, whichever comes first. Kalshi waits for a non-preliminary report and can hold for a correction.",
+    "exception": "Polymarket rounds to whole Fahrenheit and tests 60-61 inclusive. Kalshi tests 61-62 inclusive. Missing data can send Polymarket to Weather Underground, then the lowest bracket. Kalshi can settle at last fair value.",
+    "hedge": "Even identical 60 F readings pay Yes only on Polymarket. Identical 62 F readings pay Yes only on Kalshi. Accept both endpoint and station risk to treat these as offsets.",
+    "poly_reference": "2026-12-01T05:00:00Z",
+    "reference_basis": "Start of the next local day, assuming a prompt first routine observation."
+  },
+  {
+    "name": "Dallas high of 60-61 F",
+    "gamma_id": "7414728",
+    "poly_yes": "Yes",
+    "kalshi_ticker": "KXHIGHTDAL-26NOV30-B60.5",
+    "kalshi_yes": "60° to 61°",
+    "sources": "Both ask about 60-61 F on Nov 30. Polymarket takes the highest routine observation at Dallas Love Field (KDAL). Kalshi takes The Weather Company's official Dallas value (CLIDFW).",
+    "deadline": "Polymarket uses the station's local calendar day and the first observation on Dec 1, with a Dec 1 11:59 pm ET fallback deadline. Kalshi waits for the official non-preliminary value and can hold for correction.",
+    "exception": "Polymarket converts to whole Fahrenheit, rounding half up. With missing data it can use Weather Underground and ultimately the lowest bracket. Kalshi can assign the last fair price when the final value is unavailable.",
+    "hedge": "A 60 F high at Love Field and 62 F in the CLI report pays Yes only on Polymarket. Accept both the different observations and the missing-report treatment.",
+    "poly_reference": "2026-12-01T06:00:00Z",
+    "reference_basis": "Midnight in Dallas at the start of Dec 1, assuming a prompt first routine observation."
+  },
+  {
+    "name": "December Fed cut of 25 bp",
+    "gamma_id": "3215006",
+    "poly_yes": "Yes",
+    "kalshi_ticker": "KXFEDDECISION-26DEC-C25",
+    "kalshi_yes": "Cut 25bps",
+    "sources": "Both use the Fed. Polymarket explicitly compares the upper bound before and after the December meeting. Kalshi asks for the specified action at the meeting.",
+    "deadline": "Polymarket waits for the statement from the Dec 8-9 meeting, up to the end of the next scheduled meeting. Kalshi names Dec 9 and assigns a cancelled meeting to the hold bracket.",
+    "exception": "Polymarket rounds an off-grid change up in magnitude to the next 25 bp. Kalshi names a 25 bp cut and gives no such rounding instruction. No statement by Polymarket's deadline means no change.",
+    "hedge": "Assume the meeting occurs on schedule and the cut is in normal increments. A 12.5 bp cut qualifies on Polymarket but does not meet Kalshi's literal 25 bp test.",
+    "poly_reference": "2026-12-09T19:00:00Z",
+    "reference_basis": "Illustrative statement at 2 pm ET on the scheduled decision day."
+  },
+  {
+    "name": "Boston wins the 2027 NBA title",
+    "gamma_id": "2243297",
+    "poly_yes": "Yes",
+    "kalshi_ticker": "KXNBA-27-BOS",
+    "kalshi_yes": "Boston",
+    "sources": "Polymarket uses the NBA or a consensus of credible reporting. Kalshi's title contract names the league and specified news sources and takes the first official final result.",
+    "deadline": "Polymarket uses June 30, 2027 at 11:59 pm ET. Kalshi can wait for a postponed final for up to two years from the original scheduled date.",
+    "exception": "Polymarket gives a shared title to the alphabetically first listed team and sends cancellation to Other. Kalshi splits a shared title among champions and a cancellation among eligible listed teams.",
+    "hedge": "Assume a single timely champion. If Boston and New York share the title, Boston wins in full on Polymarket and its Kalshi Yes pays half.",
+    "poly_reference": "2027-07-01T03:59:00Z",
+    "reference_basis": "The championship declaration cutoff. An elimination or a declared winner can resolve earlier."
+  },
+  {
+    "name": "Vance wins the 2028 US presidency",
+    "gamma_id": "561229",
+    "poly_yes": "Yes",
+    "kalshi_ticker": "KXPRESPERSON-28-JVAN",
+    "kalshi_yes": "J.D. Vance",
+    "sources": "Polymarket takes agreement of AP, Fox and NBC. Kalshi names the Office of the President and permits accelerated resolution with at least four of eight designated media calling the same winner and none contradicting.",
+    "deadline": "Polymarket falls back to who is inaugurated on Jan 20, 2029 if its three outlets have not agreed. Kalshi targets the first non-acting inauguration for the term and allows up to one year after the popular vote.",
+    "exception": "A contested election can reach the two media thresholds at different times. An acting president is excluded on Kalshi. Its terms also allocate value after a listed candidate dies, using last trade or a committee decision.",
+    "hedge": "Assume the media calls stand and the declared winner is inaugurated. A called winner who dies before inauguration can leave a settled Polymarket Yes facing a different Kalshi payout.",
+    "poly_reference": "2028-11-08T04:59:00Z",
+    "reference_basis": "Gamma's election-night marker, assuming the three outlets agree by then. The rule also allows a wait until inauguration."
+  }
+]

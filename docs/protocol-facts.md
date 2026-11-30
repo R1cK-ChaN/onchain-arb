@@ -766,4 +766,89 @@ events need not be in that block.
   A public Polygon `eth_getLogs` read for market 7295971 returned `[0, 1]`
   at block 97914763, 2026-11-25 03:33:34 UTC. The transaction named in its
   UMA lifecycle row contained condition preparation at block 97847423.
+### PF-101
+
+For prediction markets resolved through UMA, a proposal opens a challenge
+period. Winning shares become redeemable after resolution. Polymarket
+describes a default undisputed wait of about two hours after proposal.
+A request can use a custom liveness interval. Gamma also publishes rule
+clarifications at `GET /market-clarifications`, filterable by market or
+event ID. A clarification has its own text and publication timestamp.
+
+- **Source:** [Resolution](https://docs.polymarket.com/concepts/resolution.md),
+  [Market details](https://docs.polymarket.com/market-data/market-details.md#market-clarifications),
+  [UMA custom liveness in seconds](https://github.com/UMAprotocol/uma-docs/blob/master/developers/optimistic-oracle/solidity-examples.md).
+  Of the seven Gamma markets in lesson 25, both single-game markets and
+  Dallas weather returned `customLiveness` of 900. The others returned zero
+  or omitted the field.
+  The lesson uses these values as timing assumptions. It did not verify each
+  market's deployed oracle settings.
+- **Checked:** 2026-11-30
+
+## Kalshi
+
+### PF-97
+
+Kalshi serves public market data at `https://external-api.kalshi.com/trade-api/v2`
+without an account or authentication header. `GET /events/{event_ticker}`
+returns the event and its individual markets. Each market has a ticker,
+`rules_primary` and `rules_secondary`. `GET /series/{series_ticker}` supplies
+the contract terms URL and the series' settlement sources. The short text
+can omit payout conditions that appear in the contract terms.
+
+- **Source:** [Market data quick start](https://docs.kalshi.com/getting_started/quick_start_market_data.md),
+  [Get Event](https://docs.kalshi.com/api-reference/events/get-event.md),
+  [Get Series](https://docs.kalshi.com/api-reference/market/get-series.md).
+  Lesson 25 read seven events and their series anonymously. For example, the
+  [title contract](https://assets.kalshi.com/contract_terms/TITLE.pdf)
+  explains how a shared title pays out. The Boston market summary omits that clause.
+- **Checked:** 2026-11-30
+
+### PF-98
+
+`GET /markets/orderbooks` accepts up to 100 `tickers` query parameters, one
+per market. Each reply identifies its ticker. `orderbook_fp.yes_dollars` and
+`no_dollars` list bids as decimal-string pairs of dollar price and contract
+count, in ascending price order. A bid at `p` on one side offers the same
+quantity at `1 - p` on the other. An empty bid ladder therefore leaves the
+opposite side without an ask. The response schema has no book timestamp or
+sequence number.
+
+- **Source:** [Get Multiple Market Orderbooks](https://docs.kalshi.com/api-reference/market/get-multiple-market-orderbooks.md).
+  Lesson 25 read all seven books in one anonymous request per sample.
+- **Checked:** 2026-11-30
+
+### PF-99
+
+The general taker fee in dollars before rounding is
+`0.07 × multiplier × contracts × price × (1 - price)`, with price in dollars.
+The `quadratic` series types, including those with maker fees, use this
+general taker schedule. The series supplies `fee_type` and `fee_multiplier`.
+An event can override them, and a market can give a fee waiver expiry.
+
+For a fill the trade fee rounds **up** to a millionth of a dollar. A buyer's
+total debit then rounds up to the balance precision. This is $0.0001 for a
+direct member and $0.01 for a non-direct member. The order carries excess
+rounding forward. It rebates whole increments of the balance precision up to
+the amount that keeps the current fill's net fee nonnegative.
+
+- **Source:** [Kalshi fee schedule](https://kalshi.com/docs/kalshi-fee-schedule.pdf),
+  [Fee Rounding](https://docs.kalshi.com/getting_started/fee_rounding.md),
+  [Get Series](https://docs.kalshi.com/api-reference/market/get-series.md),
+  [Get Event](https://docs.kalshi.com/api-reference/events/get-event.md).
+  The seven events in lesson 25 had no event override or market fee waiver.
+  Their series had multiplier 1. The rounding check used the documentation,
+  without a trade.
+- **Checked:** 2026-11-30
+
+### PF-100
+
+A market's `close_time` is its trading cutoff. `expected_expiration_time`
+is an estimate and `latest_expiration_time` is its latest listed expiry.
+After determination, a `settlement_timer_seconds` interval allows disputes.
+An amended result restarts the timer. Settlement pays positions and sets
+`settlement_ts` and the terminal status `finalized`.
+
+- **Source:** [Get Markets](https://docs.kalshi.com/api-reference/market/get-markets.md),
+  [Market Lifecycle](https://docs.kalshi.com/getting_started/market_lifecycle.md).
 - **Checked:** 2026-11-30
