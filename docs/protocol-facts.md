@@ -413,6 +413,8 @@ during execution cannot fund this upfront check.
 
 - **Source:** [EIP-1559 specification](https://eips.ethereum.org/EIPS/eip-1559#specification),
   sender balance checks before `execute_transaction`.
+- **Checked:** 2026-11-30
+
 ### PF-116
 
 Curve lists the Ethereum 3pool swap contract as

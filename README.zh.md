@@ -31,6 +31,7 @@
 | 26 | [同一笔往返的四种资金来源](lessons/26-flash-loan-providers/) | Foundry | 可运行 |
 | 27 | [从利润里付钱给区块构建者](lessons/27-paying-the-builder-from-profit/) | Python 3, Foundry | 可运行 |
 | 28 | [一次往返的 gas 花在哪里](lessons/28-gas-of-a-round-trip/) | Python 3, Foundry | 可运行 |
+| 29 | [Curve StableSwap 对比 Uniswap V2](lessons/29-stableswap-against-v2/) | Python 3, Foundry | 可运行 |
 
 各课用到的协议事实见 [docs/protocol-facts.md](docs/protocol-facts.md)。
 
