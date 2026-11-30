@@ -22,6 +22,7 @@ to a live network. See [AGENTS.md](AGENTS.md) for the rules.
 | 11 | [Cycles of three pools, sized and ranked](lessons/11-three-hop-cycles/) | Python 3, Foundry | ready |
 | 12 | [LVR by the book](lessons/12-lvr-by-the-book/) | Python 3 | ready |
 | 13 | [Converting NO shares on a Polygon fork](lessons/13-negrisk-convert-on-fork/) | Python 3, Foundry | ready |
+| 17 | [Silent calls and arbitrage fills on Base](lessons/17-probes-on-base/) | Python 3 | ready |
 
 Protocol facts the lessons rely on are in
 [docs/protocol-facts.md](docs/protocol-facts.md).
