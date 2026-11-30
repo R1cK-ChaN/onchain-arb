@@ -73,6 +73,8 @@ Among the 35,088 complete pairs, 143 had unequal timestamps and 3,096 had
 an empty side. The 145 triggers represented 120 distinct pairs of states.
 All 1,015 follow-up rounds returned both books through both routes.
 
+![Of 145 YES/NO mirror mismatches detected in the November 30, 2026 recording, 79 remained unresolved, 33 were gone on the next read, 31 were stable, and one view caught up in 2. No endpoint conflict at an affected price met the timing tests.](figures/follow-up-outcomes.svg)
+
 | Class in this window | Triggers | In lesson 7 subset | Touched best | Last mismatch seen, seconds | First clear by, seconds | No clear seen |
 |---|---:|---:|---:|---:|---:|---:|
 | Gone on next read | 33 | 1 | 5 | 0 | 0.523–5.101 | 0 |
@@ -143,6 +145,8 @@ states. The November 30 evidence narrows the explanations for the same
 pattern, but cannot assign a cause to each of the earlier nine pairs.
 
 ## Offline checks
+
+Regenerate the figure with `python3 lessons/20-mirror-exceptions/figures.py`.
 
 ```bash
 python3 -m unittest discover -s lessons/20-mirror-exceptions

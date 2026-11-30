@@ -83,6 +83,8 @@ The tables below cover the full book window above.
 | 0.05 | Bid | 2,562 / 2,562 | 2,318 | −17.07 / −1.86 / −0.15 / 0.99 | 7 | 143 | 0 |
 | 0.05 | Ask | 1,342 / 1,403 | 1,342 | −31.50 / −12.38 / −0.25 / 0.36 | 0 | 2 | 0 |
 
+![From 09:09 to 09:39 UTC on 2026-11-30, the 90th percentile gap-to-fee ratio was negative on both sides in both paid fee classes. Only asks in the 0.01 class crossed the fee, reaching 1.22 times the fee. All 61 crossings came from one event.](figures/gap-to-fee.svg)
+
 For fee-free bids the median gap was −0.024 pUSD per set and the maximum
 was zero. One bid sum reached parity. For fee-free asks the median gap was
 −0.075 and the maximum was −0.003 pUSD per set. Even in the paid classes
@@ -144,6 +146,8 @@ favours higher-volume events within each available fee class. It cannot
 establish that a fee change would move the same event's prices.
 
 ## Offline checks
+
+Regenerate the figure with `python3 lessons/18-fee-band-by-category/figures.py`.
 
 ```bash
 python3 -m unittest discover -s lessons/18-fee-band-by-category

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="330" viewBox="0 0 360 330"
+    role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
+  <title id="title">YES/NO mirror mismatches</title>
+  <desc id="desc">The bars count triggers by follow-up classification. The same pair of book states can trigger more than once.</desc>
+  <style>
+    :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
+  </style>
+  <text x="12" y="26" font-size="21" font-weight="bold">YES/NO mirror mismatches</text>
+  <text x="12" y="49">30 Nov 2026 · 09:12:20.910–09:42:23.672 UTC</text>
+  <text x="12" y="70">145 triggers · 120 distinct pairs of book states</text>
+  <text x="12" y="97">Unresolved</text>
+  <rect x="12" y="102" width="316" height="10" fill="#168579"/>
+  <text x="333" y="112">79</text>
+  <text x="12" y="136">Gone on the next read</text>
+  <rect x="12" y="141" width="132" height="10" fill="#168579"/>
+  <text x="149" y="151">33</text>
+  <text x="12" y="175">Stable mismatch</text>
+  <rect x="12" y="180" width="124" height="10" fill="#168579"/>
+  <text x="141" y="190">31</text>
+  <text x="12" y="214">One view caught up</text>
+  <rect x="12" y="219" width="8" height="10" fill="#168579"/>
+  <text x="25" y="229">2</text>
+  <text x="12" y="253">Endpoint conflict at affected level (timing tests)</text>
+  <rect x="12" y="258" width="0" height="10" fill="#168579"/>
+  <text x="17" y="268">0</text>
+  <path d="M12 279h320" stroke="currentColor"/>
+  <path d="M12 279v5" stroke="currentColor"/>
+  <text x="12" y="300" text-anchor="middle">0</text>
+  <path d="M92 279v5" stroke="currentColor"/>
+  <text x="92" y="300" text-anchor="middle">20</text>
+  <path d="M172 279v5" stroke="currentColor"/>
+  <text x="172" y="300" text-anchor="middle">40</text>
+  <path d="M252 279v5" stroke="currentColor"/>
+  <text x="252" y="300" text-anchor="middle">60</text>
+  <path d="M332 279v5" stroke="currentColor"/>
+  <text x="332" y="300" text-anchor="middle">80</text>
+  <text x="172" y="323" text-anchor="middle">Triggers (count)</text>
+</svg>
