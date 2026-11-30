@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="317" viewBox="0 0 360 317"
+    role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="16">
+  <title id="title">Liquidation bonus by destination</title>
+  <desc id="desc">Ethereum blocks 20460000–20460199. 65.95% went to block fee recipients, mostly as direct ETH payments.</desc>
+  <style>
+    :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
+  </style>
+  <text x="16" y="27" font-size="21" font-weight="bold">Liquidation bonus by destination</text>
+  <text x="16" y="51">Ethereum blocks 20460000–20460199</text>
+  <text x="16" y="83" font-weight="bold">65.95% went to block fee recipients</text>
+  <text x="18" y="111">Direct ETH to fee recipients</text>
+  <text x="342" y="111" text-anchor="end">65.16%</text>
+  <rect x="18" y="116" width="211.12" height="12" fill="#168579"/>
+  <text x="18" y="154">Priority fees to fee recipients</text>
+  <text x="342" y="154" text-anchor="end">0.79%</text>
+  <rect x="18" y="159" width="2.56" height="12" fill="#168579"/>
+  <text x="18" y="197">Gas burned</text>
+  <text x="342" y="197" text-anchor="end">6.63%</text>
+  <rect x="18" y="202" width="21.48" height="12" fill="#6e7f91"/>
+  <text x="18" y="240">Left before trading costs</text>
+  <text x="342" y="240" text-anchor="end">27.42%</text>
+  <rect x="18" y="245" width="88.84" height="12" fill="#6e7f91"/>
+  <path d="M18 267h324" stroke="currentColor"/>
+  <path d="M18 267v4" stroke="currentColor"/>
+  <text x="18" y="287" text-anchor="middle">0</text>
+  <path d="M99 267v4" stroke="currentColor"/>
+  <text x="99" y="287" text-anchor="middle">25</text>
+  <path d="M180 267v4" stroke="currentColor"/>
+  <text x="180" y="287" text-anchor="middle">50</text>
+  <path d="M261 267v4" stroke="currentColor"/>
+  <text x="261" y="287" text-anchor="middle">75</text>
+  <path d="M342 267v4" stroke="currentColor"/>
+  <text x="342" y="287" text-anchor="middle">100</text>
+  <text x="180" y="310" text-anchor="middle">Share of $41,640.23 at oracle prices (%)</text>
+</svg>

@@ -93,6 +93,8 @@ All 46 balance checks agreed with the call traces, including the 11 zeros.
 The block fee recipients received **65.95%** of the marked bonus in tips
 and direct payments combined.
 
+![At blocks 20460000–20460199, block fee recipients received 65.95% of the oracle-marked liquidation bonus. Direct ETH payments accounted for 65.16% of the bonus and priority fees for 0.79%.](figures/bonus-split.svg)
+
 All 46 receipts showed a swap. Ten also showed an explicit flash loan,
 nine from Balancer V2 and one from Morpho Blue. In 27 of the other 36,
 the trace placed a liquidation inside a V3-style swap callback. For
@@ -167,6 +169,8 @@ destination but gives no evidence of who owns it.
   near the front of the block does not reveal the competing bids.
 
 ## Offline checks
+
+Regenerate the figure with `python3 lessons/34-liquidations/figures.py`.
 
 Run the hand-made receipt, trace, oracle and health-factor tests without
 a network connection.
