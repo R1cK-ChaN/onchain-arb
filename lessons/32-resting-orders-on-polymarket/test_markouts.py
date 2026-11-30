@@ -6,7 +6,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from markouts import DAY_MS, END_BANDS, SPREAD_BANDS, analyze, groups_for
+from markouts import DAY_MS, END_BANDS, SPREAD_BANDS, analyze, format_report, groups_for
 from resting_orders import main, rows
 
 
@@ -138,6 +138,21 @@ class MarkoutsTest(unittest.TestCase):
         self.assertEqual(groups_for(10000, DAY_MS * 30), ("all", SPREAD_BANDS[1], END_BANDS[1]))
         self.assertEqual(groups_for(10001, DAY_MS * 30 + 1),
                          ("all", SPREAD_BANDS[2], END_BANDS[2]))
+
+    def test_replay_groups_orders_and_fills_by_full_width(self):
+        # A quotes a 2-cent spread and B quotes 1 cent in all five order intervals.
+        groups = analyze(sample()).groups
+        counts = [(groups[band].orders, len(groups[band].fills)) for band in SPREAD_BANDS]
+        self.assertEqual(counts, [(0, 0), (10, 1), (10, 2)])
+
+    def test_file_trade_count_includes_shutdown_messages(self):
+        data = sample()
+        end = data[-1]["end_ms"]
+        sale = next(row for row in data if row.get("price") == 480000)
+        data.insert(-1, dict(sale, timestamp_ms=end + 1, read_ms=end + 2))
+        result = analyze(data)
+        self.assertIn("6 YES trade messages in the file", format_report(result))
+        self.assertEqual(len(result.fills), 3)
 
     def test_cli_replay_needs_no_network_and_uses_matched_denominators(self):
         out = StringIO()

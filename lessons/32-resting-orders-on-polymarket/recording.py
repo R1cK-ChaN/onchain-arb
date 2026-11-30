@@ -153,14 +153,20 @@ def book_poll(by_token):
             raise ValueError("Duplicate book in response")
         bids = [millionths(level["price"]) for level in book["bids"] if millionths(level["size"]) > 0]
         asks = [millionths(level["price"]) for level in book["asks"] if millionths(level["size"]) > 0]
-        if bids and asks and book.get("timestamp"):
-            bid, ask = max(bids), min(asks)
+        if not book.get("timestamp"):
+            continue
+        bid, ask = max(bids, default=None), min(asks, default=None)
+        # Replay needs the update time even when these prices cannot open orders.
+        snapshot = {"book_ms": int(book["timestamp"]), "hash": book_hash, "bid": None, "ask": None}
+        books[market["id"]] = snapshot
+        if any(price is not None and not 0 <= price <= MICRO for price in (bid, ask)):
+            continue
+        if bid is not None and ask is not None and bid < ask:
             min_size = millionths(book["min_order_size"])
-            if 0 <= bid < ask <= MICRO and min_size > 0:
-                books[market["id"]] = {
-                    "bid": bid, "ask": ask, "book_ms": int(book["timestamp"]),
-                    "hash": book_hash, "min_size": min_size,
-                }
+            if min_size <= 0:
+                continue
+            snapshot["min_size"] = min_size
+        snapshot.update(bid=bid, ask=ask)
     return {"type": "poll", "start_ms": start, "request_ms": request, "read_ms": read, "books": books}
 
 
@@ -298,7 +304,7 @@ async def collect(out, selected, interval, samples):
             poll = await asyncio.to_thread(book_poll, by_token)
             save(poll)
             if seq % 10 == 0 or seq == samples - 1:
-                print(f"Poll {seq + 1}/{samples}: {len(poll['books'])} two-sided books", file=sys.stderr)
+                print(f"Poll {seq + 1}/{samples}: recorded {len(poll['books'])} books", file=sys.stderr)
             # If a read had to back off, do not rapidly replay missed polls.
             next_poll = max(next_poll + interval, time.monotonic() + 1)
         # Wait for a stream message after the final book, then end coverage at that book.

@@ -1,54 +1,55 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="360" height="355" viewBox="0 0 360 355"
+<svg xmlns="http://www.w3.org/2000/svg" width="430" height="355" viewBox="0 0 430 355"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
-  <title id="title">Maker value after a fill</title>
-  <desc id="desc">For each target, the line connects the opening half-spread to the value at the later midpoint, averaged over fills with a mark. The midpoint move erased the half-spread at every target.</desc>
+  <title id="title">Mean maker value after a fill</title>
+  <desc id="desc">Each line connects the mean opening half-spread to the mean value at the later midpoint for fills with a mark at that target. The ranges show when the qualifying books arrived after the trade.</desc>
   <style>
     :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
     .spread { fill: #168579; }
     .sum { fill: #c26b30; }
   </style>
-  <text x="12" y="25" font-size="21" font-weight="bold">Maker value after a fill</text>
-  <text x="12" y="48">2026-11-30 · 12:37:05.219–13:07:05.463 UTC</text>
+  <text x="12" y="25" font-size="21" font-weight="bold">Mean maker value after a fill</text>
+  <text x="12" y="48">2026-11-30 · 11:32:46.143–12:02:46.516 UTC</text>
   <circle cx="17" cy="71" r="5" class="spread"/>
   <text x="29" y="76">Opening half-spread</text>
   <rect x="183" y="66" width="10" height="10" class="sum"/>
   <text x="200" y="76">Half-spread + markout</text>
-  <text x="12" y="106">Mean value (¢ per YES share)</text>
-  <path d="M47 119V278 M47 181H349" fill="none" stroke="currentColor"/>
-  <path d="M42 145.0h5" stroke="currentColor"/>
-  <text x="37" y="150.0" text-anchor="end">+0.2</text>
-  <path d="M42 181h5" stroke="currentColor"/>
-  <text x="37" y="186" text-anchor="end">0</text>
-  <path d="M42 217.0h5" stroke="currentColor"/>
-  <text x="37" y="222.0" text-anchor="end">−0.2</text>
-  <path d="M42 253.0h5" stroke="currentColor"/>
-  <text x="37" y="258.0" text-anchor="end">−0.4</text>
+  <text x="12" y="99">Mean value (¢ per YES share)</text>
+  <path d="M47 113V247 M47 190H421" fill="none" stroke="currentColor"/>
+  <path d="M42 140.0h5" stroke="currentColor"/>
+  <text x="37" y="145.0" text-anchor="end">+0.2</text>
+  <path d="M42 190h5" stroke="currentColor"/>
+  <text x="37" y="195" text-anchor="end">0</text>
+  <path d="M42 240.0h5" stroke="currentColor"/>
+  <text x="37" y="245.0" text-anchor="end">−0.2</text>
   <g text-anchor="middle">
-    <path d="M92 138.39940V209.80000" stroke="currentColor"/>
-    <circle cx="92" cy="138.39940" r="5" class="spread"/>
-    <rect x="87" y="204.80000" width="10" height="10" class="sum"/>
-    <text x="92" y="128.39940">+0.23667</text>
-    <text x="92" y="231.80000">−0.16000</text>
-    <text x="92" y="303" font-weight="bold">30 s</text>
-    <text x="92" y="322">15 fills</text>
+    <path d="M105 130.86500V217.88500" stroke="currentColor"/>
+    <circle cx="105" cy="130.86500" r="5" class="spread"/>
+    <rect x="100" y="212.88500" width="10" height="10" class="sum"/>
+    <text x="105" y="120.86500">+0.23654</text>
+    <text x="105" y="239.88500">−0.11154</text>
+    <text x="105" y="279" font-weight="bold">30 s target</text>
+    <text x="105" y="299">26 marked fills</text>
+    <text x="105" y="346">31.450–59.737 s</text>
   </g>
   <g text-anchor="middle">
-    <path d="M197 138.39940V222.40000" stroke="currentColor"/>
-    <circle cx="197" cy="138.39940" r="5" class="spread"/>
-    <rect x="192" y="217.40000" width="10" height="10" class="sum"/>
-    <text x="197" y="128.39940">+0.23667</text>
-    <text x="197" y="244.40000">−0.23000</text>
-    <text x="197" y="303" font-weight="bold">60 s</text>
-    <text x="197" y="322">15 fills</text>
+    <path d="M232 129.00000V209.50000" stroke="currentColor"/>
+    <circle cx="232" cy="129.00000" r="5" class="spread"/>
+    <rect x="227" y="204.50000" width="10" height="10" class="sum"/>
+    <text x="232" y="119.00000">+0.24400</text>
+    <text x="232" y="231.50000">−0.07800</text>
+    <text x="232" y="279" font-weight="bold">60 s target</text>
+    <text x="232" y="299">25 marked fills</text>
+    <text x="232" y="346">61.591–89.371 s</text>
   </g>
   <g text-anchor="middle">
-    <path d="M302 138.39940V260.20000" stroke="currentColor"/>
-    <circle cx="302" cy="138.39940" r="5" class="spread"/>
-    <rect x="297" y="255.20000" width="10" height="10" class="sum"/>
-    <text x="302" y="128.39940">+0.23667</text>
-    <text x="302" y="282.20000">−0.44000</text>
-    <text x="302" y="303" font-weight="bold">180 s</text>
-    <text x="302" y="322">15 fills</text>
+    <path d="M359 129.00000V231.00000" stroke="currentColor"/>
+    <circle cx="359" cy="129.00000" r="5" class="spread"/>
+    <rect x="354" y="226.00000" width="10" height="10" class="sum"/>
+    <text x="359" y="119.00000">+0.24400</text>
+    <text x="359" y="253.00000">−0.16400</text>
+    <text x="359" y="279" font-weight="bold">180 s target</text>
+    <text x="359" y="299">25 marked fills</text>
+    <text x="359" y="346">181.460–209.424 s</text>
   </g>
-  <text x="197" y="346" text-anchor="middle">Target time after the trade (s)</text>
+  <text x="232" y="324" text-anchor="middle">Time from trade to book receipt</text>
 </svg>

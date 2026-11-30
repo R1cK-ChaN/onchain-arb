@@ -130,6 +130,30 @@ class PublicDataTest(unittest.TestCase):
                           "min_size": 5_000_000},
                 })
 
+    def test_unusable_book_supersedes_older_two_sided_replies(self):
+        market = {"id": "a", "condition_id": "cond-a", "end_ms": 10000}
+        header = {"type": "header", "version": 1, "interval_ms": 1000, "markets": [market]}
+        end = {"type": "end", "start_ms": 1000, "end_ms": 4100}
+        sale = {"type": "trade", "market": "a", "side": "SELL", "price": 480000,
+                "size": 5_000_000, "timestamp_ms": 3200, "read_ms": 3210, "tx_hash": "sale"}
+        book = {"asset_id": "11", "market": "cond-a", "timestamp": "900", "hash": "old",
+                "min_order_size": "5", "bids": [{"price": "0.49", "size": "5"}],
+                "asks": [{"price": "0.51", "size": "5"}]}
+        ask_only = dict(book, bids=[])
+        del ask_only["min_order_size"]
+        for name, quote in (("bid only", dict(book, asks=[])), ("ask only without minimum", ask_only),
+                            ("locked", dict(book, asks=book["bids"])),
+                            ("crossed", dict(book, asks=[{"price": "0.48", "size": "5"}]))):
+            with self.subTest(book=name):
+                newer = {**quote, "timestamp": "1900", "hash": "new"}
+                replies = [(1000, 1000, 1100, [book]), (2000, 2000, 2100, [newer]),
+                           (3000, 3000, 3100, [book]), (4000, 4000, 4100, [book])]
+                with patch.object(recording, "request_json", side_effect=replies):
+                    polls = [recording.book_poll({"11": market}) for _ in replies]
+                result = analyze([header, *polls, sale, end])
+                self.assertEqual((result.groups["all"].orders, len(result.fills)), (2, 0))
+                self.assertEqual(polls[1]["books"]["a"]["book_ms"], 1900)
+
 
 class PublicStreamTest(unittest.IsolatedAsyncioTestCase):
     async def test_subscribed_book_and_trade_are_recorded_to_jsonl(self):
