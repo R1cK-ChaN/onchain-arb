@@ -1,0 +1,2 @@
+# Entries are appended by several branches at once. Keep both sides.
+docs/protocol-facts.md merge=union

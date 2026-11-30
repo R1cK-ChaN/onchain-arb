@@ -84,3 +84,8 @@ python3 lessons/08-outcome-sum/outcome_sum.py
 
 Lessons 7 and 8 read Polymarket's public market lists and order books, which
 need no account. They place no order.
+
+## License
+
+[MIT](LICENSE). This is a learning project. Nothing in it is financial
+advice, and nothing in it sends a transaction to a live network.

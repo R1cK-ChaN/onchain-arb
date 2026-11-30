@@ -21,6 +21,12 @@ It is not a trading system. These rules apply to people and to coding agents.
 
 Code, comments, documentation and commit messages are written in English.
 
+The one exception is translation. A lesson may carry a Chinese translation of
+its README as `README.zh.md` next to the English one, and the site has a
+Chinese locale built from those files. The English text is the source: change
+it first, then the translation. Code, comments and commit messages stay in
+English.
+
 ## Engineering rules
 
 - **Protocol facts.** A statement about how a protocol or chain behaves
@@ -35,3 +41,28 @@ Code, comments, documentation and commit messages are written in English.
   reproduced.
 - **One lesson, one mechanism.** Each directory under `lessons/` shows one
   thing and runs on its own. Do not build shared frameworks ahead of need.
+
+## The site
+
+`site/` builds the public site from the lesson READMEs and
+`docs/protocol-facts.md`. The READMEs stay the source of truth: a lesson is
+edited in its own directory, never in a copy under `site/`. The site is
+static and is served by GitHub Pages. It uses no paid service and no
+analytics that need an account.
+
+## Working in parallel
+
+Several people or agents may work at once, each on its own branch.
+
+- **One owner per directory.** A task names the paths it owns and changes
+  nothing else. A lesson directory has one task at a time.
+- **Do not edit the root `README.md`.** The lesson table is updated when a
+  branch is merged.
+- **Protocol fact ids are handed out, not taken.** A task is given a range of
+  ids and uses only those. Entries for Ethereum mainnet go directly above the
+  `## Polymarket` heading; entries for another chain or venue go in that
+  venue's section at the end of the file.
+- **Lesson numbers are handed out the same way.**
+- **Be gentle with the public endpoints.** They are shared and rate limited.
+  Batch reads (PF-22), cache what you fetched under the lesson's `data/`
+  directory, which is ignored, and back off on HTTP 429.
