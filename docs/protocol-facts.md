@@ -181,15 +181,18 @@ See also PF-6.
 
 The third value `getReserves()` returns from a V2 pair, `blockTimestampLast`,
 is the timestamp of the last block in which the pair stored new reserves,
-modulo 2^32. It is set by the same `_update` that emits `Sync` (PF-5), so a
-pair whose `blockTimestampLast` is `t` has had the same reserves since `t`.
+modulo 2^32. The same `_update` emits `Sync` (PF-5). At block time `now`,
+`(now - blockTimestampLast) mod 2^32` gives the time since that write in
+seconds modulo 2^32. The stored value alone cannot distinguish writes a
+full timestamp period apart.
 
 See also PF-3, PF-5.
 - **Source:** [UniswapV2Pair.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol)
   (`_update`, `getReserves`); for both pairs in PF-3 at block 26499575, the
   value compared with the timestamp of the block of the pair's last `Sync`
   (blocks 26499518 and 26499465), equal. Not checked on any other pair.
-- **Checked:** 2026-11-26
+- **Checked:** 2026-11-30 (clarified elapsed time across a timestamp wrap
+  from the contract source).
 
 ### PF-21
 
