@@ -13,8 +13,10 @@ python3 lessons/02-gap-over-time/replay.py --to-block 26527761
 ```
 
 The first command ends at the latest finalized block. The second reproduces
-the window below. The script caches pinned reads under `data/rpc/` and
-backs off on HTTP 429. On 2026-11-30, free PublicNode served the logs,
+the window below. The script caches pinned results under `data/rpc/`.
+For fresh reads it checks the reply ID and retries HTTP and JSON-RPC rate
+limits. On HTTP 429 it honors `Retry-After` in seconds or as a date.
+On 2026-11-30, free PublicNode served the logs,
 headers and receipts for this window. Free dRPC served the parent block's
 reserves. These are the default endpoints.
 Set `RPC_URL` to use another endpoint for all reads, or `STATE_RPC_URL` to
@@ -39,11 +41,13 @@ serve the chosen blocks.
    replay records the widest gap. At the profit peak it records the signed
    gap, block number, transaction index and log index. A peak inherited from the
    parent is marked at window entry. An excursion can still be open at the end.
-5. Reads the opening and closing receipts. It adds execution fees and any
-   blob fees (PF-6), then converts the total to USDC at the Uniswap V2
+5. Checks the block hashes on the opening and closing receipts and their
+   fee headers against the corresponding Sync logs. It adds execution fees
+   and any blob fees (PF-6), then converts the total to USDC at the Uniswap V2
    reserves just after the event. For the hypothetical trade it prices
    200,000 units of execution gas at the peak block's base fee and the
-   peak's reserves. Change the assumed gas use with `--gas-units`.
+   peak's reserves. When a log marks the peak, the replay also checks its
+   block hash against the peak header. Change the assumed gas use with `--gas-units`.
 
 [Protocol facts and sources](../../docs/protocol-facts.md)
 
@@ -109,6 +113,12 @@ These two windows describe two pools. The replay does not establish what
 generally keeps their prices close or which senders could have obtained a
 particular position. It does not execute the hypothetical trades, measure
 their gas use or observe private builder payments (PF-6).
+
+For blocks 26518762..26527761, the saved tables and figure omit the raw
+RPC replies and retry history. They cannot show whether the logs, receipts
+and fee headers had matching block hashes, whether a reply carried another
+request's ID, or whether the endpoint rate-limited a read. The block-end
+gap figure uses only the parent reserves and Sync logs.
 
 ## Offline checks
 

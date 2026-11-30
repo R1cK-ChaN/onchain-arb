@@ -21,8 +21,9 @@ import os
 import time
 import urllib.error
 import urllib.request
+from email.utils import parsedate_to_datetime
 from fractions import Fraction
-from itertools import chain
+from itertools import chain, count
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -50,10 +51,33 @@ UPPER_BPS = 10_000 * (Fraction(FEE_DEN**2, FEE_NUM**2) - 1)
 USDC_DECIMALS = 6
 
 
+def retry_delay(header, backoff):
+    if not header:
+        return backoff
+    try:
+        seconds = int(header)
+    except ValueError:
+        try:
+            seconds = parsedate_to_datetime(header).timestamp() - time.time()
+        except (ValueError, TypeError, OverflowError):
+            return backoff
+    return max(backoff, seconds)
+
+
+def is_rate_limit(error):
+    if not isinstance(error, dict):
+        return False
+    message = str(error.get("message", "")).lower()
+    return error.get("code") == 429 or any(
+        hint in message for hint in ("too many requests", "rate limit", "http 429")
+    )
+
+
 class Rpc:
     def __init__(self, url, cache_dir=Path(__file__).resolve().with_name("data") / "rpc"):
         self.url = url
         self.cache_dir = cache_dir
+        self.request_ids = count(1)
 
     def call(self, method, params):
         # The collector only asks for numeric blocks and transaction hashes,
@@ -67,8 +91,9 @@ class Rpc:
             if path.is_file():
                 return json.loads(path.read_bytes())
 
+        request_id = next(self.request_ids)
         body = json.dumps(
-            {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+            {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
         ).encode()
         request = urllib.request.Request(
             self.url,
@@ -76,21 +101,27 @@ class Rpc:
             headers={"Content-Type": "application/json", "User-Agent": "onchain-arb-lesson"},
         )
         for attempt in range(4):
+            retry_after = None
             try:
                 with urllib.request.urlopen(request, timeout=30) as response:
                     reply = json.load(response)
-                break
+                reply_id = reply.get("id") if isinstance(reply, dict) else None
+                if type(reply_id) is not int or reply_id != request_id:
+                    raise RuntimeError(f"{method}: expected reply id {request_id}, got {reply_id!r}")
+                if "error" not in reply:
+                    break
+                reason = str(reply["error"])
+                if not is_rate_limit(reply["error"]):
+                    raise RuntimeError(f"{method} failed: {reason}")
             except urllib.error.HTTPError as error:
                 detail = error.read()[:300].decode(errors="replace")
-                if attempt == 3 or (error.code != 429 and error.code < 500):
-                    raise RuntimeError(f"{method} failed: HTTP {error.code} {detail}") from None
-                pause = 5 * 2**attempt
-                retry_after = error.headers.get("Retry-After", "")
-                if retry_after.isdecimal():
-                    pause = max(pause, int(retry_after))
-                time.sleep(pause)
-        if "error" in reply:
-            raise RuntimeError(f"{method} failed: {reply['error']}")
+                reason = f"HTTP {error.code} {detail}"
+                if error.code != 429 and error.code < 500:
+                    raise RuntimeError(f"{method} failed: {reason}") from None
+                retry_after = error.headers.get("Retry-After")
+            if attempt == 3:
+                raise RuntimeError(f"{method} failed: {reason}")
+            time.sleep(retry_delay(retry_after, 5 * 2**attempt))
         result = reply["result"]
         if pinned and result is not None:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
@@ -220,6 +251,7 @@ def fetch_events(rpc, first_block, last_block, chunk):
             events.append(
                 {
                     "block": int(log["blockNumber"], 16),
+                    "block_hash": (log.get("blockHash") or "").lower(),
                     "log_index": int(log["logIndex"], 16),
                     "tx_index": int(log["transactionIndex"], 16),
                     "tx": log["transactionHash"],
@@ -302,10 +334,17 @@ def fee_usdc(fee_wei, uni_reserves):
     return fee_wei * uni_reserves[0] // uni_reserves[1]
 
 
+def check_event_block(event, block_hash):
+    if not block_hash or block_hash.lower() != event["block_hash"]:
+        raise RuntimeError(f"block hash does not match Sync log at block {event['block']}")
+
+
 def describe_transaction(rpc, event, uni_reserves):
     """Who sent the transaction and what it paid. PF-6 for the fee split."""
     receipt = rpc.call("eth_getTransactionReceipt", [event["tx"]])
+    check_event_block(event, receipt["blockHash"])
     block = rpc.call("eth_getBlockByNumber", [hex(event["block"]), False])
+    check_event_block(event, block["hash"])
     gas_used = int(receipt["gasUsed"], 16)
     price = int(receipt["effectiveGasPrice"], 16)
     base_fee = int(block["baseFeePerGas"], 16)
@@ -452,6 +491,8 @@ def main():
         print(f"    profit peak at {position}, gap {float(excursion['gap_at_peak']):+.1f} bps")
         try:
             header = rpc.call("eth_getBlockByNumber", [hex(peak_block), False])
+            if peak_event is not None:
+                check_event_block(peak_event, header["hash"])
             base_fee = int(header["baseFeePerGas"], 16)
             standalone = fee_usdc(args.gas_units * base_fee, excursion["uni_at_peak"])
             print(f"    {args.gas_units:,} gas at the profit peak in block {peak_block}"

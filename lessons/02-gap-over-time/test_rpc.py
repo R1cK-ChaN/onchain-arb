@@ -15,8 +15,9 @@ def word(value):
     return f"{value:064x}"
 
 
-def response(result):
-    return io.BytesIO(json.dumps({"result": result}).encode())
+def response(result=None, *, reply_id=1, error=None):
+    payload = {"result": result} if error is None else {"error": error}
+    return io.BytesIO(json.dumps({"jsonrpc": "2.0", "id": reply_id, **payload}).encode())
 
 
 class RpcTest(unittest.TestCase):
@@ -31,7 +32,7 @@ class RpcTest(unittest.TestCase):
 
     @patch("urllib.request.urlopen")
     def test_finalized_head_is_read_again(self, urlopen):
-        urlopen.side_effect = [response({"number": "0x8"}), response({"number": "0x9"})]
+        urlopen.side_effect = [response({"number": "0x8"}), response({"number": "0x9"}, reply_id=2)]
         with tempfile.TemporaryDirectory() as directory:
             rpc = replay.Rpc("https://example.invalid", Path(directory))
             for number in ("0x8", "0x9"):
@@ -39,16 +40,61 @@ class RpcTest(unittest.TestCase):
 
     @patch("time.sleep")
     @patch("urllib.request.urlopen")
-    def test_http_429_waits_and_retries(self, urlopen, sleep):
-        urlopen.side_effect = [
-            urllib.error.HTTPError("https://example.invalid", 429, "Too Many Requests", {}, io.BytesIO()),
-            response([]),
-        ]
-        with tempfile.TemporaryDirectory() as directory:
-            rpc = replay.Rpc("https://example.invalid", Path(directory))
-            self.assertEqual(replay.fetch_events(rpc, 7, 7, 1), [])
-        sleep.assert_called_once()
-        self.assertGreater(sleep.call_args.args[0], 0)
+    def test_http_429_honors_retry_after(self, urlopen, sleep):
+        for header, seconds in (
+            ("120", 120), ("Thu, 01 Jan 1970 00:02:00 GMT", 120),
+            ("Thu, 01 Jan 1970 00:00:00 GMT", 5), ("invalid", 5), (None, 5),
+        ):
+            with self.subTest(header=header), tempfile.TemporaryDirectory() as directory:
+                headers = {"Retry-After": header} if header else {}
+                urlopen.side_effect = [
+                    urllib.error.HTTPError("https://example.invalid", 429, "Too Many Requests", headers, io.BytesIO()),
+                    response([]),
+                ]
+                rpc = replay.Rpc("https://example.invalid", Path(directory))
+                with patch("time.time", return_value=0):
+                    self.assertEqual(replay.fetch_events(rpc, 7, 7, 1), [])
+                sleep.assert_called_once_with(seconds)
+            sleep.reset_mock()
+
+    @patch("urllib.request.urlopen")
+    def test_rpc_rejects_a_reply_for_another_request(self, urlopen):
+        rpc = replay.Rpc("https://example.invalid")
+        urlopen.side_effect = [response("0x1", reply_id=999), response("0x1", reply_id=1)]
+        for request_id in (1, 2):
+            with self.subTest(request_id=request_id):
+                with self.assertRaisesRegex(RuntimeError, "id"):
+                    rpc.call("eth_chainId", [])
+                self.assertEqual(json.loads(urlopen.call_args.args[0].data)["id"], request_id)
+
+    @patch("time.sleep")
+    @patch("urllib.request.urlopen")
+    def test_rpc_429_retries_before_returning_the_result(self, urlopen, sleep):
+        urlopen.side_effect = [response(error={"code": 429, "message": "busy"}), response("0x1")]
+        rpc = replay.Rpc("https://example.invalid")
+        self.assertEqual(rpc.call("eth_chainId", []), "0x1")
+        sleep.assert_called_once_with(5)
+        self.assertEqual(urlopen.call_count, 2)
+
+    @patch("time.sleep")
+    @patch("urllib.request.urlopen")
+    def test_rpc_retries_stop_at_the_attempt_limit(self, urlopen, sleep):
+        error = {"code": -32000, "message": "too many requests"}
+        urlopen.side_effect = [response(error=error) for _ in range(4)]
+        with self.assertRaisesRegex(RuntimeError, "too many requests"):
+            replay.Rpc("https://example.invalid").call("eth_chainId", [])
+        self.assertEqual([args.args[0] for args in sleep.call_args_list], [5, 10, 20])
+        self.assertEqual(urlopen.call_count, 4)
+
+    @patch("time.sleep")
+    @patch("urllib.request.urlopen")
+    def test_rpc_other_errors_fail_immediately(self, urlopen, sleep):
+        error = {"code": -32602, "message": "invalid parameter", "data": "0x429"}
+        urlopen.side_effect = [response(error=error) for _ in range(4)]
+        with self.assertRaisesRegex(RuntimeError, "invalid parameter"):
+            replay.Rpc("https://example.invalid").call("eth_chainId", [])
+        sleep.assert_not_called()
+        urlopen.assert_called_once()
 
     def test_reserves_of_both_pools_are_read_at_one_parent_block(self):
         def reserves(usdc, weth):
