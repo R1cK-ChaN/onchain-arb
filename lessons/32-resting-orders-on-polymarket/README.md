@@ -88,6 +88,8 @@ were asks. Every order was for five shares. The mean half-spread was
 | 60 s | 25 of 26 | 61.591–89.371 s | +0.24400 | −0.32200 | **−0.07800** |
 | 180 s | 25 of 26 | 181.460–209.424 s | +0.24400 | −0.40800 | **−0.16400** |
 
+![In the 2026-11-30 window, the mean markout more than erased the opening half-spread. Mean value per YES share was −0.11154¢ at 30 s, −0.07800¢ at 60 s and −0.16400¢ at 180 s.](figures/maker-value.svg)
+
 Each horizon cell below gives the mean **markout / sum** in cents per YES
 share. The opening spread width and time to scheduled end are measured at
 placement. The same fills are grouped once by width and once by time.
@@ -167,6 +169,7 @@ funding. Makers pay no trading fee. [PF-13](../../docs/protocol-facts.md#pf-13) 
 
 ```bash
 L=lessons/32-resting-orders-on-polymarket
+python3 "$L/figures.py"
 python3 -B -m unittest discover -s "$L" -v
 python3 "$L/resting_orders.py" --replay "$L/fixtures/handmade.jsonl" --horizons 5 10 15 --fills
 ```
