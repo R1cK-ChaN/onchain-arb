@@ -141,6 +141,12 @@ different amounts of gas. Compare the estimate with the 0 USDC earned by
 skipping the swap. An exact quote stops and names the missing word if it needs
 bitmap data outside the saved window.
 
+The saved quotes for block 19000000 contain decoded values. The original
+HTTP headers and JSON-RPC response IDs are unavailable, so we cannot check
+whether the endpoint sent a dated `Retry-After` header or a reply with the
+wrong ID. A JSON-RPC 429 error would have stopped the original run before
+it saved the snapshot.
+
 ## Offline checks
 
 Regenerate the figures with `python3 lessons/16-v3-against-v2/figures.py`.

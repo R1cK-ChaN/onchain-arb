@@ -2,10 +2,13 @@
 
 import json
 import os
+import re
 import tempfile
 import time
 import urllib.error
 import urllib.request
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 DEFAULT_BLOCK = 19_000_000
@@ -26,26 +29,52 @@ SAMPLES = [(True, n * 10**6) for n in (100, 10_000, 1_000_000)] + [
 ]
 
 
+def retry_after_seconds(header):
+    header = header.strip()
+    if header.isdecimal():
+        return int(header)
+    try:
+        date = parsedate_to_datetime(header)
+        if date.tzinfo is None:
+            date = date.replace(tzinfo=timezone.utc)
+        return date.timestamp() - time.time()
+    except (ValueError, TypeError, OverflowError):
+        return 0
+
+
+def is_rate_limit(error):
+    if isinstance(error, dict):
+        if error.get("code") == 429:
+            return True
+        error = error.get("message", "")
+    return re.search(r"too many requests|rate limit|\b429\b", str(error), re.IGNORECASE) is not None
+
+
 def rpc(method, params):
-    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+    request_id = 1
+    body = json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
     request = urllib.request.Request(
         os.environ.get("RPC_URL", DEFAULT_RPC_URL), data=body.encode(),
         headers={"Content-Type": "application/json", "User-Agent": "onchain-arb-lesson-16"},
     )
     for attempt in range(5):
+        delay = 2**attempt
         try:
             with urllib.request.urlopen(request, timeout=40) as response:
                 reply = json.load(response)
         except urllib.error.HTTPError as error:
             if error.code != 429 or attempt == 4:
                 raise RuntimeError(f"{method} failed with HTTP {error.code}") from error
-            retry_after = error.headers.get("Retry-After", "")
-            delay = int(retry_after) if retry_after.isdigit() else 0
-            time.sleep(max(2**attempt, delay))
-            continue
-        if "error" in reply:
-            raise RuntimeError(f"{method} failed: {reply['error']}")
-        return reply["result"]
+            delay = max(delay, retry_after_seconds(error.headers.get("Retry-After", "")))
+        else:
+            reply_id = reply.get("id")
+            if type(reply_id) is not int or reply_id != request_id:
+                raise RuntimeError(f"{method} expected response ID {request_id}, got {reply_id!r}")
+            if "error" not in reply:
+                return reply["result"]
+            if attempt == 4 or not is_rate_limit(reply["error"]):
+                raise RuntimeError(f"{method} failed: {reply['error']}")
+        time.sleep(delay)
 
 
 def word(value):

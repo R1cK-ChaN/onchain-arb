@@ -1,11 +1,16 @@
 import io
+import json
 import tempfile
 import unittest
 import urllib.error
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import chain_state as chain
+
+
+def rpc_reply(request_id=1, **fields):
+    return io.BytesIO(json.dumps({"jsonrpc": "2.0", "id": request_id, **fields}).encode())
 
 
 class ChainReads(unittest.TestCase):
@@ -36,12 +41,50 @@ class ChainReads(unittest.TestCase):
         self.assertEqual(read.call_args.args, (123, tick_calls))
 
     def test_http_429_retries_after_the_requested_delay(self):
-        limited = urllib.error.HTTPError("", 429, "", {"Retry-After": "7"}, None)
-        ok = io.BytesIO(b'{"jsonrpc":"2.0","id":1,"result":"0x1"}')
-        with patch.object(chain.urllib.request, "urlopen", side_effect=[limited, ok]), \
+        date = "Thu, 01 Jan 1970 00:02:00 GMT"
+        cases = [
+            ("120", 0, 120), ("120 ", 0, 120), (date, 0, 120), (date, 30, 90),
+            ("Thu Jan  1 00:02:00 1970", 0, 120), (date, 121, 1), ("invalid", 0, 1),
+        ]
+        for header, now, wait in cases:
+            limited = urllib.error.HTTPError("", 429, "", {"Retry-After": header}, None)
+            replies = [limited, rpc_reply(result="0x1")]
+            with self.subTest(header=header, now=now), \
+                 patch.object(chain.urllib.request, "urlopen", side_effect=replies), \
+                 patch.object(chain.time, "time", return_value=now), patch.object(chain.time, "sleep") as sleep:
+                self.assertEqual(chain.rpc("eth_chainId", []), "0x1")
+                sleep.assert_called_once_with(wait)
+
+    def test_rpc_rejects_wrong_response_id(self):
+        with patch.object(chain.urllib.request, "urlopen", return_value=rpc_reply(999, result="0x1")):
+            with self.assertRaisesRegex(RuntimeError, "ID"):
+                chain.rpc("eth_chainId", [])
+
+    def test_rpc_rate_limit_retries(self):
+        for error in ({"code": 429}, {"code": -32005, "message": "Rate limit exceeded"},
+                      {"code": -32000, "message": "Too many requests"}):
+            replies = [rpc_reply(error=error), rpc_reply(result="0x1")]
+            with self.subTest(error=error), patch.object(chain.urllib.request, "urlopen", side_effect=replies), \
+                 patch.object(chain.time, "sleep") as sleep:
+                self.assertEqual(chain.rpc("eth_chainId", []), "0x1")
+                sleep.assert_called_once_with(1)
+
+    def test_rpc_rate_limit_stops_after_five_attempts(self):
+        replies = [rpc_reply(error={"code": 429}) for _ in range(5)]
+        with patch.object(chain.urllib.request, "urlopen", side_effect=replies), \
              patch.object(chain.time, "sleep") as sleep:
-            self.assertEqual(chain.rpc("eth_chainId", []), "0x1")
-        sleep.assert_called_once_with(7)
+            with self.assertRaisesRegex(RuntimeError, "429"):
+                chain.rpc("eth_chainId", [])
+        self.assertEqual(sleep.call_args_list, [call(1), call(2), call(4), call(8)])
+
+    def test_other_rpc_errors_stop_immediately(self):
+        error = rpc_reply(error={"code": -32000, "message": "execution reverted", "data": "0x4290"})
+        with patch.object(chain.urllib.request, "urlopen", side_effect=[error]) as open_url, \
+             patch.object(chain.time, "sleep") as sleep:
+            with self.assertRaisesRegex(RuntimeError, "execution reverted"):
+                chain.rpc("eth_chainId", [])
+        open_url.assert_called_once()
+        sleep.assert_not_called()
 
     def test_cache_replays_integer_word_and_tick_keys_offline(self):
         example = {"block": 123, "pool": {"bitmap": {-1: 1}, "liquidity_net": {-2560: 8}}}
