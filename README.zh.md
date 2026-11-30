@@ -1,0 +1,87 @@
+> 本页译自 [README.md](README.md)，以英文版为准。
+
+# onchain-arb
+
+这个项目用一节节短课介绍公链套利。有的课读取实时链上状态，有的读取公开订单簿，还有的在本地 fork 上模拟交易。所有课程都不会向线上网络发送交易。项目规则见 [AGENTS.md](AGENTS.md)。
+
+## 课程
+
+| # | 课程 | 所需工具 | 状态 |
+|---|---|---|---|
+| 1 | [两个池子之间的价差](lessons/01-two-pool-gap/) | Python 3 | 可运行 |
+| 2 | [价差如何变化，又是谁消除了价差？](lessons/02-gap-over-time/) | Python 3 | 可运行 |
+| 3 | [在本地 fork 上执行原子往返交易](lessons/03-atomic-arb/) | Foundry | 可运行 |
+| 4 | [手里没有资金，也能做同一笔交易（闪电兑换）](lessons/04-flash-swap/) | Foundry | 可运行 |
+| 5 | [为交易在区块中的位置付费](lessons/05-paying-for-position/) | Python 3 | 可运行 |
+| 6 | [池子与交易所的比较（LVR）](lessons/06-pool-vs-exchange/) | Python 3 | 可运行 |
+| 7 | [在 Polymarket 上，买入 YES + NO 的总价会低于 1 吗？](lessons/07-yes-no-sum/) | Python 3 | 可运行 |
+| 8 | [互斥结果的价格之和等于 1 吗？](lessons/08-outcome-sum/) | Python 3 | 可运行 |
+| 9 | [长尾池对普查](lessons/09-long-tail-census/) | Python 3 | 可运行 |
+| 10 | [执行长尾池对的往返交易](lessons/10-fork-check/) | Python 3, Foundry | 可运行 |
+| 11 | [三池环的投入量与排名](lessons/11-three-hop-cycles/) | Python 3, Foundry | 可运行 |
+
+各课用到的协议事实见 [docs/protocol-facts.md](docs/protocol-facts.md)。
+
+## 运行课程
+
+在当前目录下运行以下命令。
+
+```bash
+python3 lessons/01-two-pool-gap/gap.py
+```
+
+```bash
+python3 lessons/02-gap-over-time/replay.py
+```
+
+```bash
+~/.foundry/bin/forge test --root lessons/03-atomic-arb -vv
+```
+
+```bash
+~/.foundry/bin/forge test --root lessons/04-flash-swap -vv
+```
+
+```bash
+python3 lessons/05-paying-for-position/payments.py
+```
+
+```bash
+python3 lessons/06-pool-vs-exchange/markout.py
+```
+
+```bash
+python3 lessons/09-long-tail-census/census.py
+```
+
+```bash
+python3 lessons/09-long-tail-census/census.py --save lessons/10-fork-check/data/candidates.json
+```
+
+```bash
+~/.foundry/bin/forge test --root lessons/10-fork-check -vv
+```
+
+```bash
+python3 lessons/11-three-hop-cycles/cycles.py --save lessons/11-three-hop-cycles/data/candidates.json
+```
+
+```bash
+~/.foundry/bin/forge test --root lessons/11-three-hop-cycles -vv
+```
+
+以上命令都使用免费的 Ethereum 公共 RPC 端点。设置 `RPC_URL` 可以换用其他端点。
+
+```bash
+python3 lessons/07-yes-no-sum/yes_no.py
+```
+
+```bash
+python3 lessons/08-outcome-sum/outcome_sum.py
+```
+
+第 7 课和第 8 课读取 Polymarket 的公开市场列表和订单簿，无需账户。两课都不会下单。
+
+## 许可证
+
+[MIT](LICENSE)。本项目用于学习，所有内容均不构成财务建议。项目中的程序都不会向线上网络发送交易。
