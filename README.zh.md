@@ -22,6 +22,7 @@
 | 12 | [按论文口径计算 LVR](lessons/12-lvr-by-the-book/) | Python 3 | 可运行 |
 | 13 | [在 Polygon fork 上转换 NO 份额](lessons/13-negrisk-convert-on-fork/) | Python 3, Foundry | 可运行 |
 | 14 | [代币为什么拒绝转账](lessons/14-why-tokens-refuse/) | Python 3, Foundry | 可运行 |
+| 15 | [用价格求全图最优路由](lessons/15-routing-by-prices/) | Python 3 | 可运行 |
 | 17 | [Base 上的静默调用与套利成交](lessons/17-probes-on-base/) | Python 3 | 可运行 |
 | 18 | [各结果的价格之和贴着手续费带吗？](lessons/18-fee-band-by-category/) | Python 3 | 可运行 |
 | 20 | [YES 和 NO 的订单簿什么时候对不上](lessons/20-mirror-exceptions/) | Python 3 | 可运行 |
