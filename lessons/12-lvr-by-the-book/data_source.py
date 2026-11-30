@@ -9,7 +9,7 @@ import urllib.request
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
-FIRST_BLOCK, LAST_BLOCK = 26_527_348, 26_527_847
+FIRST_BLOCK, LAST_BLOCK = 26_519_000, 26_527_999
 DATA = Path(__file__).resolve().parent / "data"
 
 RPC = "https://rpc.mevblocker.io"
