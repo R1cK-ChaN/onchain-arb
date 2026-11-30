@@ -1724,10 +1724,13 @@ For an ordinary transaction, the fee charged on Base in wei is
 `effectiveGasPrice` includes the L2 base fee and priority fee. Its
 `l1Fee` is the charge for publishing data to Ethereum. From Isthmus until
 Jovian, the operator fee was `(gasUsed * operatorFeeScalar) // 1_000_000
-+ operatorFeeConstant`, with integer division. Jovian changed it to
-`gasUsed * operatorFeeScalar * 100 + operatorFeeConstant` and added the
-`daFootprintGasScalar` receipt field. The receipt includes both operator
-parameters when either is nonzero and omits both when they are zero.
++ operatorFeeConstant`, with integer division. On Base mainnet the block
+timestamp selects the Jovian formula from Unix time 1764691201
+(2025-12-02 16:00:01 UTC). The fee is then
+`gasUsed * operatorFeeScalar * 100 + operatorFeeConstant`. Ordinary
+receipts after activation also carry the block's `daFootprintGasScalar`.
+The receipt includes both operator parameters when either is nonzero and
+omits both when they are zero.
 
 Deposits (type `0x7e`) consume block gas and pay zero fees on the L2
 side. A user who initiates a deposit on Ethereum pays for the L1 transaction
@@ -1735,7 +1738,8 @@ there.
 
 See also PF-6, PF-65.
 - **Source:** [Base network fees](https://docs.base.org/specifications/transactions/network-fees),
-  [Jovian operator fee](https://docs.base.org/upgrades/jovian/exec-engine#operator-fee),
+  [Jovian activation times](https://docs.base.org/upgrades/jovian/overview#activation-timestamps),
+  [Jovian receipts](https://docs.base.org/upgrades/jovian/exec-engine#receipts) and [operator fee](https://docs.base.org/upgrades/jovian/exec-engine#operator-fee),
   [Isthmus receipt fields and deposit exemption](https://docs.base.org/upgrades/isthmus/exec-engine#receipts),
   [deposit execution](https://docs.base.org/specifications/base-protocol/bridging/deposits#execution).
 - **Checked:** 2026-11-30
