@@ -15,13 +15,19 @@ python3 "$L/measure.py" --summary
 python3 "$L/measure.py" --offline
 ```
 
-The first command collects the published range from the free public Ethereum
-RPCs at MEV Blocker and dRPC. It reads logs in 100-block chunks, batches
-state reads through Multicall3 and backs off on HTTP 429. The second prints
-every episode from the checked reads in the lesson's ignored `data/` directory.
-An older cache needs one online run to add the independent checks.
-Use `--blocks FIRST LAST` for another inclusive finalized range. An uncached
-run needs historical state.
+The first command checks the chain ID and block headers with MEV Blocker.
+With a checked cache and matching boundary hashes, it reuses the saved pool
+reads, logs and receipts. That run can finish without contacting dRPC.
+For a fresh comparison, set `L` to a copy of the lesson with an empty
+`data/` directory and rerun the first command. It reads historical pool
+state through Multicall3 and compares logs and receipts from the free
+public RPCs at MEV Blocker and dRPC. It requests logs in 100-block chunks
+and backs off on HTTP 429.
+
+The second command prints every episode from the checked cache in `data/`,
+which Git ignores. If the cache predates the receipt log removal check, run
+the first command once to refresh those receipts. Use `--blocks FIRST LAST`
+to select another inclusive finalized range.
 
 ## What it does
 
@@ -48,10 +54,13 @@ run needs historical state.
    search. Quote both hops with contract rounding. The smooth curve bounds
    the search. Of the inputs buying the same first-hop output, the smallest
    gives the largest gain. A positive marginal gain can still yield zero
-   after rounding. The JSON gives the opening input and gain in wei.
+   after rounding. The JSON gives the opening input and gain in wei. For a
+   gap inherited from the parent, the opening position, reserves, input and
+   gain are all `null`.
    [Swap arithmetic](../../docs/protocol-facts.md#pf-4)
 5. Check each receipt used for attribution against the second provider.
-   Its identity, sender, target, status and every log must agree.
+   Its identity, sender, target, status and every log must agree. Reject the
+   receipt if either provider marks any log as removed.
    Count the watched pools with a swap in the closing receipt. For a
    two-pool arbitrage, apply lesson 21's rule. The swaps must run in
    opposite directions, one intermediate amount must match exactly, and
@@ -93,9 +102,10 @@ three candidates. [USDC and WETH](../../docs/protocol-facts.md#pf-1) · [USDT](.
 | WETH/DAI | 4,691.84 | 2,389.28 | 1 | 1 | 0 | 0 |
 
 MEV Blocker and dRPC agreed on all 569 `Sync` and 561 `Swap` logs.
-The eight closing receipts matched on identity, sender, target, status
-and all 66 log records. MEV Blocker reported finalized block
-26,528,272 at collection.
+At log collection, MEV Blocker reported finalized block 26,528,720.
+For this replay we reused those checked logs and fetched the eight closing
+receipts again from both providers. Their identity, sender, target, status
+and all 66 log records matched, including the removal flags.
 
 In this window all eight episodes began and ended with a swap, in different
 transactions. Five closed in the opening block, at distances of **9, 11, 12,
@@ -163,9 +173,10 @@ block-end method for USDC over a different window. [Lesson 2](../02-gap-over-tim
 
 In the preceding window, blocks 16,805,000–16,805,499, the same replay found
 ten episodes. Six were visible at a block end, accounting for eight of 1,500
-snapshots. One closing receipt showed a profitable two-pool round trip.
+snapshots. One gap closed in transaction 115 of block 16,805,340. Its two
+swaps balanced in USDT and left a gross gain of 0.577908719408422105 WETH.
 In the new window all eight closing transactions used just one pool of their
-watched pair. In both windows, a gap could close between block-end observations.
+watched pair. In both windows, a gap could close between block-end observations. [Earlier closing receipt](https://etherscan.io/tx/0x7041b81361da216ebafa7a0396123558916f9c8293cb4afa97a416dcb91b0591)
 
 ## What this lesson cannot tell
 
@@ -192,6 +203,10 @@ python3 -B -m unittest discover -s lessons/35-how-fast-a-gap-closes
 Hand-made logs cover reversed input order, both token orderings, multiple writes in one transaction, a block with no writes, an inherited gap, a gap open at the end, strict fee boundaries and a jump across the band. Small integer pools check sizing against every possible profitable input. Hand-made receipts cover single-pool closes, mismatched intermediate amounts, an extra venue, a surplus in either token and a sandwich unwind. Tests use no network or downloaded data.
 
 Offline fixtures also check the parent and final block hashes used for pool
-reads, the 100 WETH minimum in either token slot, a zero reserve during a
-gap and an integer quote down to the last wei. Two provider-disagreement
-fixtures omit a standalone `Sync` and a trailing swap on another venue.
+reads, the block hash and `requireCanonical` flag in the Multicall3
+`eth_call`, the 100 WETH minimum in either token slot, a zero reserve during
+a gap and an integer quote down to the last wei. The provider checks cover
+a missing standalone `Sync`, a missing swap on another venue and a transfer
+that only one provider marked as removed. The figure test counts the gaps
+from the opening and closing blocks in the episode table and checks each
+row of dots against that count.

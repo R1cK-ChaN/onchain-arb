@@ -29,6 +29,21 @@ def receipt(logs):
 
 class ChainTests(unittest.TestCase):
     @patch("chain.rpc")
+    def test_secondary_marks_foreign_receipt_log_removed(self, rpc):
+        # The USDC close at 16,805,602 / 2 has a WETH transfer just before its Sync.
+        block = hex(16_805_602)
+        pool = chain.USDC_POOLS["SushiSwap"]
+        watched = dict(log(13, pool), blockNumber=block)
+        foreign = dict(log(12, chain.WETH, "transfer"), blockNumber=block)
+        primary = {**receipt([{**foreign, "removed": False}, watched]), "blockNumber": block}
+        secondary = {**primary, "logs": [{**foreign, "removed": True}, watched]}
+        sample = {"pools": {pool}, "logs": [watched]}
+        with TemporaryDirectory() as directory, patch("chain.DATA", Path(directory)):
+            rpc.side_effect = [[primary], [secondary]]
+            with self.assertRaisesRegex(ValueError, "disagree"):
+                chain.load_receipts(sample, ["tx"])
+
+    @patch("chain.rpc")
     def test_trailing_foreign_swap_is_checked_before_classification(self, rpc):
         watched = [dict(log(i), **event) for i, event in enumerate(clockwise(100, 101))]
         foreign = dict(log(2), **swap(OTHER, 0, 100, 101, 0))
@@ -38,7 +53,8 @@ class ChainTests(unittest.TestCase):
         sample = {"logs": watched, "pools": SLOTS}
         with TemporaryDirectory() as directory, patch("chain.DATA", Path(directory)):
             path = chain.DATA / "receipts" / "tx.json.gz"
-            chain.save(path, prefix)
+            # The previous digest omitted the removal flag from every log.
+            chain.save(path, {**prefix, "drpc_sha256": chain.digest(prefix)})
             with self.assertRaisesRegex(ValueError, "run once online"):
                 chain.load_receipts(sample, ["tx"], offline=True)
             rpc.side_effect = lambda calls, url=chain.RPC_URL: [
@@ -134,13 +150,13 @@ class ChainTests(unittest.TestCase):
     def test_receipt_keeps_other_logs_and_matches_the_window(self):
         swap = log(6, topic=chain.SWAP_TOPIC)
         whole = receipt([log(5, "foreign"), swap, log(7, "foreign")])
-        whole["drpc_sha256"] = chain.receipt_digest(whole)
+        whole[chain.RECEIPT_CHECK] = chain.receipt_digest(whole)
         self.assertIs(chain.checked_receipt("tx", whole, [swap], {"pool"}), whole)
         for wrong in (receipt([swap, log(8, "foreign")]),
                       {**whole, "transactionIndex": "0x3"},
                       {**whole, "blockHash": "orphan"},
                       receipt([log(5), swap]), receipt([])):
-            wrong["drpc_sha256"] = chain.receipt_digest(wrong)
+            wrong[chain.RECEIPT_CHECK] = chain.receipt_digest(wrong)
             with self.subTest(wrong=wrong), self.assertRaises(ValueError):
                 chain.checked_receipt("tx", wrong, [swap], {"pool"})
 

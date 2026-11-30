@@ -1,5 +1,7 @@
 """Offline checks for the hash-pinned pool snapshot and opening depth screen."""
 
+import io
+import json
 import unittest
 from unittest.mock import call, patch
 
@@ -47,6 +49,22 @@ class PinnedPoolTests(unittest.TestCase):
         self.assertEqual(multicall.call_args_list, [call(self.lookups, self.parent),
                                                     call(self.getters, self.parent),
                                                     call(self.ends, self.last)])
+
+    @patch("chain.time.sleep")
+    @patch("chain.urllib.request.urlopen")
+    def test_multicall_pins_canonical_hash_in_eth_call(self, urlopen, _sleep):
+        reserves = reserve_words((123, 456))
+        # One successful aggregate3 result containing the getReserves reply.
+        result = "0x" + "".join(chain.word(n) for n in (32, 1, 32, 1, 64, len(reserves)))
+        reply = {"jsonrpc": "2.0", "id": 1, "result": result + reserves.hex()}
+        urlopen.return_value = io.BytesIO(json.dumps(reply).encode())
+
+        self.assertEqual(chain.multicall([self.ends[0]], self.last), [reserves])
+        request = json.loads(urlopen.call_args.args[0].data)
+        self.assertEqual(request["method"], "eth_call")
+        transaction, block = request["params"]
+        self.assertEqual(transaction["to"], chain.MULTICALL3)
+        self.assertEqual(block, {"blockHash": self.last, "requireCanonical": True})
 
     @patch("chain.multicall")
     def test_one_wei_below_opening_depth_in_either_weth_slot(self, multicall):

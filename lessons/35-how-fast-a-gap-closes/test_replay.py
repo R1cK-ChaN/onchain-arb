@@ -87,6 +87,22 @@ class ReplayTest(unittest.TestCase):
         self.assertIsNone(observed["closing"])
         self.assertEqual((observed["direction"], observed["block_ends_outside"]), (SUSHI, 1))
 
+    def test_inherited_usdc_gap_has_no_opening_state(self):
+        # USDC/WETH reserves at the end of 16,805,600, after log 230.
+        uni = (35_678_877_656_092, 22_675_590_558_429_318_938_719)
+        sushi = (19_394_033_746_230, 12_401_044_799_055_096_302_407)
+        sushi_close = (19_395_529_546_230, 12_400_091_288_680_829_942_385)
+        sample = {
+            "first": 16_805_601, "last": 16_805_602,
+            "pools": {address(1): pool(UNI, initial=uni, final=uni),
+                      address(2): pool(SUSHI, initial=sushi, final=sushi_close)},
+            "logs": [log(address(2), 16_805_602, 2, 13, SYNC_TOPIC, sushi_close)],
+        }
+        row, = replay_window(sample)
+        self.assertEqual(row["closing"]["log_index"], 13)
+        self.assertIsNone(row["opening"])
+        self.assertIsNone(row["opening_state"])
+
     def test_pairs_are_independent_and_weth_can_be_token0(self):
         logs = [
             log(address(3), 12, 2, 8, SYNC_TOPIC, (1100, 910)),

@@ -32,10 +32,12 @@ def gap_closures():
 
     for row, (closing_block, count) in enumerate(CLOSES):
         y = 129 + 27 * row
-        parts.append(f'  <text x="10" y="{y + 5}">{closing_block}</text>')
+        parts.append("  <g>")
+        parts.append(f'    <text x="10" y="{y + 5}">{closing_block}</text>')
         for gap in range(1, count + 1):
             x = 111 + 38 * gap
-            parts.append(f'  <circle cx="{x}" cy="{y}" r="6" class="one-pool"/>')
+            parts.append(f'    <circle cx="{x}" cy="{y}" r="6" class="one-pool"/>')
+        parts.append("  </g>")
 
     for tick in range(6):
         x = 111 + 38 * tick

@@ -129,12 +129,14 @@ def reserve_writes(window):
 
 def new_episode(symbol, state, venue, position):
     size = gain = None
+    opening_state = None
     if position is not None:
+        opening_state = state.copy()
         sell = state[SUSHI if venue == UNI else UNI]
         size, gain = best_trade(*state[venue], sell[1], sell[0])
     return {
         "symbol": symbol, "direction": venue, "opening": position, "closing": None,
-        "input_wei": size, "gain_wei": gain, "opening_state": state.copy(), "flips": 0,
+        "input_wei": size, "gain_wei": gain, "opening_state": opening_state, "flips": 0,
     }
 
 

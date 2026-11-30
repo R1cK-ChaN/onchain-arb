@@ -41,6 +41,7 @@ GET_PAIR, TOKEN0, TOKEN1, RESERVES = "e6a43905", "0dfe1681", "d21220a7", "0902f1
 MIN_WETH = 100 * 10**18
 LOG_FIELDS = ("blockNumber", "blockHash", "transactionHash", "transactionIndex",
               "logIndex", "address", "topics", "data")
+RECEIPT_CHECK = "drpc_receipt_v2_sha256"  # Includes each log's removal flag.
 
 
 def rpc(calls, url=RPC_URL):
@@ -294,14 +295,17 @@ def receipt_digest(receipt):
         raise ValueError("missing receipt")
     fields = ("transactionHash", "blockHash", "blockNumber", "transactionIndex", "from", "to", "status")
     record = {k: receipt[k] for k in fields}
-    record["logs"] = [{k: event[k] for k in LOG_FIELDS} for event in receipt["logs"]]
+    record["logs"] = [
+        {k: event[k] for k in LOG_FIELDS} | {"removed": event.get("removed")}
+        for event in receipt["logs"]
+    ]
     return digest(record)
 
 
 def checked_receipt(tx_hash, receipt, expected, pools):
     if not receipt or receipt["transactionHash"].lower() != tx_hash or int(receipt["status"], 16) != 1:
         raise ValueError(f"missing or unsuccessful receipt for {tx_hash}")
-    check_digest(receipt_digest(receipt), receipt.get("drpc_sha256"), f"receipt {tx_hash}")
+    check_digest(receipt_digest(receipt), receipt.get(RECEIPT_CHECK), f"receipt {tx_hash}")
     for key in ("blockHash", "blockNumber", "transactionIndex"):
         if any(e[key] != receipt[key] for e in expected):
             raise ValueError(f"wrong {key} in receipt for {tx_hash}")
@@ -338,7 +342,7 @@ def load_receipts(window, hashes, offline=False):
     for h in sorted(hashes):
         if offline or paths[h].is_file():
             cached = read(paths[h])
-            if offline or "drpc_sha256" in cached:
+            if offline or RECEIPT_CHECK in cached:
                 result[h] = checked_receipt(h, cached, expected[h], window["pools"])
                 continue
         missing.append(h)
@@ -350,7 +354,7 @@ def load_receipts(window, hashes, offline=False):
         for h, reply, check in zip(chunk, replies, checks, strict=True):
             if not reply:
                 raise ValueError(f"missing receipt for {h}")
-            reply = {**reply, "drpc_sha256": receipt_digest(check)}
+            reply = {**reply, RECEIPT_CHECK: receipt_digest(check)}
             result[h] = checked_receipt(h, reply, expected[h], window["pools"])
             save(paths[h], reply)
     return result

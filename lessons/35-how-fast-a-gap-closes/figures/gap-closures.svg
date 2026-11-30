@@ -12,17 +12,23 @@
   <text x="28" y="77">Each circle is one gap</text>
   <text x="10" y="108" font-weight="bold">Closing block</text>
   <path d="M111 116V198H301" fill="none" stroke="currentColor"/>
-  <text x="10" y="134">Same block</text>
-  <circle cx="149" cy="129" r="6" class="one-pool"/>
-  <circle cx="187" cy="129" r="6" class="one-pool"/>
-  <circle cx="225" cy="129" r="6" class="one-pool"/>
-  <circle cx="263" cy="129" r="6" class="one-pool"/>
-  <circle cx="301" cy="129" r="6" class="one-pool"/>
-  <text x="10" y="161">Next block</text>
-  <circle cx="149" cy="156" r="6" class="one-pool"/>
-  <circle cx="187" cy="156" r="6" class="one-pool"/>
-  <text x="10" y="188">2 blocks later</text>
-  <circle cx="149" cy="183" r="6" class="one-pool"/>
+  <g>
+    <text x="10" y="134">Same block</text>
+    <circle cx="149" cy="129" r="6" class="one-pool"/>
+    <circle cx="187" cy="129" r="6" class="one-pool"/>
+    <circle cx="225" cy="129" r="6" class="one-pool"/>
+    <circle cx="263" cy="129" r="6" class="one-pool"/>
+    <circle cx="301" cy="129" r="6" class="one-pool"/>
+  </g>
+  <g>
+    <text x="10" y="161">Next block</text>
+    <circle cx="149" cy="156" r="6" class="one-pool"/>
+    <circle cx="187" cy="156" r="6" class="one-pool"/>
+  </g>
+  <g>
+    <text x="10" y="188">2 blocks later</text>
+    <circle cx="149" cy="183" r="6" class="one-pool"/>
+  </g>
   <path d="M111 198v5" stroke="currentColor"/>
   <text x="111" y="218" text-anchor="middle">0</text>
   <path d="M149 198v5" stroke="currentColor"/>
