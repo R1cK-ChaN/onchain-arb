@@ -964,25 +964,28 @@ including markets whose labels are team names.
 book, including its `asset_id`, `bids`, `asks`, `timestamp` and `hash`.
 
 `POST https://clob.polymarket.com/books` with a body of
-`[{"token_id": "..."}, ...]` (at most 500) returns one book per identifier:
-`bids` in ascending price, `asks` in descending price, prices and sizes as
-decimal strings, a `hash` of the book state and a `timestamp` in milliseconds.
-The timestamp is the time the book last changed, not the time of the read. The
-two outcomes of a market normally carry the same timestamp. A market that is
-not accepting orders is left out of the response.
+`[{"token_id": "..."}, ...]` accepts up to 500 identifiers. A returned book
+has decimal strings for prices and sizes, a `hash` of its state and a
+`timestamp` in milliseconds. The batch API schema lists bids in descending
+price and asks in ascending price. The order-book guide describes the reverse
+order. The best bid is the highest bid and the best ask is the lowest ask.
+In the observations below, the timestamp tracked the book's last change.
+The two outcomes of a market usually carried the same timestamp. Markets
+that were no longer accepting orders were omitted from the batch response.
 
 See also PF-15, PF-16, PF-93, PF-94.
 - **Source:** [Market Details](https://docs.polymarket.com/market-data/market-details.md),
   [Get order book](https://docs.polymarket.com/api-reference/market-data/get-order-book.md),
+  [Get order books](https://docs.polymarket.com/api-reference/market-data/get-order-books-request-body.md),
   [Prices and Order Books](https://docs.polymarket.com/market-data/prices-order-books.md).
-  The last three sentences are observations, not documentation: over four
-  reads two seconds apart of 11 markets, a book's timestamp changed exactly
-  when its hash changed and otherwise stayed in the past (up to 119 seconds);
-  in 15,000 pairs read by lesson 7, the two timestamps differed in 127. Only
+  In four reads of 11 markets two seconds apart, a book's timestamp changed
+  exactly when its hash changed and otherwise stayed in the past (up to 119
+  seconds). In 15,000 pairs read by lesson 7, the two timestamps differed in 127. Only
   `v1` markets were observed; the `v2` identifier rule is from the
   documentation.
 - **Checked:** 2026-11-30 (added the single-book request and its response fields,
-  and clarified unsupported versions and outcome labels).
+  clarified unsupported versions and outcome labels, and corrected the
+  description of price ordering to reflect the two sources).
 
 ### PF-15
 
