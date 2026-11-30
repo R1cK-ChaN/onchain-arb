@@ -9,6 +9,10 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import chain
+from attribution import receipt_cycle
+from replay import replay_window
+from test_attribution import OTHER, SLOTS, clockwise, swap
+from test_replay import address, log as pool_log, window
 
 
 def log(index, pool="pool", topic=chain.SYNC_TOPIC):
@@ -24,6 +28,74 @@ def receipt(logs):
 
 
 class ChainTests(unittest.TestCase):
+    @patch("chain.rpc")
+    def test_trailing_foreign_swap_is_checked_before_classification(self, rpc):
+        watched = [dict(log(i), **event) for i, event in enumerate(clockwise(100, 101))]
+        foreign = dict(log(2), **swap(OTHER, 0, 100, 101, 0))
+        whole, prefix = receipt([*watched, foreign]), receipt(watched)
+        self.assertEqual(receipt_cycle(whole, SLOTS, SLOTS)[1], "extra_swaps")
+        self.assertEqual(receipt_cycle(prefix, SLOTS, SLOTS)[1], "arbitrage")
+        sample = {"logs": watched, "pools": SLOTS}
+        with TemporaryDirectory() as directory, patch("chain.DATA", Path(directory)):
+            path = chain.DATA / "receipts" / "tx.json.gz"
+            chain.save(path, prefix)
+            with self.assertRaisesRegex(ValueError, "run once online"):
+                chain.load_receipts(sample, ["tx"], offline=True)
+            rpc.side_effect = lambda calls, url=chain.RPC_URL: [
+                prefix if url == chain.RPC_URL else whole
+            ]
+            with self.assertRaisesRegex(ValueError, "disagree"):
+                chain.load_receipts(sample, ["tx"])
+            rpc.side_effect = None
+            rpc.return_value = [whole]
+            chain.load_receipts(sample, ["tx"])
+            cached = chain.read(path)
+            chain.save(path, {**cached, "logs": watched})
+            with self.assertRaisesRegex(ValueError, "disagree"):
+                chain.load_receipts(sample, ["tx"], offline=True)
+
+    @patch("chain.rpc")
+    @patch("chain.get_pools")
+    def test_missing_intermediate_standalone_sync_despite_matching_final_reserves(self, get_pools, rpc):
+        token, weth = 100_000 * 10**6, 100 * 10**18
+        final = (120_000 * 10**6, 120 * 10**18)
+        writes = [
+            dict(pool_log(address(1), block, 1, 4, chain.SYNC_TOPIC, amounts), blockHash=hex(block))
+            for block, amounts in [(11, (120_000 * 10**6, weth)), (12, final)]
+        ]
+        sample = window(writes, initial=(token, weth), final=final)
+        sample["pools"][address(2)].update(initial=(token, weth), final=(token, weth))
+        episode, = replay_window(sample)
+        self.assertEqual((episode["opening"]["block"], episode["closing"]["block"]), (11, 12))
+        self.assertEqual(replay_window({**sample, "logs": writes[1:]}), [])
+        get_pools.return_value = sample["pools"]
+
+        headers = [{"number": hex(n), "hash": hex(n), "parentHash": hex(n - 1), "timestamp": "0x1"}
+                   for n in (10, 11, 15, 16)]
+
+        primary = writes[1:]
+        def replies(calls, url=chain.RPC_URL):
+            if calls[0][0] == "eth_getLogs":
+                return [primary if url == chain.RPC_URL else writes]
+            return ["0x1", *headers]
+
+        rpc.side_effect = replies
+        with TemporaryDirectory() as directory, patch("chain.DATA", Path(directory)):
+            with self.assertRaisesRegex(ValueError, "disagree"):
+                chain.load_window(11, 15)
+            primary = writes
+            verified = chain.load_window(11, 15)
+            path = chain.DATA / "window-11-15.json.gz"
+            chain.save(path, {**verified, "logs": writes[1:]})
+            with self.assertRaisesRegex(ValueError, "disagree"):
+                chain.load_window(11, 15, offline=True)
+            legacy = dict(verified)
+            del legacy["drpc_logs_sha256"]
+            chain.save(path, legacy)
+            with self.assertRaisesRegex(ValueError, "run once online"):
+                chain.load_window(11, 15, offline=True)
+            self.assertEqual(chain.load_window(11, 15)["logs"], writes)
+
     def test_rejects_unfinalized_or_conflicting_boundary_headers(self):
         headers = {
             "parent": {"number": 9, "hash": "a", "parentHash": "old"},
@@ -62,11 +134,13 @@ class ChainTests(unittest.TestCase):
     def test_receipt_keeps_other_logs_and_matches_the_window(self):
         swap = log(6, topic=chain.SWAP_TOPIC)
         whole = receipt([log(5, "foreign"), swap, log(7, "foreign")])
+        whole["drpc_sha256"] = chain.receipt_digest(whole)
         self.assertIs(chain.checked_receipt("tx", whole, [swap], {"pool"}), whole)
         for wrong in (receipt([swap, log(8, "foreign")]),
                       {**whole, "transactionIndex": "0x3"},
                       {**whole, "blockHash": "orphan"},
                       receipt([log(5), swap]), receipt([])):
+            wrong["drpc_sha256"] = chain.receipt_digest(wrong)
             with self.subTest(wrong=wrong), self.assertRaises(ValueError):
                 chain.checked_receipt("tx", wrong, [swap], {"pool"})
 

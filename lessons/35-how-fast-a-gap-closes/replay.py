@@ -54,7 +54,7 @@ def direction(state):
     uni_weth, uni_token = state[UNI]
     sushi_weth, sushi_token = state[SUSHI]
     if min(uni_weth, uni_token, sushi_weth, sushi_token) == 0:
-        return None
+        raise ValueError("Cannot compare pool prices with a zero reserve")
     uni_buy = uni_token * sushi_weth
     sushi_buy = sushi_token * uni_weth
     if uni_buy * FEE_NUM**2 > sushi_buy * FEE_DEN**2:

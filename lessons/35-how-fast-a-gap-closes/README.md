@@ -1,9 +1,9 @@
 # Lesson 35: How fast does a gap close?
 
-In 500 Ethereum blocks on March 11, 2023, ten price gaps grew wide
-enough to clear both pools' fees at the margin. Four gaps disappeared
-before their opening block ended. Only one closing transaction completed a
-profitable round trip through both watched pools.
+Across Ethereum blocks 16,805,500–16,805,999, eight price gaps grew wide
+enough to clear both pools' fees at the margin. Five disappeared before
+their opening block ended. Each closing transaction swapped on just one
+of the two watched pools for its pair.
 
 ## Run it
 
@@ -15,12 +15,13 @@ python3 "$L/measure.py" --summary
 python3 "$L/measure.py" --offline
 ```
 
-The first command uses MEV Blocker's free public Ethereum RPC and the
-published block range below. It reads logs in 100-block chunks, batches
-state reads through Multicall3 and backs off on HTTP 429. The second
-command prints all episodes as JSON using the reads cached under the
-lesson's ignored `data/` directory. Use `--blocks FIRST LAST` for another
-inclusive finalized range. An uncached run needs the historical state.
+The first command collects the published range from the free public Ethereum
+RPCs at MEV Blocker and dRPC. It reads logs in 100-block chunks, batches
+state reads through Multicall3 and backs off on HTTP 429. The second prints
+every episode from the checked reads in the lesson's ignored `data/` directory.
+An older cache needs one online run to add the independent checks.
+Use `--blocks FIRST LAST` for another inclusive finalized range. An uncached
+run needs historical state.
 
 ## What it does
 
@@ -28,8 +29,8 @@ inclusive finalized range. An uncached run needs the historical state.
    reserves at the parent of the first block. Use the parent hash and
    final block hash for state calls. Check the USDC pools against PF-103.
    [Factories](../../docs/protocol-facts.md#pf-2) · [Reserves](../../docs/protocol-facts.md#pf-3) · [USDC pools](../../docs/protocol-facts.md#pf-103) · [Multicall3](../../docs/protocol-facts.md#pf-22)
-2. Sort all six pools' logs by block and block-wide log index. A `Sync`
-   replaces the emitting pool's reserves. A `Swap` immediately following
+2. Require both providers to return the same watched logs. Sort them by block
+   and block-wide log index. A `Sync` replaces the emitting pool's reserves. A `Swap` immediately following
    it identifies the trade. Check its two net amounts against the reserve
    changes. A `Sync` without a following swap still counts. Carry both
    pools forward between writes. Check the six reconstructed end states
@@ -37,8 +38,9 @@ inclusive finalized range. An uncached run needs the historical state.
 3. After each write, test both directions against the two-fee band by
    integer cross-multiplication. An episode opens when the marginal gain
    after fees first exceeds zero. It closes when the prices return to the
-   band, including its edges. A jump from one side to the other can reverse
-   the profitable direction while keeping the episode open. Count every
+   band, including its edges. If any reserve is zero, the two prices cannot
+   be compared and the replay stops for that window. A jump across the band
+   can reverse the profitable direction while keeping the episode open. Count every
    crossing regardless of swap size. Mark a gap inherited from the parent
    or still open at the end. Measure duration only when both ends are known.
    [Lesson 1](../01-two-pool-gap/) · [Fee band](../../docs/protocol-facts.md#pf-133)
@@ -48,7 +50,9 @@ inclusive finalized range. An uncached run needs the historical state.
    gives the largest gain. A positive marginal gain can still yield zero
    after rounding. The JSON gives the opening input and gain in wei.
    [Swap arithmetic](../../docs/protocol-facts.md#pf-4)
-5. Count the watched pools with a swap in the full closing receipt. For a
+5. Check each receipt used for attribution against the second provider.
+   Its identity, sender, target, status and every log must agree.
+   Count the watched pools with a swap in the closing receipt. For a
    two-pool arbitrage, apply lesson 21's rule. The swaps must run in
    opposite directions, one intermediate amount must match exactly, and
    the other token must have a positive surplus. A third V2- or V3-style
@@ -65,16 +69,16 @@ inclusive finalized range. An uncached run needs the historical state.
 
 ## Observed
 
-On Ethereum mainnet, blocks **16,805,000–16,805,499** cover March 11, 2023,
-12:59:59–14:41:11 UTC. We chose the first 500 blocks starting at lesson 29's
-historical comparison block before counting episodes. This is one short
-window on a day of stablecoin price stress. [Lesson 29](../29-stableswap-against-v2/)
+On Ethereum mainnet, blocks **16,805,500–16,805,999** cover March 11, 2023,
+14:41:23–16:23:11 UTC. We selected the next 500 finalized blocks after
+the original window of 16,805,000–16,805,499, on the same day of
+stablecoin price stress. [Lesson 29](../29-stableswap-against-v2/)
 
 | Boundary | Block | Hash |
 | --- | ---: | --- |
-| Initial reserves | 16,804,999 | `0xa36e0bf1065227253298a8612c3ab7b7c188cd5583b2cf8d0ae9c6822dc26084` |
-| First | 16,805,000 | `0x90be845712cebb68dabee3094dd5568869c0fc879ae7613de4522e1a89f3f404` |
-| Last | 16,805,499 | `0xfa71c9dce4c35e1c2954ca611de326032b32993ebec77e34e1e38a2c15015354` |
+| Initial reserves | 16,805,499 | `0xfa71c9dce4c35e1c2954ca611de326032b32993ebec77e34e1e38a2c15015354` |
+| First | 16,805,500 | `0xc7fdca1d4570d66b3b4e04ff5435545de4ef0144c5a937cdafb6674c7bf470c3` |
+| Last | 16,805,999 | `0x8b7a9ef6672fe249e8730e765709640f53a7778c4d753426f03e2576b8d1fa27` |
 
 We chose USDT and DAI as two other stablecoins already identified by the
 course. For each WETH pair, we required both factories to return a pool, a
@@ -82,108 +86,96 @@ positive countertoken reserve and at least 100 WETH on each venue at the
 parent block. All three pairs passed. This was a depth screen on these
 three candidates. [USDC and WETH](../../docs/protocol-facts.md#pf-1) · [USDT](../../docs/protocol-facts.md#pf-76) · [DAI](../../docs/protocol-facts.md#pf-25)
 
-| Pair | Uniswap V2 WETH at 16,804,999 | SushiSwap WETH at 16,804,999 | Episodes in the window | Same block | Later block | Block ends outside |
+| Pair | Uniswap V2 WETH at 16,805,499 | SushiSwap WETH at 16,805,499 | Episodes in the window | Same block | Later block | Block ends outside |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| WETH/USDC | 22,759.74 | 12,049.37 | 4 | 2 | 2 | 2 |
-| WETH/USDT | 14,553.89 | 7,444.51 | 1 | 1 | 0 | 0 |
-| WETH/DAI | 4,717.34 | 2,403.57 | 5 | 1 | 4 | 6 |
+| WETH/USDC | 22,655.61 | 12,628.33 | 3 | 0 | 3 | 4 |
+| WETH/USDT | 14,526.18 | 7,437.60 | 4 | 4 | 0 | 0 |
+| WETH/DAI | 4,691.84 | 2,389.28 | 1 | 1 | 0 | 0 |
 
-Both free providers, MEV Blocker and dRPC, returned the same 695 `Sync`
-and 687 `Swap` logs. Their ten closing receipts also agreed on sender,
-target, execution status and all 118 log records. The first provider
-reported finalized block 26,528,080 at collection.
+MEV Blocker and dRPC agreed on all 569 `Sync` and 561 `Swap` logs.
+The eight closing receipts matched on identity, sender, target, status
+and all 66 log records. MEV Blocker reported finalized block
+26,528,272 at collection.
 
-All ten episodes in this window opened and closed on swaps. Both endpoints
-were observed for every episode. Four closed in the opening block, at
-distances of **17, 26, 116 and 245 log positions**. Five closed in the next
-block. One DAI gap crossed three block boundaries. All ten closers were
-separate transactions from their openers.
+In this window all eight episodes began and ended with a swap, in different
+transactions. Five closed in the opening block, at distances of **9, 11, 12,
+14 and 94 log positions**. Two closed in the next block. One USDC gap crossed
+two block boundaries.
 
-![In blocks 16,805,000–16,805,499, 4 gaps closed in the same block, 5 in the next block and 1 three blocks later. The only measured two-pool arbitrage closed a same-block gap.](figures/gap-closures.svg)
+![Across blocks 16,805,500–16,805,999, five gaps closed in the opening block, two in the next block and one two blocks later.](figures/gap-closures.svg)
 
-### Every episode in blocks 16,805,000–16,805,499
+### Every episode in blocks 16,805,500–16,805,999
 
 The positions below give block / transaction index / `Sync` log index.
 The opening quote is the maximum integer gross gain in WETH at that
 position. The closing pool's payout is the output of the swap that ended
-the gap. Amounts in the table are rounded to six decimals. The final
-column gives gross WETH measured on the watched two-pool route. “One pool” means the closing
-receipt traded just one of that pair's two pools. Its swap amounts are
-available in the JSON. Its profit on another route is unknown here.
+the gap. Amounts in the table are rounded to six decimals. “One pool” means
+the receipt showed a swap on only one of the two watched pools for that
+pair, so there was no two-pool gain to measure.
 
 | WETH pair | Opening position | Closing position | Distance | Opening quote (WETH) | Closing pool paid | Two-pool gross (WETH) |
 | --- | --- | --- | --- | ---: | ---: | ---: |
-| DAI | 16805039 / 1 / 13 | 16805040 / 11 / 90 | 1 block | 0.000115 | 8,358.029345 DAI | One pool |
-| DAI | 16805048 / 4 / 68 | 16805049 / 2 / 15 | 1 block | 0.015222 | 16,940.740358 DAI | One pool |
-| DAI | 16805080 / 0 / 2 | 16805080 / 9 / 118 | 116 logs | 1.117561 | 36,469.304384 DAI | One pool |
-| USDC | 16805109 / 47 / 67 | 16805110 / 1 / 13 | 1 block | 0.014865 | 29.386537 WETH | One pool |
-| DAI | 16805178 / 0 / 3 | 16805179 / 3 / 19 | 1 block | 0.186825 | 15,126.635965 DAI | One pool |
-| USDC | 16805178 / 6 / 104 | 16805178 / 175 / 349 | 245 logs | 0.176507 | 112,844.168623 USDC | One pool |
-| USDC | 16805340 / 112 / 156 | 16805340 / 114 / 173 | 17 logs | 0.247704 | 86,939.525591 USDC | One pool |
-| USDT | 16805340 / 112 / 159 | 16805340 / 115 / 185 | 26 logs | 0.577916 | 53.979611 WETH | 0.577909 |
-| DAI | 16805430 / 48 / 109 | 16805433 / 7 / 131 | 3 blocks | 0.136711 | 5.369301 WETH | One pool |
-| USDC | 16805430 / 52 / 127 | 16805431 / 6 / 206 | 1 block | 11.613525 | 8.226721 WETH | One pool |
+| USDT | 16805531 / 0 / 4 | 16805531 / 2 / 15 | 11 logs | 0.005575 | 110.401737 WETH | One pool |
+| USDT | 16805573 / 4 / 44 | 16805573 / 5 / 53 | 9 logs | 0.000077 | 11.277700 WETH | One pool |
+| USDT | 16805600 / 1 / 6 | 16805600 / 3 / 18 | 12 logs | 0.068155 | 24,603.658377 USDT | One pool |
+| USDC | 16805600 / 1 / 9 | 16805602 / 2 / 13 | 2 blocks | 0.000003 | 0.953510 WETH | One pool |
+| USDC | 16805865 / 49 / 95 | 16805866 / 0 / 3 | 1 block | 0.013845 | 139,893.179651 USDC | One pool |
+| DAI | 16805908 / 1 / 13 | 16805908 / 9 / 107 | 94 logs | 0.055048 | 29.278462 WETH | One pool |
+| USDC | 16805911 / 1 / 9 | 16805912 / 5 / 35 | 1 block | 0.001047 | 7.776595 WETH | One pool |
+| USDT | 16805995 / 1 / 9 | 16805995 / 4 / 23 | 14 logs | 0.065880 | 10.331297 WETH | One pool |
 
-Across the ten closing transactions in this window there were nine senders
-and nine targets. The same sender and target appeared at blocks 16,805,179
-and 16,805,431. Each accounted for two of ten closes (20%). All other
-senders and targets appeared once.
+The eight closing transactions in this window had eight distinct senders
+and eight distinct targets. Each address in either column appeared once
+(1/8, or 12.5%).
 
 | Closing receipt (block / tx index) | Sender | Top-level target |
 | --- | --- | --- |
-| [16805040 / 11](https://etherscan.io/tx/0x0e4e5734f130e68ade674d5a9d306264bb220b7b3dd1e86fc3d8ffafbc424c25) | `0x5884d4003df75f96b925bd4b0ed4a0954191f78a` | `0x2e1440fa4fa0bfd01a56bca0f5b50913d762a572` |
-| [16805049 / 2](https://etherscan.io/tx/0xd1d36f0bdb8e07c6cf2a1159d9008429b18f01566ef3b837459e8c280515e263) | `0xa323f6472876f22d78dd5ae347fc460dc3e6d1a2` | `0xac6a9e9ca65d4bcbea3e59c4c40128052bcc8882` |
-| [16805080 / 9](https://etherscan.io/tx/0x4d6bb33d6c716293173087c791b9aea3af0174a8d9d56ba95b875f417d4bd833) | `0xaedc891d752f1cc0973df37ee0e1d71fd88cfb42` | `0xfc75af64530dd0b98db123b9609fb63296f754ac` |
-| [16805110 / 1](https://etherscan.io/tx/0x5ba1c4c4194d116ef466eb4361ea5e1174a6fe3b8bcf948f5495a44615dbc647) | `0xfae59ceee2a6f7951f5d2778a4abb0ef03bd4c05` | `0xfd0000000100069ad1670066004306009b487ad7` |
-| [16805179 / 3](https://etherscan.io/tx/0x4be5aa98a6e85a163bee98fde47ac82c68f2affdf56585b05b3afc93bb4de1da) | `0x30a1b724c9dfe2e12a19ed84878312d199d1519e` | `0x0000000000a84d1a9b0063a910315c7ffa9cd248` |
-| [16805178 / 175](https://etherscan.io/tx/0xb38f5337b47d3175b614f9171991727c6a89434ccb816cfeb5fb7ff611a7f27f) | `0x779701c8e02e1f66fc2a315a39527be832e88795` | `0xd6fca65266adac7a35d679ad53dd3aea1f94b95f` |
-| [16805340 / 114](https://etherscan.io/tx/0x9f5df4fbcc8edde6cd5fc6a6b32ba66dcd0a7a53d8fa7495d48b3ca980b91fff) | `0x2a903a5188d704437330002b4226c0fdf9f43eeb` | `0x9b7ee9fd51fc044e18d8ff44a1616b04b2ddea75` |
-| [16805340 / 115](https://etherscan.io/tx/0x7041b81361da216ebafa7a0396123558916f9c8293cb4afa97a416dcb91b0591) | `0x186a979fb4dd8f84b3b1c609e550e6e57dec3569` | `0x860bd2dba9cd475a61e6d1b45e16c365f6d78f66` |
-| [16805433 / 7](https://etherscan.io/tx/0xebbf9bb0b65def2c7bc6b8d3d58c775f4fff435c1ed2f0924b19020c93363096) | `0x79b7a69d90c82e014bf0315e164208119b510fa0` | `0xc11ce44147c9f6149fbe54adb0588523c38718d7` |
-| [16805431 / 6](https://etherscan.io/tx/0x1954a4f42017e4488f8dcf35aaf50ef417277c5c766a0efe6120bf948d2d1e50) | `0x30a1b724c9dfe2e12a19ed84878312d199d1519e` | `0x0000000000a84d1a9b0063a910315c7ffa9cd248` |
+| [16805531 / 2](https://etherscan.io/tx/0xbdbe9ba5914ced5033b27e7ce3e5a6bd9ada7c2f1f77b9b1c2197c105f10c4f7) | `0xca23c67974f9db8a9a9f2a3842ace05d0e2d1137` | `0x00000000008c4fb1c916e0c88fd4cc402d935e7d` |
+| [16805573 / 5](https://etherscan.io/tx/0x2500900817cb718f3de52f7425e87c015debb7d2dc9968390c14b4acd1621394) | `0xd32a30cfe87c0130225175ffef53cd04767c6eff` | `0x7d00a2bc1370b9005eb100004da500924600a2e1` |
+| [16805600 / 3](https://etherscan.io/tx/0xd69530a2c5b377a41112d33469a5e34f27741bebd120f2b54e5ad074ae6d706f) | `0x49d6cbfeedaf47e2b3fba4267fefeccbde3f8380` | `0x461e797e32448a189fd34446373799bdc64c5974` |
+| [16805602 / 2](https://etherscan.io/tx/0x764cbb7dd9de18f65c59cce286d8cc01a403bc948b4ddc5252736f771d1503e4) | `0xd267fda7ecbe322e64bf807de06e8e2284b72da9` | `0xd1742b3c4fbb096990c8950fa635aec75b30781a` |
+| [16805866 / 0](https://etherscan.io/tx/0x085606bc253036c8a945ce39e5bd4451235faa555669769bed7942f569850f71) | `0x76f36d497b51e48a288f03b4c1d7461e92247d5e` | `0x4870525eae23fceb31df613d179ef6275e1b93a9` |
+| [16805908 / 9](https://etherscan.io/tx/0xc5b2d483d3d14c71bc3623de4ca9d629cdf9dd2c633aa4365ab106de081add32) | `0x9176bacff8da14b34d588c5483d9e78f32f67c5a` | `0xfc75af64530dd0b98db123b9609fb63296f754ac` |
+| [16805912 / 5](https://etherscan.io/tx/0x8c5a49ba47cca5268e89da3a1a7434e1b391769e738a4f5fbce08c7ff1469466) | `0x79b7a69d90c82e014bf0315e164208119b510fa0` | `0xc11ce44147c9f6149fbe54adb0588523c38718d7` |
+| [16805995 / 4](https://etherscan.io/tx/0xe1db87b77681aad4ee291c724e21b236c27d5b3f7fd550bd0a7717282896a518) | `0x19e4a1c4095c90800afe8df09512e361755bc161` | `0x0352086e5ce73fc2ec4c41fef56361f7def6ea91` |
 
 ## Reading the result
 
-In block 16,805,340, transaction 112 took **96.348359166173513561
-WETH** from the SushiSwap USDC pool and swapped that same amount in the
-SushiSwap USDT pool. It opened two gaps three
-log positions apart. The USDC gap closed at transaction 114, log 173, when
-a swap moved only the SushiSwap side of the watched pair. The USDT gap
-closed at transaction 115, log 185. That receipt showed a two-pool loop.
-[Opening transaction](https://etherscan.io/tx/0x6ce35051b86766c44640a86e8a836f1045e832eaef4492ed48842b1c3ce85235)
+In block 16,805,600, transaction 1 took 34.430812504305941057 WETH from
+the SushiSwap USDT pool and put that amount into the SushiSwap USDC pool.
+Those writes opened two gaps three log positions apart. The USDT gap closed
+12 log positions later in transaction 3. The USDC gap was still open at the
+ends of blocks 16,805,600 and 16,805,601. It closed in transaction 2 of
+block 16,805,602. [Opening transaction](https://etherscan.io/tx/0x9103797fd52dd59aaab134c31a1dee3f1d24e13672ebf1ae205b4dd3af7297af)
 
-The integer quote at the USDT opening returned **0.577916156564036643
-WETH** above an input of 53.209783710630930173 WETH. The closing loop
-spent 53.401702045319549426 WETH on Uniswap V2. Its entire output of
-75,966.501273 USDT entered SushiSwap and bought 53.979610764727971531
-WETH. The difference was **0.577908719408422105 WETH**, just
-0.000007437155614538 WETH below the opening quote, before gas. No other
-transaction changed either USDT pool between that opening and this loop.
-[Closing receipt](https://etherscan.io/tx/0x7041b81361da216ebafa7a0396123558916f9c8293cb4afa97a416dcb91b0591)
+The USDT opening had this window's largest quoted gain, 0.068154519718431654
+WETH before gas. The closing swap put 17.08984375 WETH into SushiSwap
+and received 24,603.658377 USDT. The receipt contains no swap on the
+watched Uniswap V2 USDT pool. It gives the payout for one leg, with no
+two-pool round-trip gain to measure. [Closing receipt](https://etherscan.io/tx/0xd69530a2c5b377a41112d33469a5e34f27741bebd120f2b54e5ad074ae6d706f)
 
-The largest opening quote in the window was 11.613525 WETH on USDC at
-block 16,805,430. Other swaps changed the reserves before the close. In
-block 16,805,431, transaction 6 paid 12,932.382685 USDC into SushiSwap
-and took out 8.226721074996118078 WETH. That output was one swap's
-proceeds. The receipt has no round trip between the two watched USDC
-pools from which to calculate a gain. [Closing receipt](https://etherscan.io/tx/0x1954a4f42017e4488f8dcf35aaf50ef417277c5c766a0efe6120bf948d2d1e50)
+This lesson's block-end counts come from carrying its own pools' last
+reserves forward to the end of each block. In blocks 16,805,500–16,805,999
+a block-end observer saw three of eight episodes. The three USDC gaps
+accounted for all four outside snapshots (1 + 1 + 2) among 1,500
+pair-by-block observations (3 pairs × 500 blocks). Lesson 2 uses the same
+block-end method for USDC over a different window. [Lesson 2](../02-gap-over-time/)
 
-A block-end observer saw six of the ten episodes. Only eight of the
-1,500 pair-by-block snapshots lay outside the band. The USDT gap that
-produced the measured arbitrage was absent from every block end. Even
-when a gap crossed a block boundary, the block-end snapshots did not
-identify which transaction or which pool brought it back. This comparison
-uses the block-end series in lesson 2. That lesson also has a separate
-log-based excursion table. [Lesson 2](../02-gap-over-time/)
+In the preceding window, blocks 16,805,000–16,805,499, the same replay found
+ten episodes. Six were visible at a block end, accounting for eight of 1,500
+snapshots. One closing receipt showed a profitable two-pool round trip.
+In the new window all eight closing transactions used just one pool of their
+watched pair. In both windows, a gap could close between block-end observations.
 
 ## What this lesson cannot tell
 
-For the nine one-pool closes, the watched swaps alone do not give the
-sender's profit. Other venues, off-chain hedges and existing inventory
-fall outside this comparison. Even for the matched loop, the measured
-surplus is gross. Gas, builder payments, loan fees and trader balances
-were not measured. Sender and target addresses do not establish common
-ownership.
+A single watched swap reveals the pool's payout. Calculating the sender's
+profit would also require other venues, off-chain hedges and existing
+inventory. We did not measure gas, builder payments, loan fees or trader
+balances. Sender and target addresses do not establish common ownership.
+
+Comparing two RPCs catches omissions when their answers differ. An omission
+shared by both providers could escape the check.
 
 A log index measures execution order. Two logs in the same transaction
 leave no place for another transaction to enter. Block timestamps do not
@@ -198,3 +190,8 @@ python3 -B -m unittest discover -s lessons/35-how-fast-a-gap-closes
 ```
 
 Hand-made logs cover reversed input order, both token orderings, multiple writes in one transaction, a block with no writes, an inherited gap, a gap open at the end, strict fee boundaries and a jump across the band. Small integer pools check sizing against every possible profitable input. Hand-made receipts cover single-pool closes, mismatched intermediate amounts, an extra venue, a surplus in either token and a sandwich unwind. Tests use no network or downloaded data.
+
+Offline fixtures also check the parent and final block hashes used for pool
+reads, the 100 WETH minimum in either token slot, a zero reserve during a
+gap and an integer quote down to the last wei. Two provider-disagreement
+fixtures omit a standalone `Sync` and a trailing swap on another venue.

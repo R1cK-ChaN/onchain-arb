@@ -1,6 +1,7 @@
 """Pin a finalized Ethereum window and read six V2 pools and closing receipts."""
 
 import gzip
+import hashlib
 import http.client
 import json
 import os
@@ -12,9 +13,10 @@ from collections import defaultdict
 from pathlib import Path
 
 RPC_URL = "https://rpc.mevblocker.io"
+CHECK_RPC = "https://eth.drpc.org"
 DATA = Path(__file__).resolve().parent / "data"
-FIRST, LAST = 16_805_000, 16_805_499
-END_HASH = "0xfa71c9dce4c35e1c2954ca611de326032b32993ebec77e34e1e38a2c15015354"
+FIRST, LAST = 16_805_500, 16_805_999
+END_HASH = "0x8b7a9ef6672fe249e8730e765709640f53a7778c4d753426f03e2576b8d1fa27"
 
 # PF-1, PF-25, PF-76. The comparison uses the same three tokens in every run.
 WETH = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
@@ -99,6 +101,19 @@ def read(path):
         raise FileNotFoundError(f"missing {path.name}; run once online to populate data/")
     with gzip.open(path, "rt", encoding="utf-8") as stream:
         return json.load(stream)
+
+
+def digest(value):
+    """Keep the independent provider's result compact for offline comparisons."""
+    serialized = json.dumps(value, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(serialized.encode()).hexdigest()
+
+
+def check_digest(actual, expected, label):
+    if not expected:
+        raise ValueError(f"missing independent check for {label}; run once online")
+    if actual != expected:
+        raise ValueError(f"providers disagree on {label}")
 
 
 def word(value):
@@ -251,15 +266,18 @@ def load_window(first=FIRST, last=LAST, offline=False):
         headers = {k: header(b, heights[k]) for k, b in zip(heights, blocks, strict=True)}
         check_headers(headers, first, last)
         # Only reuse a snapshot if its numbered headers still match the chain.
-        if not cached or any(cached["headers"][k]["hash"] != headers[k]["hash"]
-                             for k in ("parent", "first", "last")):
+        if (not cached or "drpc_logs_sha256" not in cached
+                or any(cached["headers"][k]["hash"] != headers[k]["hash"]
+                       for k in ("parent", "first", "last"))):
             pools = get_pools(headers["parent"]["hash"], headers["last"]["hash"])
             result = {"first": first, "last": last, "headers": headers, "pools": pools,
-                      "logs": get_logs(first, last, pools)}
+                      "logs": get_logs(first, last, pools),
+                      "drpc_logs_sha256": digest(get_logs(first, last, pools, CHECK_RPC))}
     headers = result["headers"]
     check_headers(headers, first, last)
     if result["first"] != first or result["last"] != last:
         raise ValueError("cached window does not match requested bounds")
+    check_digest(digest(result["logs"]), result.get("drpc_logs_sha256"), "window logs")
     # Compare hashes where logs repeat a height and at the two known boundary heights.
     block_hashes = {h["number"]: h["hash"] for h in headers.values()}
     for log in result["logs"]:
@@ -271,9 +289,19 @@ def load_window(first=FIRST, last=LAST, offline=False):
     return result
 
 
+def receipt_digest(receipt):
+    if not receipt:
+        raise ValueError("missing receipt")
+    fields = ("transactionHash", "blockHash", "blockNumber", "transactionIndex", "from", "to", "status")
+    record = {k: receipt[k] for k in fields}
+    record["logs"] = [{k: event[k] for k in LOG_FIELDS} for event in receipt["logs"]]
+    return digest(record)
+
+
 def checked_receipt(tx_hash, receipt, expected, pools):
     if not receipt or receipt["transactionHash"].lower() != tx_hash or int(receipt["status"], 16) != 1:
         raise ValueError(f"missing or unsuccessful receipt for {tx_hash}")
+    check_digest(receipt_digest(receipt), receipt.get("drpc_sha256"), f"receipt {tx_hash}")
     for key in ("blockHash", "blockNumber", "transactionIndex"):
         if any(e[key] != receipt[key] for e in expected):
             raise ValueError(f"wrong {key} in receipt for {tx_hash}")
@@ -309,13 +337,20 @@ def load_receipts(window, hashes, offline=False):
     paths = {h: DATA / "receipts" / f"{h}.json.gz" for h in hashes}
     for h in sorted(hashes):
         if offline or paths[h].is_file():
-            result[h] = checked_receipt(h, read(paths[h]), expected[h], window["pools"])
-        else:
-            missing.append(h)
-    for start in range(0, len(missing), 8):
-        chunk = missing[start:start + 8]
-        replies = rpc([("eth_getTransactionReceipt", [h]) for h in chunk])
-        for h, reply in zip(chunk, replies, strict=True):
+            cached = read(paths[h])
+            if offline or "drpc_sha256" in cached:
+                result[h] = checked_receipt(h, cached, expected[h], window["pools"])
+                continue
+        missing.append(h)
+    for start in range(0, len(missing), 2):
+        chunk = missing[start:start + 2]
+        calls = [("eth_getTransactionReceipt", [h]) for h in chunk]
+        replies = rpc(calls)
+        checks = rpc(calls, CHECK_RPC)
+        for h, reply, check in zip(chunk, replies, checks, strict=True):
+            if not reply:
+                raise ValueError(f"missing receipt for {h}")
+            reply = {**reply, "drpc_sha256": receipt_digest(check)}
             result[h] = checked_receipt(h, reply, expected[h], window["pools"])
             save(paths[h], reply)
     return result

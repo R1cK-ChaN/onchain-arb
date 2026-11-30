@@ -110,6 +110,22 @@ class ReplayTest(unittest.TestCase):
         self.assertIsNone(row["closing"])
         self.assertEqual(row["block_ends_outside"], 5)
 
+    def test_empty_reserve_during_gap_rejects_window(self):
+        weth = 100 * 10**18
+        initial = (100_000 * 10**6, weth)
+        events = [
+            log(address(1), block, 1, 4, SYNC_TOPIC, (usdc * 10**6, weth))
+            for block, usdc in [(11, 120_000), (12, 0), (13, 120_000), (14, 100_000)]
+        ]
+        sample = window(events, initial=initial, final=initial)
+        sample["pools"][address(2)].update(initial=initial, final=initial)
+        with self.assertRaisesRegex(ValueError, "zero reserve"):
+            replay_window(sample)
+
+    def test_empty_parent_reserve_rejects_window(self):
+        with self.assertRaisesRegex(ValueError, "zero reserve"):
+            replay_window(window([], initial=(0, 1000), final=(0, 1000)))
+
     def test_rejects_missing_or_mismatched_data(self):
         with self.assertRaisesRegex(ValueError, "end state"):
             replay_window(window([], final=(600, 1000)))
@@ -126,6 +142,11 @@ class ReplayTest(unittest.TestCase):
 
 
 class SizingTest(unittest.TestCase):
+    def test_usdc_to_weth_quote_floors_to_the_wei(self):
+        usdc, weth = 10**6, 10**18
+        self.assertEqual(amount_out(1_000 * usdc, 2_000_000 * usdc, 1_000 * weth),
+                         498_251_621_566_649_025)
+
     def test_strict_fee_band_and_positive_rate_that_rounds_to_zero(self):
         equal = {UNI: (1000**2, 997**2), SUSHI: (1000, 1000)}
         self.assertIsNone(direction(equal))
