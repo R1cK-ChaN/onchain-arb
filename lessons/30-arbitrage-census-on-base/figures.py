@@ -34,24 +34,24 @@ def svg_header(title, description, height):
   <style>
     :root {{ color-scheme: light dark; color: CanvasText; background-color: Canvas; }}
   </style>
-  <text x="12" y="26" font-size="21" font-weight="bold">{title}</text>"""
+  <text x="12" y="26" font-size="19" font-weight="bold">{title}</text>"""
 
 
 def base_loops():
-    title = "Fees on eight Base WETH loops"
+    title = "Fee as a share of gross WETH gain"
+    shares = [Decimal(100 * fee) / gain for _, _, gain, fee in WETH_ROUTES]
+    share_labels = ", ".join(f"{share:.2f}%" for share in shares)
     description = (
         "Eight of the twelve matches in Base blocks 64,255,484 to 64,255,783 gained WETH. "
-        "The bars show the full transaction fee as a percentage of each loop's gross WETH gain."
+        f"In transaction order, their full fees as a percentage of gross WETH gain were {share_labels}."
     )
     parts = [svg_header(title, description, 396), """
-  <text x="12" y="51">30 Nov 2026 · Blocks 64,255,484–64,255,783</text>
+  <text x="12" y="51">30 Nov 2026 · Base 64,255,484–64,255,783</text>
   <text x="12" y="75">The other four matches gained USDC.</text>
   <text x="12" y="109" font-weight="bold">Block · position</text>
   <text x="145" y="109" font-weight="bold">Fee / gross WETH gain</text>"""]
-    shares = []
-    for row, (block, position, gain, fee) in enumerate(WETH_ROUTES):
-        share = Decimal(100 * fee) / gain
-        shares.append(share)
+    for row, (block, position, _, _) in enumerate(WETH_ROUTES):
+        share = shares[row]
         y = 124 + 24 * row
         parts.append(f'  <text x="12" y="{y + 11}">{block:,} · {position}</text>')
         parts.append(f'  <rect x="145" y="{y}" width="140" height="12" fill="currentColor" opacity=".12"/>')
@@ -71,8 +71,15 @@ def base_loops():
 
 
 def match_rates():
-    title = "Arbitrage matches by chain"
-    description = "In these two windows Base had more matches per minute and Ethereum had more per block."
+    title = "Matches per minute and per block"
+    base_minute, eth_minute = RATES[0][1]
+    base_block, eth_block = RATES[1][1]
+    description = (
+        "On 30 Nov 2026, the Base window covered 300 blocks in one minute. "
+        "The archived Ethereum window covered 50 blocks in ten minutes. "
+        f"Base averaged {base_minute} matches per minute and {base_block} per block. "
+        f"Ethereum averaged {eth_minute} per minute and {eth_block} per block."
+    )
     parts = [svg_header(title, description, 325), '  <text x="12" y="50">30 Nov 2026 · UTC</text>']
     for row, (chain, window, count) in enumerate(WINDOWS):
         y = 74 + row * 20

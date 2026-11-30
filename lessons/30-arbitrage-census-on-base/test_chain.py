@@ -126,6 +126,27 @@ class ReceiptTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "final log"):
                 chain.download_blocks([2])
 
+    def test_separate_empty_receipt_with_nonzero_bloom_cannot_move_tail(self):
+        h, receipts = with_receipts()
+        h["logsBloom"] = receipts[0]["logsBloom"]
+        receipts[1].update(logs=[], logsBloom="0x0")
+        inconsistent = dict(receipts[1], logsBloom="0x20")
+        with patch.object(chain, "rpc_batch", side_effect=[[h, receipts], [inconsistent], [receipts[0]]]):
+            with self.assertRaisesRegex(ValueError, "bloom"):
+                chain.download_blocks([2])
+
+    def test_jovian_ordinary_receipt_requires_da_scalar(self):
+        h, receipts = with_receipts()
+        del receipts[0]["daFootprintGasScalar"]
+        with self.assertRaisesRegex(ValueError, "daFootprintGasScalar"):
+            chain.checked_block(2, h, receipts, receipts[1])
+        receipts[0]["type"] = "0x7e"
+        self.assertEqual(len(chain.checked_block(2, h, receipts, receipts[1])["receipts"]), 2)
+        h["timestamp"] = hex(chain.JOVIAN - 1)
+        del h["timestampMs"]
+        with self.assertRaisesRegex(ValueError, "daFootprintGasScalar"):
+            chain.checked_block(2, h, receipts, receipts[1])
+
     def test_invalid_status_rejected_on_logless_receipt(self):
         h, receipts = with_receipts()
         receipts[-1].update(status="0x2", logs=[], logsBloom="0x0")
@@ -206,8 +227,9 @@ class WindowTests(unittest.TestCase):
     def test_legacy_window_and_blocks_require_a_fresh_read(self):
         parent, end = [chain.compact_header(header(i)) for i in (1, 2)]
         anchor = {"chainId": 8453, "finalized": end, "parent": parent, "end": end}
-        chain.save_cache(self.root / "window-2-2.json.gz", anchor)
-        chain.save_cache(self.root / "blocks" / "2.json.gz", dict(end, receipts=["unchecked"]))
+        legacy = self.root / "receipts-v2"
+        chain.save_cache(legacy / "window-2-2.json.gz", anchor)
+        chain.save_cache(legacy / "blocks" / "2.json.gz", dict(end, receipts=["unchecked"]))
         with self.assertRaises(FileNotFoundError):
             chain.load_window(2, 2, offline=True)
         with patch.object(chain, "rpc_batch", side_effect=self.reply):

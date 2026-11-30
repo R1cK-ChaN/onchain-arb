@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="360" height="396" viewBox="0 0 360 396"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
-  <title id="title">Fees on eight Base WETH loops</title>
-  <desc id="desc">Eight of the twelve matches in Base blocks 64,255,484 to 64,255,783 gained WETH. The bars show the full transaction fee as a percentage of each loop's gross WETH gain.</desc>
+  <title id="title">Fee as a share of gross WETH gain</title>
+  <desc id="desc">Eight of the twelve matches in Base blocks 64,255,484 to 64,255,783 gained WETH. In transaction order, their full fees as a percentage of gross WETH gain were 95.66%, 70.85%, 14.33%, 88.14%, 93.05%, 84.18%, 63.03%, 94.11%.</desc>
   <style>
     :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
   </style>
-  <text x="12" y="26" font-size="21" font-weight="bold">Fees on eight Base WETH loops</text>
+  <text x="12" y="26" font-size="19" font-weight="bold">Fee as a share of gross WETH gain</text>
 
-  <text x="12" y="51">30 Nov 2026 · Blocks 64,255,484–64,255,783</text>
+  <text x="12" y="51">30 Nov 2026 · Base 64,255,484–64,255,783</text>
   <text x="12" y="75">The other four matches gained USDC.</text>
   <text x="12" y="109" font-weight="bold">Block · position</text>
   <text x="145" y="109" font-weight="bold">Fee / gross WETH gain</text>

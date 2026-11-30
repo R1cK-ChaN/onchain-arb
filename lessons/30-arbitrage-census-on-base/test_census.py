@@ -29,6 +29,25 @@ def receipt(index, token, amount, gain):
 
 
 class ReportTests(unittest.TestCase):
+    def test_unverified_emitters_count_even_after_an_earlier_rejection(self):
+        tx, known = receipt(0, census.WETH, 100, 1)
+        first, second = tx["logs"]
+        unknown = dict(second, address="0x" + "c" * 40)
+        v4 = dict(first, address=pools.V4_MANAGER, topics=[pools.V4_SWAP])
+        # The shapes of Base 64,255,512 position 57 and 64,255,779 position 29.
+        unresolved = dict(tx, logs=[v4, unknown, unknown])
+        unsupported = dict(tx, logs=[dict(first, data="0x"), unknown, second])
+        receipts = [unresolved, unsupported, dict(tx, logs=[first, unknown]),
+                    dict(tx, logs=[unknown]), dict(unresolved, status="0x0")]
+        parent = {"number": 12, "timestampMs": 1000, "hash": "parent"}
+        block = {"number": 13, "timestampMs": 1200, "hash": "first", "receipts": receipts}
+        with patch.object(census.chain, "load_window", return_value=(parent, [block])), \
+             patch.object(pools, "get_pools", return_value=known):
+            report = census.scan(13, 13, offline=True)
+        reasons = {"unresolved_v4": 1, "unsupported_swap": 1, "unknown_pool": 1}
+        self.assertEqual(report["receipts_by_result"], {**reasons, "failed": 1, "fewer_than_two_swaps": 1})
+        self.assertEqual(report["candidates_with_unverified_pool_by_result"], reasons)
+
     def test_ethereum_comparison_uses_archived_window(self):
         archived_rows = (
             "https://github.com/R1cK-ChaN/onchain-arb/blob/"
@@ -47,7 +66,7 @@ class ReportTests(unittest.TestCase):
         parent = {"number": 12, "timestampMs": 1000, "hash": "parent"}
         tx, known = receipt(2, census.USDC, 5_000_000, 11_123)
         deposit = dict(tx, type="0x7e", logs=[])
-        block = {"number": 13, "timestampMs": 1200, "hash": "first",
+        block = {"number": 13, "timestamp": 1, "timestampMs": 1200, "hash": "first",
                  "receipts": [dict(deposit, transactionIndex="0x0"),
                               dict(deposit, transactionIndex="0x1"), tx]}
         with patch.object(census.chain, 'load_window', return_value=(parent, [block])), \
@@ -72,20 +91,21 @@ class ReportTests(unittest.TestCase):
     def test_operator_regimes_and_missing_fee_fields(self):
         tx, _ = receipt(0, census.WETH, 100, 20)
         tx.update(operatorFeeScalar=hex(750_000), operatorFeeConstant='0xa')
-        self.assertEqual(census.fee_parts(tx), (6, 7, 11))
-        self.assertEqual(census.fee_parts(dict(tx, daFootprintGasScalar='0x0')), (6, 7, 150_000_010))
-        self.assertEqual(census.fee_parts({'type': '0x7e'}), (0, 0, 0))
+        self.assertEqual(census.fee_parts(tx, census.chain.JOVIAN - 1), (6, 7, 11))
+        jovian_tx = dict(tx, daFootprintGasScalar='0x0')
+        self.assertEqual(census.fee_parts(jovian_tx, census.chain.JOVIAN), (6, 7, 150_000_010))
+        self.assertEqual(census.fee_parts({'type': '0x7e'}, census.chain.JOVIAN), (0, 0, 0))
         del tx['operatorFeeConstant']
         with self.assertRaises(ValueError):
-            census.fee_parts(tx)
+            census.fee_parts(tx, census.chain.JOVIAN - 1)
         del tx['l1Fee']
         with self.assertRaises(KeyError):
-            census.fee_parts(tx)
+            census.fee_parts(tx, census.chain.JOVIAN - 1)
 
     def test_fees_as_share_of_weth_gain_and_exact_medians(self):
         tx, known = receipt(10, census.WETH, 100, 20)
         _, cycle = census.detect.receipt_cycle(tx, known)
-        row = census.transaction({'number': 12, 'receipts': [None] * 101}, tx, cycle)
+        row = census.transaction({'number': 12, 'timestamp': 1, 'receipts': [None] * 101}, tx, cycle)
         self.assertEqual(row['gross_weth'], '0.00000000000000002')
         other = dict(row, gross_raw=80, position=12, total_fee_wei=21, l1_data_wei=15)
         usdc = dict(row, start_token=census.USDC, gross_raw=10**6, block=13)
@@ -100,6 +120,13 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(report['blocks_by_arbitrage_count'], {0: 1, 1: 1, 2: 1})
         self.assertEqual(report['position_counts']['first_tenth'], 2)
         self.assertEqual(census.median_text([2**80, 2**80 + 1]), f'{2**80}.5')
+
+    def test_operator_fee_uses_block_time(self):
+        tx, known = receipt(0, census.WETH, 100, 20)
+        tx.update(gasUsed='0x1', operatorFeeScalar='0x1', operatorFeeConstant='0x2')
+        _, cycle = census.detect.receipt_cycle(tx, known)
+        block = {'number': 12, 'timestamp': 1_764_691_203, 'receipts': [tx]}
+        self.assertEqual(census.transaction(block, tx, cycle)['operator_wei'], 102)
 
     def test_empty_window_of_matches_has_counts_but_no_medians(self):
         report = census.summarize([], 2, 400)

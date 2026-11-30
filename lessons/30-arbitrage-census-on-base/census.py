@@ -22,7 +22,7 @@ USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
 TOKEN_UNITS = {WETH: ("WETH", 18), USDC: ("USDC", 6)}
 
 
-def fee_parts(receipt):
+def fee_parts(receipt, timestamp):
     """Calculate Base execution, L1 data and operator fees in wei (PF-64)."""
     if int(receipt["type"], 16) == 0x7e:
         return 0, 0, 0
@@ -33,7 +33,7 @@ def fee_parts(receipt):
         raise ValueError("incomplete operator fee parameters")
     scalar = int(receipt.get("operatorFeeScalar", "0x0"), 16)
     constant = int(receipt.get("operatorFeeConstant", "0x0"), 16)
-    if "daFootprintGasScalar" in receipt:
+    if timestamp >= chain.JOVIAN:
         operator = gas * scalar * 100 + constant
     else:
         operator = gas * scalar // 1_000_000 + constant
@@ -49,7 +49,7 @@ def decimal_text(value, places):
 
 
 def transaction(block, receipt, cycle):
-    execution, data, operator = fee_parts(receipt)
+    execution, data, operator = fee_parts(receipt, block["timestamp"])
     return {
         "block": block["number"], "hash": receipt["transactionHash"],
         "position": int(receipt["transactionIndex"], 16) + 1,
@@ -132,14 +132,16 @@ def scan(first, last, offline=False):
     parent, blocks = chain.load_window(first, last, offline=offline, expected_end_hash=end_hash)
     matches = []
     outcomes = Counter()
+    unverified_by_result = Counter()
     for block in blocks:
         receipts = block["receipts"]
-        emitters = set()
-        for receipt in receipts:
-            emitters.update(detect.candidate_pools(receipt))
-        known = pools.get_pools(block, emitters, offline=offline)
-        for receipt, (reason, cycle) in zip(receipts, detect.classify_block(receipts, known), strict=True):
+        emitters_by_receipt = [detect.candidate_pools(receipt) for receipt in receipts]
+        known = pools.get_pools(block, set().union(*emitters_by_receipt), offline=offline)
+        results = detect.classify_block(receipts, known)
+        for receipt, emitters, (reason, cycle) in zip(receipts, emitters_by_receipt, results, strict=True):
             outcomes[reason] += 1
+            if any(address not in known for address in emitters):
+                unverified_by_result[reason] += 1
             if cycle is not None:
                 matches.append(transaction(block, receipt, cycle))
     elapsed_ms = blocks[-1]["timestampMs"] - parent["timestampMs"]
@@ -147,6 +149,7 @@ def scan(first, last, offline=False):
         "parent": stamp(parent), "first_block": stamp(blocks[0]), "last_block": stamp(blocks[-1]),
         "blocks": len(blocks), "elapsed_ms": elapsed_ms, "receipts": sum(outcomes.values()),
         "receipts_by_result": dict(sorted(outcomes.items())),
+        "candidates_with_unverified_pool_by_result": dict(sorted(unverified_by_result.items())),
         **summarize(matches, len(blocks), elapsed_ms), "transactions": matches,
     }
 

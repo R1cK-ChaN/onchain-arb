@@ -16,8 +16,9 @@ DATA = Path(__file__).resolve().parent / "data"
 RPC_URL = "https://mainnet.base.org"  # PF-63
 CHAIN_ID = 8453
 BLOCK_BATCH = 4
+JOVIAN = 1_764_691_201  # Base mainnet activation, PF-64.
 DENIM = 1_793_901_600  # Base mainnet activation, PF-66.
-CACHE_VERSION = "receipts-v2"  # Independent tail check and exact window timestamps.
+CACHE_VERSION = "receipts-v3"  # Check the bloom of every separate tail receipt.
 
 
 def rpc_batch(calls, url=RPC_URL):
@@ -110,6 +111,14 @@ def compact_header(header, number=None):
     return dict(block, timestamp=seconds, timestampMs=millis)
 
 
+def checked_receipt_bloom(receipt, number, index):
+    bloom = int(receipt["logsBloom"], 16)
+    logs = receipt.get("logs")
+    if not isinstance(logs, list) or bool(bloom) != bool(logs):
+        raise ValueError(f"receipt bloom disagrees with logs at {number}, index {index}")
+    return bloom
+
+
 def checked_block(number, header, receipts, reference):
     """Validate all receipts and logs before retaining only fields used by the census."""
     block = compact_header(header, number)
@@ -132,13 +141,15 @@ def checked_block(number, header, receipts, reference):
         gas += int(receipt["gasUsed"], 16)
         if gas != int(receipt["cumulativeGasUsed"], 16):
             raise ValueError(f"wrong cumulative gas at {number}, index {i}")
-        receipt_bloom = int(receipt["logsBloom"], 16)
-        if not isinstance(receipt["logs"], list) or bool(receipt_bloom) != bool(receipt["logs"]):
-            raise ValueError(f"receipt bloom disagrees with logs at {number}, index {i}")
+        receipt_bloom = checked_receipt_bloom(receipt, number, i)
         bloom |= receipt_bloom
         if receipt_bloom:
             last_logging = receipt
         item = {key: receipt[key] for key in fields}
+        if int(receipt["type"], 16) != 0x7e:
+            has_da_scalar = receipt.get("daFootprintGasScalar") is not None
+            if has_da_scalar != (block["timestamp"] >= JOVIAN):
+                raise ValueError(f"daFootprintGasScalar disagrees with block time at {number}, index {i}")
         item.update({key: receipt[key] for key in fee_fields if key in receipt})
         item["logs"] = []
         for log in receipt["logs"]:
@@ -176,9 +187,9 @@ def last_logging_receipts(headers):
         for (number, header, i), receipt in zip(pending, rpc_batch(calls), strict=True):
             if (not isinstance(receipt, dict) or receipt.get("transactionHash") != header["transactions"][i]
                     or receipt.get("blockHash") != header["hash"] or receipt.get("blockNumber") != hex(number)
-                    or receipt.get("transactionIndex") != hex(i) or not isinstance(receipt.get("logs"), list)):
+                    or receipt.get("transactionIndex") != hex(i)):
                 raise ValueError(f"invalid separate receipt for final log check at {number}, index {i}")
-            if receipt["logs"]:
+            if checked_receipt_bloom(receipt, number, i):
                 tails[number] = receipt
             elif i:
                 previous.append((number, header, i - 1))

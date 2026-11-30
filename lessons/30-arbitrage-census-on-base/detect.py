@@ -1,4 +1,4 @@
-"""Apply lesson 21's simple-cycle and same-block unwind tests to Base swaps."""
+"""Identify simple cycles and screen for same-block unwinds in Base swap logs."""
 
 from collections import defaultdict
 from dataclasses import dataclass

@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="360" height="325" viewBox="0 0 360 325"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
-  <title id="title">Arbitrage matches by chain</title>
-  <desc id="desc">In these two windows Base had more matches per minute and Ethereum had more per block.</desc>
+  <title id="title">Matches per minute and per block</title>
+  <desc id="desc">On 30 Nov 2026, the Base window covered 300 blocks in one minute. The archived Ethereum window covered 50 blocks in ten minutes. Base averaged 12.00 matches per minute and 0.04 per block. Ethereum averaged 1.20 per minute and 0.24 per block.</desc>
   <style>
     :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
   </style>
-  <text x="12" y="26" font-size="21" font-weight="bold">Arbitrage matches by chain</text>
+  <text x="12" y="26" font-size="19" font-weight="bold">Matches per minute and per block</text>
   <text x="12" y="50">30 Nov 2026 · UTC</text>
   <text x="12" y="74">Base</text>
   <text x="92" y="74">12:24:32.2–12:25:32.2 · 12 matches</text>

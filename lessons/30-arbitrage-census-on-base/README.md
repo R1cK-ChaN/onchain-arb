@@ -31,9 +31,10 @@ run with the corrected receipt check before offline replay. [Base endpoint](../.
    Check cumulative gas, block gas, log order and log identities. Compare
    receipt blooms to log presence and the combined bloom to the header. For
    each block with logs, start at the last transaction hash in the header.
-   Read individual receipts backward until one contains logs. Compare its
-   identity and full log list with the last log-bearing receipt in the bulk
-   response. These checks run before filtering any events.
+   Read individual receipts backward. Check each receipt's identity and
+   that its bloom agrees with the presence of logs. At the first receipt
+   with logs, compare its identity and full log list with the last log-bearing
+   receipt in the bulk response. These checks run before filtering any events.
    [Receipt checks](../../docs/protocol-facts.md#pf-179)
 2. Examine every successful receipt with at least two recognized swaps.
    Use the pool types from lesson 17, including Aerodrome and PancakeSwap.
@@ -46,15 +47,19 @@ run with the corrected receipt check before offline replay. [Base endpoint](../.
    visits distinct pools and tokens, returns to the start and leaves a surplus
    in exactly one token. Each intermediate output must equal the next input
    in whole base units. This also works when callback logs arrive out of route
-   order. Apply lesson 21's same-block sandwich screen. It pairs a profitable
-   reverse loop with a preceding losing loop when the outer transactions link
-   by sender or by target and amount, and a third sender trades in the opening
-   direction on a shared pool between them. For V2, use the net change in
-   each token's pool balance to identify the middle trade's direction.
-   Use an opening at most once.
+   order. To screen for a same-block sandwich, look for an earlier losing loop
+   that the profitable loop reverses on the same pools. The opening loss and
+   closing gain must be in the same token. The two transactions must share a
+   sender, or share a target with the opening loop's final output equal to the
+   closing loop's first input. Between them, a sender distinct from both outer
+   senders must trade in the opening direction on a shared pool. For V2,
+   Base identifies that direction from the net change in each token's pool
+   balance. Use each opening at most once.
    [Loop and sandwich rules](../21-atomic-arbitrage-census/README.md#what-it-does)
 4. Record gross gain in the surplus token and charge the full transaction's
    fee to that loop. Keep L2 execution, L1 data and operator fees separately.
+   Select the operator fee formula by block time. Check that the presence of
+   `daFootprintGasScalar` in each ordinary receipt agrees with the fork schedule.
    Compare WETH gain and ETH fees in equal base units. Count positions from
    one among all transactions, including deposits. Measure elapsed time from
    the preceding header to the final included header. If a post-Denim header
@@ -63,6 +68,8 @@ run with the corrected receipt check before offline replay. [Base endpoint](../.
 ## Observed
 
 Base mainnet, November 30, 2026. The range was fixed before reading the swaps.
+The rescan read all 300 blocks and their receipts again, using the factory
+checks cached at the same block hashes.
 
 | Boundary | Block | UTC | Block hash |
 | --- | ---: | --- | --- |
@@ -71,12 +78,19 @@ Base mainnet, November 30, 2026. The range was fixed before reading the swaps.
 | Last included, selected at finality | 64,255,783 | 12:25:32.200 | `0x9fdb6d537dd60e45fe262e1f93806cba542ab01c41cf0999e3d22a0e1490b045` |
 
 Of 7,892 receipts, 1,452 reported failure and 6,247 succeeded with fewer
-than two recognized swaps. Of the 193 remaining candidates, 105 contained
-an unverified pool, 46 had an unresolved V4 route and 28 did not form a
-simple cycle. One had mismatched intermediate amounts and one had a swap
-the leg decoder could not resolve. Twelve matched. The sandwich screen
-removed none. Nine blocks contained one match each, one block contained
-three and the other 290 contained none.
+than two recognized swaps. Of the 193 remaining candidates, 12 matched.
+Each of the other 181 was counted under its first rejection reason. An
+unverified pool accounted for 105, an unresolved V4 route for 46 and a
+failure to form a simple cycle for 28. One stopped at mismatched intermediate
+amounts and one at an undecodable swap.
+
+Checking every recognized non-V4 swap emitter against its block's factory
+results found an unverified emitter in 122 candidates. These included all
+105 classified as `unknown_pool`, 16 classified as `unresolved_v4` and
+one classified as `unsupported_swap`. In three of the 46 `unresolved_v4`
+receipts, the only V4-signature log came from an address other than the
+official manager. The sandwich screen removed no matches. Nine blocks
+contained one match each, one contained three and the other 290 contained none.
 
 | Base block · receipt | Position | Pools | Gross gain | L2 execution (wei) | L1 data (wei) | Total fee (wei) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -99,7 +113,7 @@ The eight WETH gains totaled 0.000050083352655856 WETH, with
 L2 execution cost 37,910,916,316,726 wei and L1 data cost 38,404,538,450 wei.
 The operator fee was zero on every match.
 
-![Fees consumed 53.42% of the eight WETH loops' combined gain in Base blocks 64,255,484–64,255,783. The median fee share per loop was 86.16%.](figures/base-loops.svg)
+![In Base blocks 64,255,484–64,255,783, each bar shows the full transaction fee divided by that match's gross WETH gain. In table order the eight shares were 95.66%, 70.85%, 14.33%, 88.14%, 93.05%, 84.18%, 63.03% and 94.11%. The combined share was 53.42% and the median was 86.16%.](figures/base-loops.svg)
 
 Eleven senders accounted for the 12 matches. One sender appeared twice.
 Two targets received five matches apiece. The other two received one each.
@@ -108,8 +122,10 @@ swap logs from one receipt, factory reads at its block hash and the
 sandwich screen over the preceding receipts in that block.
 [First five-match target](https://basescan.org/address/0xee41571438c32bd9cc6e057549b622b3e90e3f09) · [Second five-match target](https://basescan.org/address/0x2c1198d3c540dbb993ec0b2800ed5f2aa15297e3)
 
-Seven of the 12 matches fell in the second half of their block. In block
-64,255,550, matches occupied positions 5, 9 and 21 of 30. In all 300 blocks
+Of the 12 matches, six had more transactions before them than after them.
+Five had fewer. The match at position 34 of 67 in block 64,255,543 had
+33 transactions on each side. In block 64,255,550, matches occupied positions
+5, 9 and 21 of 30. In all 300 blocks
 the first two transactions were deposits. [Base block layout](../../docs/protocol-facts.md#pf-66)
 
 ## Reading the result
@@ -141,7 +157,11 @@ minute, fewer per block and a lower median fee. Base fees include L1 data.
 Ethereum fees here cover execution. Five Base matches used only swap
 signatures that lesson 21 reads. One needed V4 and six used other Base
 signatures. Base also checks the emitter against its factory. Lesson 21
-accepts compatible emitters with usable token getters.
+accepts compatible emitters with usable token getters. Its archived sandwich
+screen requires a V2 middle trade to show a single input and a single output.
+Base can also recognize its direction when one token moves both ways.
+Neither scan found a losing opening in the receipts it processed, so this
+difference did not affect either reported count.
 
 The earlier Base minute at blocks 64,234,373–64,234,672 reported four
 matches. Its only WETH loop spent 97.87% of its gain on fees. In the new
@@ -159,8 +179,8 @@ have no ETH price in this comparison.
 
 - These non-overlapping samples cover one Base minute and ten earlier Ethereum
   minutes. Trade flow, venue coverage and block size all differ. The observed
-  rates and fee shares cannot establish a typical rate, a trend, or the effect
-  of a chain's fees or sequencing rules.
+  match rates and fee shares cannot establish a typical arbitrage rate, a
+  trend, or the effect of a chain's fees or sequencing rules.
 - A receipt shows gross exchange flows. Loan charges, other transfers and
   direct payments can change what a trader kept. A shared target can serve
   unrelated users. We did not trace calls, attribute owners or reconcile

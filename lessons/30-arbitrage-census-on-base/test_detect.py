@@ -143,11 +143,19 @@ class SandwichFilters(unittest.TestCase):
         ):
             self.assertEqual(classify_block([self.opening, self.middle, tx], POOLS)[-1][0], expected)
 
+    def test_loss_and_gain_must_be_in_the_same_token(self):
+        opening = round_trip(100, 98)
+        gain_in_b = receipt(event(AB, 0, 200, 98, 0), event(BA, 98, 0, 0, 205))
+        for closing, expected in ((unwind(98), "sandwich_unwind"), (gain_in_b, "arbitrage")):
+            self.assertEqual(classify_block([opening, self.middle, closing], POOLS)[-1][0], expected)
+
     def test_intervening_swap_requires_its_own_sender_direction_and_success(self):
+        closing = dict(self.closing, **{"from": address(103)})
         for middle in ([], [dict(self.middle, **{"from": SENDER})],
+                       [dict(self.middle, **{"from": closing["from"]})],
                        [dict(self.middle, status="0x0")],
                        [receipt(event(BA, 15, 0, 0, 40), sender=THIRD)]):
-            self.assertEqual(classify_block([self.opening, *middle, self.closing], POOLS)[-1][0],
+            self.assertEqual(classify_block([self.opening, *middle, closing], POOLS)[-1][0],
                              "arbitrage")
 
     def test_intervening_v2_direction_uses_net_pool_amounts(self):
@@ -205,7 +213,9 @@ class ManagerCycles(unittest.TestCase):
 
     def test_ambiguous_v4_path_is_excluded(self):
         logs = self.closing["logs"]
-        for invalid in (logs[:-1], logs + [logs[0]], logs + [logs[1]], logs + [logs[-1]]):
+        wrong_manager = dict(logs[0], address=address(105))
+        for invalid in (logs[:-1], logs + [logs[0]], logs + [logs[1]], logs + [logs[-1]],
+                        [wrong_manager, *logs[1:]]):
             self.assertEqual(classify(receipt(*invalid)), ("unresolved_v4", None))
 
     def test_intervening_manager_swap_uses_pool_id_and_direction(self):
