@@ -8,9 +8,11 @@ from itertools import combinations
 from math import ceil
 
 
-def price_atoms(pool):
+def price_atoms(pool, field="sqrt_price_x96"):
     """USDC atoms per WETH wei, using the V3 raw price (PF-56)."""
-    ratio = Fraction(pool["sqrt_price_x96"] ** 2, 2**192)
+    if field not in pool:
+        raise ValueError(f"rerun gaps.py for this window to supply the missing {field}")
+    ratio = Fraction(pool[field] ** 2, 2**192)
     return ratio if pool["weth_is_token0"] else 1 / ratio
 
 
@@ -35,7 +37,15 @@ def compare(chains, a, b):
     """Try both directions to buy and sell the same WETH quantity."""
     prices = {name: price_atoms(chains[name]) for name in (a, b)}
     low, high = sorted((a, b), key=lambda name: (prices[name], name))
-    raw, net = gap_bps(prices[low], prices[high], chains[low]["fee"], chains[high]["fee"])
+    raw = (prices[high] / prices[low] - 1) * 10_000
+
+    def net_bps(buy, sell):
+        cost = price_atoms(chains[buy], "buy_sqrt_price_x96")
+        proceeds = price_atoms(chains[sell], "sell_sqrt_price_x96")
+        return gap_bps(cost, proceeds, chains[buy]["fee"], chains[sell]["fee"])[1]
+
+    net_low, net_high = net_bps(low, high), net_bps(high, low)
+    spot_buy, net = (low, net_low) if net_low >= net_high else (high, net_high)
 
     buy_low = chains[high]["sell_usdc"] - chains[low]["buy_usdc"]
     buy_high = chains[low]["sell_usdc"] - chains[high]["buy_usdc"]
@@ -43,7 +53,7 @@ def compare(chains, a, b):
     # Gas uses the same scenario in either direction. Mark each leg at its
     # local midpoint and round each cost up to a whole USDC atom.
     gas = sum(ceil(prices[name] * chains[name]["gas_wei"]) for name in (a, b))
-    return PairQuote(low, raw, net, size_buy, before_gas, before_gas - gas)
+    return PairQuote(spot_buy, raw, net, size_buy, before_gas, before_gas - gas)
 
 
 def positive_runs(times_and_buys, step):

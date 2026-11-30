@@ -110,7 +110,7 @@ def words(result, expected):
     return tuple(int(data[i:i + 64], 16) for i in range(0, len(data), 64))
 
 
-def read_pool(chain, block_hash, eth_call):
+def read_pool(chain, block_hash, eth_call, block_time):
     config = POOLS[chain]
     weth, usdc, pool = config.weth, config.usdc, config.pool
     pool_calls = [
@@ -126,8 +126,11 @@ def read_pool(chain, block_hash, eth_call):
         (usdc, calldata("0x70a08231", pool)),
         (config.quoter, calldata("0xbd21704a", usdc, weth, SIZE_WEI, FEE, 0)),  # exact output
         (config.quoter, calldata("0xc6a5026a", weth, usdc, SIZE_WEI, FEE, 0)),  # exact input
+        # Locate the first liquid price on each side with one input atom (PF-290).
+        (config.quoter, calldata("0xc6a5026a", usdc, weth, 1, FEE, 0)),
+        (config.quoter, calldata("0xc6a5026a", weth, usdc, 1, FEE, 0)),
     ]
-    results = multicall(block_hash, pool_calls + gas_calls(chain), eth_call)
+    results = multicall(block_hash, pool_calls + gas_calls(chain, block_time), eth_call)
     found_pool, token0, token1, fee, weth_decimals, usdc_decimals = (
         words(result, 1)[0] for result in results[:6]
     )
@@ -149,11 +152,19 @@ def read_pool(chain, block_hash, eth_call):
     if min(sqrt_price, liquidity, buy_usdc, sell_usdc) <= 0:
         raise ValueError(f"{chain} block {block_hash}: empty active liquidity or quote")
 
+    def first_liquid_price(result):
+        output, price, _, _ = words(result, 4)
+        if output != 0 or not MIN_QUOTE_PRICE < price < MAX_QUOTE_PRICE:
+            raise ValueError(f"{chain} block {block_hash}: invalid one-atom quote")
+        return price
+
     return {
         "pool": pool,
         "weth_is_token0": token0 == weth_address,
         "fee": fee,
         "sqrt_price_x96": sqrt_price,
+        "buy_sqrt_price_x96": first_liquid_price(results[12]),
+        "sell_sqrt_price_x96": first_liquid_price(results[13]),
         "liquidity": liquidity,
         "weth_balance": weth_balance,
         "usdc_balance": usdc_balance,

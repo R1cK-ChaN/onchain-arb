@@ -1,4 +1,4 @@
-"""Offline checks for the published summary and the optional sample plot."""
+"""Reproduce both published plots and check them against saved samples."""
 
 import json
 import shutil
@@ -25,23 +25,26 @@ class FiguresTest(unittest.TestCase):
             capture_output=True, text=True, check=check,
         )
 
-    def test_after_gas_figure_reproduces_without_samples(self):
-        expected = (LESSON / "figures" / "after-gas.svg").read_bytes()
-        output = self.lesson / "figures" / "after-gas.svg"
+    def test_both_figures_reproduce_without_samples(self):
+        names = ("after-gas.svg", "gaps.svg")
         for run in (1, 2):
             with self.subTest(run=run):
                 self.run_figures()
-                self.assertEqual(output.read_bytes(), expected)
+                for name in names:
+                    self.assertEqual((self.lesson / "figures" / name).read_bytes(),
+                                     (LESSON / "figures" / name).read_bytes())
+        self.run_figures("--check")
 
     def test_cached_sample_plot_and_check(self):
         shutil.copy(LESSON / "analysis.py", self.lesson)
         pool = {
-            "sqrt_price_x96": 2**96, "weth_is_token0": True, "fee": 500,
+            "sqrt_price_x96": 2**96, "buy_sqrt_price_x96": 2**96,
+            "sell_sqrt_price_x96": 2**96, "weth_is_token0": True, "fee": 500,
             "buy_usdc": 100, "sell_usdc": 99, "gas_wei": 0,
         }
         chains = dict.fromkeys(("ethereum", "base", "arbitrum"), pool)
         samples = [{"target": time, "chains": chains} for time in (0, 300)]
-        cache = self.lesson / "data" / "samples-1796014800-1796036400-300.json"
+        cache = self.lesson / "data" / "samples-1796037300-1796040900-120.json"
         cache.parent.mkdir()
         cache.write_text(json.dumps(samples), encoding="utf-8")
 
@@ -52,6 +55,12 @@ class FiguresTest(unittest.TestCase):
 
         custom = cache.rename(self.lesson / "custom.json")
         self.run_figures(custom, "--check")
+        # A changed finite-size quote must also invalidate the range chart.
+        changed = json.loads(custom.read_text())
+        changed[0]["chains"]["ethereum"]["sell_usdc"] += 1
+        custom.write_text(json.dumps(changed))
+        self.assertIn("after-gas.svg differs", self.run_figures(custom, "--check", check=False).stderr)
+        custom.write_text(json.dumps(samples))
         plot.write_bytes(b"stale")
         self.assertNotEqual(self.run_figures(custom, "--check", check=False).returncode, 0)
         self.assertEqual(plot.read_bytes(), b"stale")

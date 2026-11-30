@@ -1,6 +1,6 @@
 import unittest
 
-from gaps import DENIM, Header, decode_header, last_block
+from gaps import DENIM, Header, decode_header, last_block, utc_second
 
 
 def chain(times):
@@ -8,6 +8,15 @@ def chain(times):
 
 
 class MatchingTests(unittest.TestCase):
+    def test_custom_targets_require_a_whole_second_clock_and_offset(self):
+        for stamp in ("2026-11-30T05:00:00+01:00:00.500",
+                      "2026-11-30T05:00:00+00:00:00.500",
+                      "2026-11-30T05:00:00.0000001Z"):
+            with self.subTest(stamp=stamp), self.assertRaisesRegex(ValueError, "whole second"):
+                utc_second(stamp)
+        self.assertEqual(utc_second("2026-11-30T05:00:00.000+01:00:01"),
+                         utc_second("2026-11-30T03:59:59Z"))
+
     def test_last_block_at_or_before_every_target(self):
         blocks = chain([1000, 1000, 1000, 1200, 1800, 4000, 4000, 4000, 12000])
         for target in range(1000, 12000):

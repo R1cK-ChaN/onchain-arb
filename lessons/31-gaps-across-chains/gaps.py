@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -171,11 +172,12 @@ class Chain:
         low, upper = self.bounds(samples[0]["target"] * 1000, samples[-1]["target"] * 1000)
         for sample in samples:
             low, following = last_block(sample["target"] * 1000, low, upper, self.header)
-            snapshot = read_pool(self.chain, low.hash, self.call)
+            block_time = low.ms // 1000
+            snapshot = read_pool(self.chain, low.hash, self.call, block_time)
             snapshot.update(block=low.number, block_hash=low.hash, timestamp_ms=low.ms,
                             next_timestamp_ms=following.ms, next_hash=following.hash,
                             base_fee_wei=low.base_fee,
-                            gas_wei=gas_cost(self.chain, low.base_fee, snapshot["gas_results"]))
+                            gas_wei=gas_cost(self.chain, low.base_fee, snapshot["gas_results"], block_time))
             sample["chains"][self.chain] = snapshot
 
 
@@ -198,16 +200,18 @@ def timing(samples):
 
 def utc_second(value):
     stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    if stamp.utcoffset() is None or stamp.microsecond:
-        raise ValueError("use a whole second with a UTC offset")
+    # Check the text too: fromisoformat can discard a subsecond offset or
+    # truncate a clock fraction beyond microsecond precision.
+    if stamp.utcoffset() is None or re.search(r"[.,]0*[1-9]", value):
+        raise ValueError("use whole seconds for both the clock time and its UTC offset")
     return int(stamp.timestamp())
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--start", type=utc_second, default="2026-11-30T05:00:00Z")
-    parser.add_argument("--end", type=utc_second, default="2026-11-30T11:00:00Z")
-    parser.add_argument("--step", type=int, default=300, help="seconds between targets")
+    parser.add_argument("--start", type=utc_second, default="2026-11-30T11:15:00Z")
+    parser.add_argument("--end", type=utc_second, default="2026-11-30T12:15:00Z")
+    parser.add_argument("--step", type=int, default=120, help="seconds between targets")
     parser.add_argument("--offline", action="store_true", help="read only the local RPC cache")
     args = parser.parse_args()
     if args.step <= 0 or args.end < args.start or (args.end - args.start) % args.step:

@@ -13,19 +13,21 @@ L=lessons/31-gaps-across-chains
 python3 "$L/gaps.py"
 ```
 
-The default window is November 30, 2026, 05:00–11:00 UTC, inclusive.
+The default window is November 30, 2026, 11:15–12:15 UTC, inclusive.
 To sample another finalized interval, pass `--start`, `--end` (ISO timestamps
-with a UTC offset) and `--step` (seconds). The step must divide the window
-evenly. A fresh run needs free RPCs that still serve the window's state.
-The script uses Ethereum dRPC, Base's public mainnet node and Alchemy's
-public Arbitrum endpoint. Arbitrum's official RPC lacked the early state in
-this window. The public Alchemy endpoint returned it without an account.
+with a UTC offset) and `--step` (seconds). Use whole seconds for both the
+clock and the offset. The step must divide the window evenly.
+The script uses Ethereum dRPC, Base's public mainnet node and Alchemy's public
+Arbitrum endpoint. All three must serve the selected state and the pool and
+quoter contracts at that state. The Base fee estimate also needs a block
+from Fjord onward (July 10, 2024, 16:00:01 UTC). [PF-189](../../docs/protocol-facts.md#pf-189)
 
 The script caches the block headers it uses and the raw Multicall3 replies in
 the ignored `data/` directory. Each reply is keyed by chain, block hash and
 call data. It also writes `data/samples-<start>-<end>-<step>.json` with one
 row per target time. Start and end in this filename are Unix seconds. A
-repeat run reuses completed reads, including after an interruption.
+repeat run reuses completed reads, including after an interruption. To update
+an older samples file that lacks the directional prices, rerun the same window.
 
 ## What it does
 
@@ -44,20 +46,24 @@ repeat run reuses completed reads, including after an interruption.
 2. Starting below each chain's finalized head, narrow the search until two
    adjacent headers bracket the target. Check the child's parent hash and
    require `block time <= target < child time`. Ties go to the highest block
-   number. Use Base's millisecond field and the header's whole seconds on
-   Ethereum and Arbitrum. The three clocks describe recorded block times.
+   number. Use Base's millisecond field from Denim onward. Earlier Base
+   headers and the other two chains give whole seconds. The three clocks
+   describe recorded block times.
    They do not establish when a trader could have seen or acted on each state.
    [PF-66](../../docs/protocol-facts.md#pf-66) · [PF-190](../../docs/protocol-facts.md#pf-190)
 
-3. Read each pool and its gas inputs in one Multicall3 at the selected block
-   hash. Use the pool's square-root price and token order to put both sides
-   in USDC per WETH. Let `r` be the higher price divided by the lower price.
-   The raw gap is `r − 1`. The marginal return after fees is
-   `r × (1 − buy fee) × (1 − sell fee) − 1`. Both use exact fractions.
-   A positive return clears the two fees at vanishing size. Count runs of
-   consecutive positive samples in the same buy direction. A change of
-   direction starts a new run.
-   [PF-22](../../docs/protocol-facts.md#pf-22) · [PF-56](../../docs/protocol-facts.md#pf-56) · [PF-187](../../docs/protocol-facts.md#pf-187)
+3. Take `baseFeePerGas` from each selected block header. At that same hash,
+   one Multicall3 reads the pool, quotes and any rollup fee oracles. Convert
+   stored prices to USDC per WETH. The raw gap is the higher stored price
+   divided by the lower one, minus one. [PF-22](../../docs/protocol-facts.md#pf-22) · [PF-56](../../docs/protocol-facts.md#pf-56) · [PF-187](../../docs/protocol-facts.md#pf-187)
+
+   For the marginal return, quote one input atom in each direction and read
+   the ending price. At a tick boundary, a sale can cross an empty range
+   before reaching liquidity. For each route, let `r` be the first liquid sell
+   price divided by the first liquid buy price, both in USDC per WETH. Keep
+   the larger `r × (1 − buy fee) × (1 − sell fee) − 1`. Use exact fractions.
+   Count consecutive positive samples as one run while the buy chain stays
+   the same. [PF-290](../../docs/protocol-facts.md#pf-290)
 
 4. Price a fixed trade separately. Ask for the USDC needed to buy exactly
    0.1 WETH on one chain and the USDC returned by selling exactly 0.1 WETH
@@ -68,65 +74,65 @@ repeat run reuses completed reads, including after an interruption.
 
 5. Budget 150,000 execution gas per leg at its block's base fee, with prior
    token approvals and zero tip. On Base, add the oracle's L1 fee estimate
-   for a 300-byte unsigned transaction and its operator fee. On Arbitrum,
-   allow 240 compressed bytes for posting. Gas use and byte lengths are
+   for a 300-byte unsigned transaction. Add the operator fee from Isthmus
+   onward. On Arbitrum, allow 240 compressed bytes for posting. Gas use and byte lengths are
    scenario inputs. Value each chain's ETH charge at its own WETH/USDC
-   midpoint, rounding each cost up to the next micro-USDC when needed.
+   stored price, rounding each cost up to the next micro-USDC when needed.
    [PF-6](../../docs/protocol-facts.md#pf-6) · [PF-189](../../docs/protocol-facts.md#pf-189) · [PF-191](../../docs/protocol-facts.md#pf-191)
 
-## Observed on November 30, 2026, 05:00–11:00 UTC
+## Observed on November 30, 2026, 11:15–12:15 UTC
 
-All three pools returned prices and both size quotes at all 73 targets,
-five minutes apart. The largest difference between any two selected block
-timestamps was one second. The pool balances below are rounded down to
-whole tokens at the first target.
+All three pools returned both directional prices and both size quotes at
+all 31 targets, two minutes apart. In all 93 pool states, both probes
+returned the stored price. The largest difference between any two selected
+block timestamps was one second. The balances are rounded down to whole
+tokens at the first target.
 
-| Chain | First block at 05:00 | Last block at 11:00 | Largest lag behind target | WETH in pool at 05:00 | USDC in pool at 05:00 |
+| Chain | First block at 11:15 | Last block at 12:15 | Largest lag behind target | WETH in pool at 11:15 | USDC in pool at 11:15 |
 |---|---:|---:|---:|---:|---:|
-| Ethereum | 26525855 | 26527651 | 1 s | 33,301 | 12,309,257 |
-| Base | 64122122 | 64230122 | 0 s | 3,439 | 1,307,356 |
-| Arbitrum One | 528752888 | 528825193 | 0 s | 11,915 | 3,095,240 |
+| Ethereum | 26527726 | 26528025 | 1 s | 33,426 | 11,829,500 |
+| Base | 64234622 | 64252622 | 0 s | 3,519 | 1,183,866 |
+| Arbitrum One | 528828184 | 528840519 | 0 s | 12,054 | 2,860,983 |
 
 The gap columns give minimum, median, 95th percentile and maximum, in
-basis points, over the same 73 targets. The percentiles use nearest rank.
+basis points, over the same 31 targets. The percentiles use nearest rank.
 “Above fees” counts a strictly positive marginal return in either direction.
 
 | Chain pair | Raw gap (bp) | After both swap fees (bp) | Above fees | Same-direction positive runs |
 |---|---|---|---:|---:|
-| Ethereum / Base | 0.032 / 0.978 / 3.297 / 3.639 | −9.965 / −9.021 / −6.704 / −6.362 | 0/73 | 0 |
-| Ethereum / Arbitrum | 0.010 / 1.074 / 3.066 / 5.649 | −9.987 / −8.924 / −6.935 / −4.354 | 0/73 | 0 |
-| Base / Arbitrum | 0.006 / 0.504 / 2.149 / 2.655 | −9.992 / −9.494 / −7.851 / −7.345 | 0/73 | 0 |
+| Ethereum / Base | 0.012 / 1.186 / 4.233 / 4.290 | −9.985 / −8.813 / −5.768 / −5.712 | 0/31 | 0 |
+| Ethereum / Arbitrum | 0.016 / 1.082 / 4.208 / 4.953 | −9.981 / −8.916 / −5.794 / −5.050 | 0/31 | 0 |
+| Base / Arbitrum | 0.091 / 0.462 / 1.503 / 1.536 | −9.906 / −9.536 / −8.496 / −8.463 | 0/31 | 0 |
 
 For 0.1 WETH per leg, the table shows the change in USDC across both chains,
 in the better direction at each target. It assumes zero bridging cost.
 
 | Chain pair | Median after swap fees, before gas | After gas, worst | After gas, median | After gas, best | Positive after gas |
 |---|---:|---:|---:|---:|---:|
-| Ethereum / Base | −0.152001 | −0.224698 | −0.197712 | −0.137768 | 0/73 |
-| Ethereum / Arbitrum | −0.149947 | −0.227156 | −0.202016 | −0.128951 | 0/73 |
-| Base / Arbitrum | −0.160278 | −0.176101 | −0.166562 | −0.129740 | 0/73 |
+| Ethereum / Base | −0.147676 | −0.240066 | −0.204184 | −0.149240 | 0/31 |
+| Ethereum / Arbitrum | −0.149351 | −0.243250 | −0.208203 | −0.141610 | 0/31 |
+| Base / Arbitrum | −0.160016 | −0.171694 | −0.166266 | −0.148802 | 0/31 |
 
-![For 0.1 WETH per leg, every chain pair showed a modeled loss after gas at all 73 targets. The smallest loss was 0.128951 USDC between Ethereum and Arbitrum.](figures/after-gas.svg)
+![For 0.1 WETH per leg, every pair lost money after modeled gas at all 31 targets. The smallest loss was 0.141610 USDC between Ethereum and Arbitrum.](figures/after-gas.svg)
 
 ## Reading the result
 
-The widest gap was also the smallest modeled loss. At 10:50 UTC Ethereum
-priced WETH 5.649 bp above Arbitrum. The raw gap needed to break even
-at vanishing size was about 10.0075 bp. Buying 0.1 WETH
-on Arbitrum at block 528823207 cost 166.171958 USDC. Selling the same size
-on Ethereum at block 26527601 returned 166.098480 USDC. The quotes lost
-0.073478 USDC before gas. The Arbitrum gas allowance added 0.005074 USDC
-and Ethereum added 0.050399 USDC, for a total loss of **0.128951 USDC**.
+The widest gap and smallest modeled loss both occurred at 11:55 UTC.
+Ethereum priced WETH 4.953 bp above Arbitrum. With both fees at 500 ppm,
+the sell price would need to exceed the buy price by about 10.0075 bp
+to break even at vanishing size.
 
-Depth mattered little at this size. Across the window, the largest
-difference between a size quote and its fee-only spot value was under
-0.07 bp on either leg in any pool. Each pool still charged its swap fee.
-Even the widest observed gap fell short before gas.
+Buying 0.1 WETH on Arbitrum at block 528836197 cost 165.642045 USDC.
+Selling it on Ethereum at block 26527925 returned 165.557200 USDC.
+The two quotes lost 0.084845 USDC before gas. Arbitrum added 0.005007 USDC
+in modeled gas and Ethereum added 0.051758 USDC, for a loss of
+**0.141610 USDC**. The quotes include fees, rounding and price impact.
+The table reports their combined result in the better direction.
 
-![The three chain pairs stay below zero after swap fees at all 73 targets. Ethereum and Arbitrum come closest at 10:50 UTC.](figures/gaps.svg)
+![The three pairs stay below zero after both swap fees at all 31 targets. Ethereum and Arbitrum come closest at 11:55 UTC.](figures/gaps.svg)
 
 The chart shows each target separately. There was no positive sampled
-stretch to time. A gap could open and close between the five-minute
+stretch to time. A gap could open and close between the two-minute
 observations. When a run does appear, the script reports the time from
 its first positive sample to its last. A single positive sample has a
 measured span of zero.
@@ -157,12 +163,14 @@ L=lessons/31-gaps-across-chains
 python3 -B -m unittest discover -s "$L" -v
 ```
 
-Run `python3 -B "$L/figures.py"` to regenerate the after-gas figure from the table and the spot-gap figure if the samples are cached.
+The tests need no chain data. They cover time matching, fractional UTC
+offsets, hash-pinned pool quotes in both token orders, tick boundaries,
+fee thresholds, run lengths and gas across Base upgrades. Run
+`python3 -B "$L/figures.py"` to redraw both published figures. The script
+includes the plot values, so this also works without cached samples.
 
-The tests need no chain data. They cover rightmost time matches, timestamp
-ties, Base's subsecond boundary, token order, the exact two-fee break-even
-point, run lengths and gas arithmetic. With the default window already
-cached, replay the original contract replies and verify the figure.
+With the default window cached, replay the original contract replies and
+check the figures against the samples.
 
 ```bash
 python3 -B "$L/gaps.py" --offline
