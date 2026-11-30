@@ -54,22 +54,33 @@ def iso(seconds):
 
 def array(value):
     if isinstance(value, str):
-        value = json.loads(value, parse_float=str)
+        value = json.loads(value, parse_float=Decimal)
     return value if isinstance(value, list) else []
 
 
 def tokens(market):
     field = {"v1": "clobTokenIds", "v2": "positionIds"}.get(market.get("version"))
-    return array(market.get(field))
+    try:
+        ids = array(market.get(field))
+    except ValueError:
+        return []
+    if any(type(token) not in (str, int) or not str(token).strip() for token in ids):
+        return []
+    return ids
 
 
 def backoff(attempt, retry_after):
     delay = 2 ** attempt
-    if retry_after:
-        if retry_after.isdigit():
-            return max(delay, int(retry_after))
+    if not retry_after:
+        return delay
+    try:
+        return max(delay, int(retry_after))
+    except ValueError:
+        pass
+    try:
         return max(delay, parsedate_to_datetime(retry_after).timestamp() - time.time())
-    return delay
+    except (ValueError, TypeError, OverflowError):
+        return delay
 
 
 def download(request):
@@ -93,6 +104,21 @@ def download(request):
         time.sleep(delay)
 
 
+def check_reply(endpoint, body, reply):
+    if isinstance(reply, dict) and "error" in reply:
+        raise ValueError(f"public read failed at {endpoint}: {reply['error']}")
+    if endpoint != POLYGON:
+        return
+    if not isinstance(reply, dict) or reply.get("result") is None:
+        raise ValueError(f"{body['method']} returned no result")
+    if body["method"] == "eth_getBlockByHash":
+        header = reply["result"]
+        if not isinstance(header, dict) or str(header.get("hash")).lower() != body["params"][0]:
+            raise ValueError("Polygon header hash does not match the resolution log")
+        if not re.fullmatch(r"0x[0-9a-fA-F]+", str(header.get("timestamp"))):
+            raise ValueError("Polygon header has no valid timestamp")
+
+
 class Recording:
     def __init__(self, directory, offline):
         self.directory = directory
@@ -101,10 +127,29 @@ class Recording:
 
     def read(self, endpoint, *, query=None, body=None):
         url = endpoint + ("?" + urlencode(query) if query else "")
-        payload = json.dumps(body, sort_keys=True, separators=(",", ":")).encode() if body else None
-        key = hashlib.sha256(url.encode() + b"\n" + (payload or b"")).hexdigest()
-        path = self.directory / f"{endpoint.rsplit('/', 1)[1]}-{key}.json.gz"
-        if not path.exists():
+
+        def request_file(body):
+            payload = json.dumps(body, sort_keys=True, separators=(",", ":")).encode() if body else None
+            key = hashlib.sha256(url.encode() + b"\n" + (payload or b"")).hexdigest()
+            return payload, self.directory / f"{endpoint.rsplit('/', 1)[1]}-{key}.json.gz"
+
+        payload, path = request_file(body)
+        # Older recordings may have sent this batch with integer IDs.
+        if endpoint == HISTORY and body and not path.exists():
+            ids = body["markets"]
+            if any(type(token) is int for token in ids):
+                payload, path = request_file(body | {"markets": list(map(str, ids))})
+        result = None
+        if path.exists():
+            with gzip.open(path, "rt") as saved:
+                result = json.load(saved, parse_float=Decimal)
+            try:
+                check_reply(endpoint, body, result["body"])
+            except ValueError:
+                if self.offline:
+                    raise
+                result = None
+        if result is None:
             if self.offline:
                 raise ValueError(f"incomplete recording, missing {path.name}")
             request = Request(url, data=payload, headers={
@@ -114,15 +159,11 @@ class Recording:
             raw = download(request)
             record = b'{"read_at":' + str(int(time.time())).encode() + b',"body":' + raw + b"}"
             result = json.loads(record, parse_float=Decimal)
-            if isinstance(result["body"], dict) and "error" in result["body"]:
-                raise ValueError(f"public read failed at {endpoint}: {result['body']['error']}")
+            check_reply(endpoint, body, result["body"])
             self.directory.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=self.directory, delete=False) as temp:
                 temp.write(gzip.compress(record, compresslevel=3, mtime=0))
             Path(temp.name).replace(path)
-        else:
-            with gzip.open(path, "rt") as saved:
-                result = json.load(saved, parse_float=Decimal)
         self.read_times.append(result["read_at"])
         return result["body"]
 
@@ -145,7 +186,7 @@ def cohort(source):
             if len(labels) != 2 or not all(isinstance(label, str) and label.strip() for label in labels):
                 continue
             if (condition and labels[0].strip() != labels[1].strip() and len(sides) == 2
-                    and all(sides) and sides[0] != sides[1]):
+                    and str(sides[0]) != str(sides[1])):
                 candidates.setdefault(condition, market)
         cursor = page.get("next_cursor")
         if not cursor:
@@ -163,9 +204,28 @@ def batches(items, size):
         yield items[start:start + size]
 
 
+def log_timestamp(source, log, timestamps):
+    block_hash = (log.get("blockHash") or "").lower()
+    stamp = log.get("blockTimestamp")
+    if stamp is None:
+        if not block_hash:
+            raise ValueError(f"CTF log at block {log['blockNumber']} has neither a timestamp nor a hash")
+        if block_hash in timestamps:
+            return timestamps[block_hash]
+        reply = source.read(POLYGON, body={
+            "jsonrpc": "2.0", "id": 1, "method": "eth_getBlockByHash", "params": [block_hash, False],
+        })
+        stamp = reply["result"]["timestamp"]
+    timestamp = int(stamp, 16)
+    if block_hash:
+        timestamps[block_hash] = timestamp
+    return timestamp
+
+
 def ctf_settlements(source, conditions):
     pending = set(conditions)
     recovered = {}
+    timestamps = {}
     for first in range(FIRST_BLOCK, LAST_BLOCK + 1, 10000):
         if not pending:
             break
@@ -191,7 +251,7 @@ def ctf_settlements(source, conditions):
                 raise ValueError("CTF payout cannot be expressed in millionths")
             recovered[condition] = {
                 "status": "resolved", "payouts": [value * 1_000_000 // total for value in words[3:]],
-                "resolved_at": iso(int(log["blockTimestamp"], 16)), "resolved_block": block,
+                "resolved_at": iso(log_timestamp(source, log, timestamps)), "resolved_block": block,
                 "ctf_log": True,
             }
             pending.remove(condition)
@@ -223,5 +283,5 @@ def observations(source, sample):
         history = result["history"]
         for market in markets:
             yield market, resolutions.get(market["conditionId"]), [
-                history.get(token, []) for token in tokens(market)
+                history.get(str(token), []) for token in tokens(market)
             ]

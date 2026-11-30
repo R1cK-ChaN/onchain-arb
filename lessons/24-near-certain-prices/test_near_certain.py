@@ -1,3 +1,4 @@
+import gzip
 import hashlib
 import json
 import tempfile
@@ -143,6 +144,12 @@ class PositionsTest(unittest.TestCase):
                 study.prepare(market(), resolution() | change)
         self.assertEqual(study.prepare(market(), resolution() | {"was_disputed": None}).dispute, "unknown")
 
+    def test_malformed_fee_schedule_excludes_the_market(self):
+        for schedule in ({"exponent": True, "rate": "0.01", "takerOnly": True}, ["0.01"],
+                         {"exponent": 1, "rate": "unknown", "takerOnly": True}):
+            with self.subTest(schedule=schedule), self.assertRaisesRegex(study.Excluded, "fee schedule"):
+                study.prepare(market() | {"feeSchedule": schedule}, resolution())
+
     def test_fee_rounds_once_at_order_size_and_never_uses_float(self):
         self.assertEqual(study.fee(999999, 50000), 0)
         self.assertEqual(study.fee(989999, 50000), 49500)
@@ -223,15 +230,68 @@ class PublicReadsTest(unittest.TestCase):
         self.assertEqual(recording.backoff(1, "12"), 12)
         self.assertEqual(recording.backoff(3, None), 8)
 
+    def test_integer_token_ids_select_the_same_history_as_strings(self):
+        history = {"11": [point(-10, ".95")], "12": [point(-10, ".05")]}
+        for ids in ([11, 12], ["11", "12"]):
+            details = market() | {"version": "v2", "positionIds": ids}
+            pages = [{"markets": [details]}, {"data": [resolution()]}, {"history": history}]
+            with self.subTest(ids=ids), tempfile.TemporaryDirectory() as directory:
+                store = Path(directory)
+                with patch("recording.download", side_effect=[json.dumps(page).encode() for page in pages]) as fetch:
+                    result = study.run(recording.Recording(store, False))
+                    body = json.loads(fetch.call_args.args[0].data)
+                    self.assertEqual(body["markets"], ["11", "12"])
+                self.assertEqual([(row.side, row.price) for row in result.rows[950000]], [("Home", 950000)])
+                self.assertEqual(study.run(recording.Recording(store, True)), result)
+
+                # Replay the same response under the original recorder's request key.
+                if ids == [11, 12]:
+                    payload = json.dumps(body | {"markets": ids}, sort_keys=True, separators=(",", ":")).encode()
+                    key = hashlib.sha256(recording.HISTORY.encode() + b"\n" + payload).hexdigest()
+                    saved, = store.glob("batch-prices-history-*")
+                    saved.rename(store / f"batch-prices-history-{key}.json.gz")
+                    self.assertEqual(study.run(recording.Recording(store, True)), result)
+
+    def test_cohort_requires_distinct_supported_token_ids(self):
+        for ids in ([11, "11"], [True, "12"], ["  ", 12]):
+            page = {"markets": [market() | {"version": "v2", "positionIds": ids}]}
+            with self.subTest(ids=ids), patch.object(recording.Recording, "read", return_value=page):
+                self.assertEqual(recording.cohort(recording.Recording(None, True)), (0, []))
+
+    def test_null_log_result_can_be_retried_and_empty_logs_replayed(self):
+        body = {"method": "eth_getLogs", "params": [{"fromBlock": "0xa", "toBlock": "0xa"}],
+                "jsonrpc": "2.0", "id": 1}
+        with tempfile.TemporaryDirectory() as directory:
+            online = recording.Recording(Path(directory), False)
+            offline = recording.Recording(Path(directory), True)
+            with patch("recording.download", side_effect=[b'{"result":null}', b'{"result":[]}']) as fetch:
+                with self.assertRaisesRegex(ValueError, "no result"):
+                    online.read(recording.POLYGON, body=body)
+                self.assertEqual(list(Path(directory).iterdir()), [])
+                self.assertEqual(online.read(recording.POLYGON, body=body), {"result": []})
+                self.assertEqual(offline.read(recording.POLYGON, body=body), {"result": []})
+                self.assertEqual(fetch.call_count, 2)
+            path, = Path(directory).iterdir()
+            path.write_bytes(gzip.compress(b'{"read_at":1,"body":{"result":null}}'))
+            with patch("recording.download", return_value=b'{"result":[]}') as fetch:
+                with self.assertRaisesRegex(ValueError, "no result"):
+                    offline.read(recording.POLYGON, body=body)
+                fetch.assert_not_called()
+                self.assertEqual(online.read(recording.POLYGON, body=body), {"result": []})
+                self.assertEqual(offline.read(recording.POLYGON, body=body), {"result": []})
+                fetch.assert_called_once()
+
     def test_rate_limit_is_retried_after_server_delay(self):
         from io import BytesIO
-        response = BytesIO(b'{"history":{}}')
-        response.headers = {}
-        error = HTTPError(recording.HISTORY, 429, "busy", {"Retry-After": "12"}, None)
-        with patch("recording.urlopen", side_effect=[error, response]), patch("recording.time.sleep") as sleep:
-            with patch("sys.stderr"):
+        for header, delay in (("120", 120), ("Thu, 01 Jan 1970 00:02:00 GMT", 120), ("unknown", 1)):
+            response = BytesIO(b'{"history":{}}')
+            response.headers = {}
+            error = HTTPError(recording.HISTORY, 429, "busy", {"Retry-After": header}, None)
+            with (self.subTest(header=header), patch("recording.urlopen", side_effect=[error, response]),
+                  patch("recording.time.sleep") as sleep, patch("recording.time.time", return_value=0),
+                  patch("sys.stderr")):
                 self.assertEqual(recording.download(recording.HISTORY), b'{"history":{}}')
-        self.assertIn(12, [call.args[0] for call in sleep.call_args_list])
+                self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.4, delay, 0.4])
 
     def split_resolution_log(self):
         words = (2, 64, 2, 1, 1)
@@ -268,6 +328,30 @@ class PublicReadsTest(unittest.TestCase):
             log["removed"] = True
             with self.assertRaisesRegex(ValueError, "unexpected CTF"):
                 recording.ctf_settlements(recording.Recording(None, True), ["condition-7"])
+
+    def test_missing_log_timestamp_uses_the_matching_header(self):
+        log = self.split_resolution_log()
+        block_hash = "0x" + "ab" * 32
+        log["blockHash"] = block_hash
+        header = {"number": log["blockNumber"], "hash": block_hash, "timestamp": log.pop("blockTimestamp")}
+        with tempfile.TemporaryDirectory() as directory:
+            def recover(offline):
+                source = recording.Recording(Path(directory), offline)
+                return recording.ctf_settlements(source, ["condition-7"])["condition-7"]
+
+            results = ([log], dict(header, hash="0x" + "cd" * 32), header)
+            replies = [json.dumps({"result": result}).encode() for result in results]
+            with patch("recording.download", side_effect=replies) as fetch:
+                with self.assertRaisesRegex(ValueError, "hash"):
+                    recover(False)
+                row = recover(False)
+                self.assertEqual(row["resolved_at"], recording.iso(END + 7200))
+                self.assertEqual(row["payouts"], [500000, 500000])
+                self.assertEqual(recover(True), row)
+                self.assertEqual(fetch.call_count, 3)
+                request = json.loads(fetch.call_args.args[0].data)
+                self.assertEqual(request["method"], "eth_getBlockByHash")
+                self.assertEqual(request["params"], [block_hash, False])
 
 
 if __name__ == "__main__":

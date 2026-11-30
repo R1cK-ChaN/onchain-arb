@@ -43,10 +43,14 @@ def fee(price, rate):
 def fee_rate(market):
     if market.get("feesEnabled") is False:
         return 0
-    schedule = market.get("feeSchedule") or {}
-    if (market.get("feesEnabled") is True and schedule.get("exponent") == 1
-            and schedule.get("takerOnly") is True and schedule.get("rate") is not None):
-        return micro(schedule["rate"])
+    schedule = market.get("feeSchedule")
+    if market.get("feesEnabled") is True and isinstance(schedule, dict):
+        exponent = schedule.get("exponent")
+        if not isinstance(exponent, bool) and exponent == 1 and schedule.get("takerOnly") is True:
+            try:
+                return micro(str(schedule.get("rate")))
+            except (ValueError, ZeroDivisionError):
+                pass
     raise Excluded("unsupported or missing fee schedule")
 
 

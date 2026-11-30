@@ -16,7 +16,7 @@ python3 lessons/24-near-certain-prices/near_certain.py --record
 python3 lessons/24-near-certain-prices/near_certain.py --replay
 ```
 
-`--record` saves each public response and its read time under the ignored
+`--record` saves each successful public response and its read time under the ignored
 `data/nov24-16-22/` directory beside the script. An interrupted recording resumes
 from that cache. `--replay` reads it offline and reports a missing response
 if it is incomplete. Both commands accept an optional recording name. Use a
@@ -130,8 +130,8 @@ and paying zero would lose at least 99 pUSD, more than the whole gain.
 
 The November 24 window from 17:00 to 23:00 UTC had four zero payouts
 in 304 positions at 0.95 and a mean return of 1.113%. In the 16:00–22:00
-window, seven of 306 paid zero and the mean was 0.142%. Replaying the
-17:00–23:00 responses with both versions of the code gave identical
+window, seven of 306 paid zero and the mean was 0.142%. When holding-time
+rounding was revised, replaying the 17:00–23:00 responses gave identical
 positions. Only the displayed holding time for market 7290731 changed.
 Its 7,299 seconds are exactly 2.0275 hours, displayed as 2.028.
 
@@ -174,3 +174,12 @@ They swap the payouts on a same-second tie and check that the first outcome
 still wins the tie. They also recover a missing API settlement from a Polygon
 log and check the displayed hours on an exact rounding tie. Other tests
 cover a reversal, a split, fee rounding, annualization and offline replay.
+
+The original responses for the November 24, 2026, 16:00–22:00 UTC window
+were unavailable for this audit. All 47 exclusions were due to settlement,
+so no sampled market was excluded for missing price histories. The totals
+do not show whether any two IDs in a market became identical as text, or
+whether a fee exponent was `true` or numeric `1`. The old code would have
+stopped on a nonempty fee schedule list for a fee-enabled market, a null
+Polygon log result, or a matching log without a timestamp. The recorder
+did not save HTTP error headers, so earlier retry delays cannot be checked.
