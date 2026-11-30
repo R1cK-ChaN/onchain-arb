@@ -61,6 +61,8 @@ reprices the same receipt at 909,060,790 wei per gas (PF-6, PF-113).
 | Takes the packed quote | 98 | 145,195 | −166 | 7,779 | −0.000000015090409114 | −0.000000150904091140 |
 | Executes the packed quote in assembly | 98 | 142,814 | 2,381 | 10,160 | 0.000000216447374099 | 0.000002164473740990 |
 
+![On the fork of block 26,499,325, supplying the ABI quote saved 5,907 gas, the largest single reduction. Packing the quote in Solidity added 166 gas, and executing it in assembly then saved 2,381 gas.](figures/gas-saved-by-step.svg)
+
 Assembly saved 6.64% against the baseline. At this block's base fee the
 gross trading gain had to clear 0.000013906266528946 WETH for the baseline
 and 0.000012982660766306 WETH for assembly. The difference was
@@ -142,6 +144,8 @@ gap was created locally. Lesson 3 used another input size and measured
 boundary.
 
 ## Offline checks
+
+From the lesson directory, run `python3 figures.py` to regenerate the figure.
 
 The unit tests use Python's standard library. Once the two commands under
 **Run it** have filled the lesson cache and solc is installed, the remaining

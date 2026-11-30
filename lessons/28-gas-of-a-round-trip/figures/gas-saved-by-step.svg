@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="318" viewBox="0 0 360 318"
+    role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
+  <title id="title">What each change saved</title>
+  <desc id="desc">Each bar compares receipt gas with the preceding version. Supplying the quote saved the most. Packing it in Solidity added gas.</desc>
+  <style>
+    :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
+  </style>
+  <text x="12" y="25" font-size="21" font-weight="bold">What each change saved</text>
+  <text x="12" y="49">1 WETH round trip · fork of block 26,499,325</text>
+  <text x="12" y="83">Hold WETH in the contract</text>
+  <text x="348" y="83" text-anchor="end" font-weight="bold">+2,038</text>
+  <rect x="68.00" y="89" width="88.61" height="11" fill="#168579"/>
+  <path d="M68 86v17" stroke="currentColor"/>
+  <text x="12" y="127">Supply the quote in ABI calldata</text>
+  <text x="348" y="127" text-anchor="end" font-weight="bold">+5,907</text>
+  <rect x="68.00" y="133" width="256.83" height="11" fill="#168579"/>
+  <path d="M68 130v17" stroke="currentColor"/>
+  <text x="12" y="171">Pack the quote in Solidity</text>
+  <text x="348" y="171" text-anchor="end" font-weight="bold">-166</text>
+  <rect x="60.78" y="177" width="7.22" height="11" fill="#b46a37"/>
+  <path d="M68 174v17" stroke="currentColor"/>
+  <text x="12" y="215">Execute the packed quote in assembly</text>
+  <text x="348" y="215" text-anchor="end" font-weight="bold">+2,381</text>
+  <rect x="68.00" y="221" width="103.52" height="11" fill="#168579"/>
+  <path d="M68 218v17" stroke="currentColor"/>
+  <path d="M24.52 242H328.87" stroke="currentColor"/>
+  <path d="M24.52 242v5" stroke="currentColor"/>
+  <text x="24.52" y="264" text-anchor="middle">-1,000</text>
+  <path d="M68.00 242v5" stroke="currentColor"/>
+  <text x="68.00" y="264" text-anchor="middle">0</text>
+  <path d="M198.43 242v5" stroke="currentColor"/>
+  <text x="198.43" y="264" text-anchor="middle">3,000</text>
+  <path d="M328.87 242v5" stroke="currentColor"/>
+  <text x="328.87" y="264" text-anchor="middle">6,000</text>
+  <text x="180" y="283" text-anchor="middle">Gas saved vs. preceding version</text>
+  <text x="12" y="309">Receipt gas fell from 152,974 to 142,814</text>
+</svg>

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="317" viewBox="0 0 360 317"
+    role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
+  <title id="title">Aave used the most gas</title>
+  <desc id="desc">The self-funded route used the least gas, followed by the Uniswap V2 flash swap, Balancer V2 Vault and Aave V3 Core. Only Aave charged an extra lender fee.</desc>
+  <style>
+    :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
+  </style>
+  <text x="12" y="26" font-size="21" font-weight="bold">Aave used the most gas</text>
+  <text x="12" y="49">Same round trip on a fork of block 26527187</text>
+  <text x="12" y="79" font-weight="bold">Funding source</text>
+  <path d="M140 87V220H308" fill="none" stroke="currentColor"/>
+  <text x="12" y="106">Own WETH</text>
+  <rect x="140" y="96" width="76.08" height="10" fill="#168579"/>
+  <text x="222.08" y="106">135,849</text>
+  <text x="12" y="132">Uniswap V2</text>
+  <text x="12" y="148">flash swap</text>
+  <rect x="140" y="130" width="91.02" height="10" fill="#168579"/>
+  <text x="237.02" y="140">162,544</text>
+  <text x="12" y="174">Balancer V2 Vault</text>
+  <rect x="140" y="164" width="107.60" height="10" fill="#168579"/>
+  <text x="253.60" y="174">192,151</text>
+  <text x="12" y="208">Aave V3 Core</text>
+  <rect x="140" y="198" width="149.15" height="10" fill="#168579"/>
+  <text x="295.15" y="208">266,341</text>
+  <path d="M140 220v5" stroke="currentColor"/>
+  <text x="140" y="242" text-anchor="middle">0</text>
+  <path d="M196 220v5" stroke="currentColor"/>
+  <text x="196" y="242" text-anchor="middle">100k</text>
+  <path d="M252 220v5" stroke="currentColor"/>
+  <text x="252" y="242" text-anchor="middle">200k</text>
+  <path d="M308 220v5" stroke="currentColor"/>
+  <text x="308" y="242" text-anchor="middle">300k</text>
+  <text x="224" y="264" text-anchor="middle">Gas per round trip</text>
+  <text x="12" y="289">Only Aave charged an extra lender fee of</text>
+  <text x="12" y="309">0.002205851964688411 WETH.</text>
+</svg>

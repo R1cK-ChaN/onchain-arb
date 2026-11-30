@@ -64,6 +64,8 @@ SushiSwap returned 4.732389126040677427 WETH. Aave's Pool reported a
 | Aave V3 Core | 0.002205851964688411 | 0.318479344699168205 | 266,341 |
 | Balancer V2 Vault | 0 | 0.320685196663856616 | 192,151 |
 
+![On the fork of block 26527187, using the trader's own WETH took the least gas (135,849). Aave V3 Core took the most (266,341) and was the only route with an extra lender fee.](figures/funding-costs.svg)
+
 Both swap fees are already in the outputs. Uniswap is also the lender in
 the flash-swap row. It receives exactly the same WETH for the same USDC as
 in the self-funded row. The first swap's 0.3% fee amounts to about
@@ -127,3 +129,5 @@ From the lesson directory, with Solidity 0.8.30 already installed:
 The pure test replays the smaller sale from the recorded reserves and
 checks which lender fee the gain covers. The four funding trials and the
 three repayment failures use the fork.
+
+Run `python3 figures.py` from this directory to regenerate the figure.

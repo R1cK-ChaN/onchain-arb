@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="304" viewBox="0 0 360 304"
+    role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
+  <title id="title">Who gets the round-trip profit?</title>
+  <desc id="desc">Only the first searcher earns a profit. Its bid determines the share paid directly to the fee recipient, in addition to priority fees.</desc>
+  <style>
+    :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
+    .paid { fill: #168579; }
+    .kept { fill: none; stroke: #6e7f91; stroke-width: 1.5; }
+  </style>
+  <text x="12" y="26" font-size="21" font-weight="bold">Who gets the round-trip profit?</text>
+  <text x="12" y="49">Three orderings of local block 26,499,332</text>
+  <rect x="12" y="68" width="16" height="11" class="paid"/>
+  <text x="35" y="79">Direct payment (ETH)</text>
+  <rect x="204" y="68" width="16" height="11" class="kept"/>
+  <text x="227" y="79">Kept (WETH)</text>
+  <text x="16" y="105">Bob 0%, then Alice 25%</text>
+  <rect x="16" y="111" width="0.00" height="13" class="paid"/>
+  <rect x="16.00" y="111" width="328.00" height="13" class="kept"/>
+  <text x="16" y="152">Alice 25%, then Bob 75%</text>
+  <rect x="16" y="158" width="82.00" height="13" class="paid"/>
+  <rect x="98.00" y="158" width="246.00" height="13" class="kept"/>
+  <text x="16" y="199">Bob 75%, then Alice 25%</text>
+  <rect x="16" y="205" width="246.00" height="13" class="paid"/>
+  <rect x="262.00" y="205" width="82.00" height="13" class="kept"/>
+  <path d="M16 231h328" stroke="currentColor"/>
+  <path d="M16 231v5" stroke="currentColor"/>
+  <text x="16" y="253" text-anchor="middle">0</text>
+  <path d="M98 231v5" stroke="currentColor"/>
+  <text x="98" y="253" text-anchor="middle">25</text>
+  <path d="M180 231v5" stroke="currentColor"/>
+  <text x="180" y="253" text-anchor="middle">50</text>
+  <path d="M262 231v5" stroke="currentColor"/>
+  <text x="262" y="253" text-anchor="middle">75</text>
+  <path d="M344 231v5" stroke="currentColor"/>
+  <text x="344" y="253" text-anchor="middle">100</text>
+  <text x="180" y="276" text-anchor="middle">Share of gross profit before gas (%)</text>
+  <text x="180" y="297" text-anchor="middle">Gross profit 0.325845573456188517 WETH</text>
+</svg>

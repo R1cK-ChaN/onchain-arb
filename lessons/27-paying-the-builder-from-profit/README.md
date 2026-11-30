@@ -77,6 +77,8 @@ gas, with a 1 gwei base fee. All amounts in the table are in wei.
 | Alice 25%, then Bob 75% | 244,384,180,092,141,388 | 81,793,081,364,047,129 | 331,688,000,000,000 | 81,461,393,364,047,129 |
 | Bob 75%, then Alice 25% | 81,461,393,364,047,130 | 244,715,868,092,141,387 | 331,688,000,000,000 | 244,384,180,092,141,387 |
 
+![In three versions of local block 26499332, only the first searcher earned the profit. Bob's 0% bid paid the fee recipient nothing directly. Alice's 25% bid paid about a quarter of the profit, and Bob's 75% bid paid about three quarters.](figures/profit-split.svg)
+
 At the 75% bid, a floor of **81,461,393,364,047,130 WETH wei** succeeded.
 Raising it by one wei reverted the trade and left the fee recipient's
 balance unchanged.
@@ -135,3 +137,5 @@ public RPC connection:
 ```bash
 python3 lessons/27-paying-the-builder-from-profit/measure.py --offline
 ```
+
+Regenerate the figure with `python3 lessons/27-paying-the-builder-from-profit/figures.py`.
