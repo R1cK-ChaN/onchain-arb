@@ -88,19 +88,23 @@ has no field listing internal ETH transfers.
 
 ### PF-7
 
-A V2 pair's `swap(amount0Out, amount1Out, to, data)` pays out first and then
-looks at its own token balances. Whatever its balance of a token exceeds the
-stored reserve by is that token's input, so the input must already have been
-transferred to the pair, or be transferred during the callback that `swap`
-makes to `to` when `data` is not empty. The call reverts unless some input
-arrived and the product of the balances, each reduced by 0.3% of its input,
-is at least the product of the old reserves. Anyone may call `swap`.
+Anyone may call a V2 pair's `swap(amount0Out, amount1Out, to, data)`. The
+pair sends the requested outputs, calls `to` if `data` is nonempty, then
+reads its balances. For each token it computes
+`amountIn = max(balance - (oldReserve - amountOut), 0)`. On a side with
+zero output, any balance above the old reserve counts as input. Input can
+be transferred before the call or during the callback.
+
+At least one input must be positive. For each token the pair computes
+`adjusted = 1000 * balance - 3 * amountIn`. The call reverts if the
+product of the two adjusted balances is less than
+`1000 * 1000 * oldReserve0 * oldReserve1`.
 
 - **Source:** [UniswapV2Pair.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol)
-  (`swap`, the `INSUFFICIENT_INPUT_AMOUNT` and `K` checks); swaps made this
-  way against both pairs in PF-3 on a local fork of block 26499325 succeeded
-  with the output of PF-4.
-- **Checked:** 2026-11-26
+  (`swap`). The input calculation now accounts for output paid in the same
+  token. On a local fork of block 26499325, swaps against both pairs in PF-3
+  succeeded with the output of PF-4.
+- **Checked:** 2026-11-30
 
 ### PF-8
 
@@ -206,32 +210,39 @@ block in a single request.
 
 A V2 pair sends tokens with a low-level call to the token's
 `transfer(to, amount)` and reverts with `UniswapV2: TRANSFER_FAILED` if that
-call reverts or returns `false`; the token's own revert message is not passed
-on. In `swap`, a zero output reverts with
-`UniswapV2: INSUFFICIENT_OUTPUT_AMOUNT`, an input of zero (PF-7) with
-`UniswapV2: INSUFFICIENT_INPUT_AMOUNT`, and a failed balance check with
-`UniswapV2: K`. Storing a balance above 2^112 - 1 reverts with
-`UniswapV2: OVERFLOW`. The pair never asks the token how much actually moved:
-it reads its own balances afterwards (PF-7).
+call reverts or returns `false`. The pair discards the token's revert
+reason. In `swap`, the pair reverts with `UniswapV2: INSUFFICIENT_OUTPUT_AMOUNT`
+if both requested outputs are zero. It reverts with
+`UniswapV2: INSUFFICIENT_INPUT_AMOUNT` if both inputs computed from its
+balances are zero (PF-7). If the fee-adjusted product falls below the
+required value in PF-7, the error is `UniswapV2: K`. Storing a balance
+above 2^112 - 1 reverts with `UniswapV2: OVERFLOW`.
 
 - **Source:** [UniswapV2Pair.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol)
-  (`_safeTransfer`, `_update`, `swap`). `TRANSFER_FAILED`, `OVERFLOW` and
-  `INSUFFICIENT_OUTPUT_AMOUNT` were each seen on a local fork of block
-  26499575 in lesson 10; the other two were not.
-- **Checked:** 2026-11-26
+  (`_safeTransfer`, `_update`, `swap`). On a local fork of block 26499575,
+  lesson 10 saw three of these errors (`TRANSFER_FAILED`, `OVERFLOW` and
+  `INSUFFICIENT_OUTPUT_AMOUNT`). Each zero-amount error requires zero on
+  both sides of the pair.
+- **Checked:** 2026-11-30
 
 ### PF-24
 
-A V2 factory sorts the two token addresses when it creates a pair: `token0`
-is the lower address and `token1` the higher. The pair of two tokens
-therefore has the same `token0` on Uniswap V2 and on SushiSwap.
+The Uniswap V2 and SushiSwap V2 factories sort the two token addresses
+when creating a pair. The lower address is `token0` and the higher is
+`token1`, so the same two tokens have the same order on both venues.
 
-- **Source:** [UniswapV2Factory.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Factory.sol)
-  (`createPair`). Lesson 11 orients 6,778 pools by this rule at block
-  26503367, and for all 41 cycles it saved, the swap formula evaluated on a
-  local fork with `token0()` read from each pair gave the same number. That
-  the SushiSwap factory is the same code was not checked.
-- **Checked:** 2026-11-27
+At block 26503367, lesson 11 read `token0()` and `token1()` from all
+4,843 SushiSwap pools. For the 1,935 Uniswap pools it took the token order
+from its `getPair` query. It used the SushiSwap order for matching pairs
+and sorted the addresses for additional WETH pairs.
+
+- **Source:** `createPair` in the [Uniswap factory](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Factory.sol)
+  and the [SushiSwap factory](https://github.com/sushiswap/v2-core/blob/master/contracts/UniswapV2Factory.sol).
+  The search covered 6,778 pools, but [lesson 11's fork comparison](../lessons/11-three-hop-cycles/README.md)
+  checked quotes only for the 41 saved routes. At the same block it read
+  `token0()` and reserves at each hop. All 41 quotes matched the search at
+  the saved inputs.
+- **Checked:** 2026-11-30
 
 ### PF-25
 
@@ -457,41 +468,44 @@ not accepting orders is left out of the response.
 
 ### PF-15
 
-The NO book of a market is its YES book seen from the other side: a YES bid
-at `p` for `n` shares appears as a NO ask at `1 - p` for `n` shares, and a YES
-ask at `p` as a NO bid at `1 - p`. There is one set of resting orders, not
-two. It follows that the best YES ask plus the best NO ask equals 1 plus the
-YES spread, and the best YES bid plus the best NO bid equals 1 minus it.
+On 2026-11-26 from 12:28:44 to 12:38:43 UTC, lesson 7 compared 12,227
+pairs of YES and NO books across 50 markets. Each pair had matching
+timestamps and nonempty bids and asks. In every pair, the best NO ask was
+`1 - best YES bid` and the best NO bid was `1 - best YES ask`. The two best
+asks therefore summed to 1 plus the YES spread, and the two best bids to
+1 minus it.
+Sizes matched at every mirrored price in 12,218 pairs. Each of the other
+nine differed in size at one price.
 
-- **Source:** observation by lesson 7 on 2026-11-26, comparing every price
-  level of both books. 12:18:05 to 12:19:04 UTC, 20 markets: 443 of 443 pairs
-  equal. 12:28:44 to 12:38:43 UTC, 50 markets: 12,218 of 12,227 pairs equal;
-  in the other nine, one level showed a different size in the two views and
-  the prices agreed. The cause of those nine was not established. The two
-  sums equalled 1 plus and minus the YES spread in all 12,227. The
-  documentation does not state the mirror; it is what the matching rule in
-  PF-13 implies.
-- **Checked:** 2026-11-26
+- **Source:** [Lesson 7](../lessons/07-yes-no-sum/README.md) reports the
+  50-market window. Its earlier 20-market run from 12:18:05 to 12:19:04 UTC
+  that day recorded matching sizes in all 443 pairs. [Lesson 20](../lessons/20-mirror-exceptions/README.md)
+  found a size difference at one price in 11 of 31,849 comparable pairs on
+  2026-11-30 from 09:12 to 09:42 UTC. These size differences correct the
+  earlier claim that complementary orders (PF-13) always appear with equal
+  depth.
+- **Checked:** 2026-11-30
 
 ### PF-16
 
-A taker pays a fee of `C * rate * p * (1 - p)` pUSD, where `C` is the number
-of shares and `p` the price. Makers pay nothing. `rate` is set per market
-(`feeSchedule.rate`; between 0 and 0.05 in the published table, by category)
-and the fee is kept to 5 decimal places, with anything smaller than
-0.00001 pUSD charged as zero. `feeSchedule.exponent` is described as an
-exponent applied to the price component; the published formula has none, and
-every fee schedule observed in lesson 7 on 2026-11-26 had `exponent` 1.
-When `feesEnabled` is false, the fee is zero. When it is true, a missing
-schedule or rate leaves the fee unknown.
+Polymarket calculates the taker fee in USDC as `C * rate * p * (1 - p)`,
+where `C` is the number of shares and `p` is their price. Makers pay no
+trading fee. The published category rates range from 0 to 0.05. Each
+market's `feeSchedule.rate` gives its rate and `feeSchedule.exponent` gives
+the exponent on the price component; every fee schedule observed in lesson 7
+on 2026-11-26 had `exponent` 1. When `feesEnabled` is false, the fee is
+zero. When it is true, a missing schedule or rate leaves the fee unknown.
+
+Fees are rounded to five decimal places. The minimum charge is 0.00001
+USDC and a fee below that is zero. Above the minimum, the documentation
+does not specify a rounding direction.
 
 - **Source:** [Fees](https://docs.polymarket.com/trading/fees.md),
   [Market Details](https://docs.polymarket.com/market-data/market-details.md#trading-fees).
-  The documentation gives the precision and the minimum fee. It leaves the
-  rounding direction above that minimum unspecified. Lesson 7 rounds down
-  for its estimates. This convention has not been checked against a settled
-  trade.
-- **Checked:** 2026-11-30 (clarified disabled fees and missing fee parameters).
+  The fee unit is USDC, as the source states; an earlier version of this
+  entry said pUSD. Rounding down above the minimum is an assumption of
+  lessons 7 and 8 that has not been checked against a settled trade.
+- **Checked:** 2026-11-30
 
 ### PF-17
 
