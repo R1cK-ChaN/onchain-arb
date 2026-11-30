@@ -37,5 +37,9 @@ jobs:
           install -Dm755 "$compiler" "$HOME/.local/share/svm/0.8.30/solc-0.8.30"
       - name: Run checks without network access
         run: |
-          sudo unshare --net -- sudo -Hu "$(id -un)" \
-            env "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" make check
+          # A new network namespace has no route out, and its loopback starts
+          # down. Bring loopback up so tests can reach servers they start
+          # themselves; nothing outside the runner is reachable.
+          sudo unshare --net -- sh -c \
+            'ip link set lo up && exec sudo -Hu "$1" env "PATH=$2" "LD_LIBRARY_PATH=$3" make check' \
+            sh "$(id -un)" "$PATH" "${LD_LIBRARY_PATH:-}"
