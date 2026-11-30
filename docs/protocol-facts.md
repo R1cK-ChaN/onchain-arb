@@ -576,6 +576,33 @@ time 1606824023 and 12 seconds per slot.
   matched all 65 candidate-bearing execution hashes on blocks 26526888..26527187.
 - **Checked:** 2026-11-30
 
+### PF-125
+
+A successful Uniswap V2 swap emits one `Sync` (PF-5) followed by one
+`Swap`. The four data words of `Swap`, in order, are `amount0In`,
+`amount1In`, `amount0Out` and `amount1Out`. Each token's net flow into the
+pair is its input minus its output. A flash swap can repay the same token
+it withdrew, leaving the other reserve unchanged. The `Swap` topic is
+`0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822`.
+
+- **Source:** [UniswapV2Pair.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol)
+  (`Swap`, `_update`, `swap`) and [Uniswap's single-token flash swap example](https://developers.uniswap.org/docs/protocols/v2/guides/flash-swaps#single-token).
+  The topic was computed from the event signature.
+- **Checked:** 2026-11-30
+
+### PF-126
+
+When liquidity is added or removed, the Uniswap V2 pair's `_mintFee` reads
+`feeTo` from the factory. If both `feeTo` and the saved reserve product
+`kLast` are nonzero, the pair compares the square roots of the current and
+saved reserve products. Sufficient growth mints LP tokens to `feeTo` and
+reduces existing LPs' share of the pool. Allocating the pool's trading fees
+(PF-4) to LPs requires accounting for those new tokens.
+
+- **Source:** [UniswapV2Pair.sol](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol)
+  (`_mintFee`, `mint`, `burn`).
+- **Checked:** 2026-11-30
+
 ## Polymarket
 
 These entries are about Polymarket, whose order book is kept off-chain by an
@@ -724,18 +751,17 @@ none of the 12 was `active`. All 395 markets that were neither `active` nor
 
 Binance serves spot candlesticks without an account at
 `GET /api/v3/klines`, with `symbol`, `interval` (the shortest is `1s`),
-`startTime` in milliseconds and `limit`. Klines are identified by their open
+`startTime`, `endTime` (both in milliseconds) and `limit`. Klines are identified by their open
 time. The host `data-api.binance.vision` serves public market data only. In
-each returned row, element 0 is the open time in milliseconds and element 4
-is the close price as a decimal string. A second without trades still has a
-row.
+each returned row, element 0 is the open time in milliseconds, element 4
+is the close price as a decimal string and element 6 is the close time in
+milliseconds. A second without trades still has a row.
 
-- **Source:** [Binance spot REST API, market data endpoints](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md)
-  for the endpoint, parameters and host. The row layout and the rows for
-  seconds without trades were observed on ETHUSDC on 2026-11-26 (1,000
-  consecutive seconds, no gaps, 495 with zero volume) and not compared with
-  the documentation's response example.
-- **Checked:** 2026-11-26
+- **Source:** [Binance spot REST API](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#klinecandlestick-data)
+  for the endpoint, parameters, host and row layout. The ETHUSDC sample on
+  2026-11-26 covered 1,000 consecutive seconds with no gaps and included
+  495 rows with zero volume.
+- **Checked:** 2026-11-30 (added the end-time parameter and the close-time field).
 
 ### PF-38
 
