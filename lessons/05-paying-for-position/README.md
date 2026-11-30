@@ -1,38 +1,38 @@
 # Lesson 5: paying for a place in the block
 
-Lessons 3 and 4 showed why transaction order matters to an arbitrage trade.
-Here we ask two questions. How much of a fee recipient's balance change can
-we explain from receipts? How often do transactions with no priority fee
-appear near the start of a block?
+In Ethereum blocks 26527910..26527999, 33.7% of transactions in the first
+three positions paid no priority fee, compared with 3.1% in later positions.
+Across these 90 blocks, receipts show that fee recipients earned 1.0797 ETH
+in priority fees.
+Another 2.3984 ETH of net inflow remained after accounting for withdrawals
+and the fees and transfers paid by the fee recipients themselves.
 
 ## Run it
 
-```bash
-python3 lessons/05-paying-for-position/payments.py --blocks 16
-```
-
-This reads 16 blocks from the free Ethereum endpoint at
-`ethereum-rpc.publicnode.com`. The window ends two blocks below the head
-read at startup. Omitting `--blocks` uses the default of 60. To repeat the
-window reported below, name its last block.
+From the repository root, run the report for the published window.
 
 ```bash
-python3 lessons/05-paying-for-position/payments.py --blocks 16 --to-block 26527309
+RPC_URL=https://rpc.mevblocker.io python3 lessons/05-paying-for-position/payments.py --blocks 90 --to-block 26527999
 ```
 
-The script saves blocks, receipts and balances in the lesson's ignored
-`data/` directory. A cached window replays offline. For an uncached window,
-the endpoint must still serve the requested state.
-On 2026-11-30, PublicNode returned HTTP 403 for a historical balance read
-in the reported window. The replay used PublicNode blocks and receipts
-and balances from `rpc.mevblocker.io` at the same block hashes.
+The script saves blocks, whole-block receipts and balances in
+`data/blocks-26527910-26527999.json.gz` inside this lesson. Git ignores
+the cache. A fresh run needs a free endpoint that still serves the historical
+state. Once the cache exists, the same command runs offline.
+
+For the measurement on 2026-11-30, `ethereum-rpc.publicnode.com` supplied
+the blocks and receipts. Its `finalized` block already exceeded the end of
+the window. PublicNode returned HTTP 403 for the opening balance of block
+26527910. We read all opening and closing balances from `rpc.mevblocker.io`
+at the block hashes supplied by PublicNode.
 
 ## What it does
 
 For each block, read the fee recipient's balance at its parent and at the
 block itself. Multicall3 batches balance reads that share a block hash
-(PF-22). The receipts give the priority fees (PF-6), and the block lists
-withdrawals to the recipient (PF-10). All terms are in integer wei.
+(PF-22). One call to `eth_getBlockReceipts` per block supplies the receipts
+for computing priority fees (PF-6). The block lists withdrawals to the
+recipient (PF-10). All terms are in integer wei.
 The script rejects a block if the receipts' gas use does not add up to the
 header's `gasUsed`, or if any effective gas price is below the block's base fee.
 
@@ -58,57 +58,66 @@ Count zero priority fees in each group and compare the priority fee per gas
 of each pair of neighbours. Protocol sources are in the
 [fact registry](../../docs/protocol-facts.md).
 
-## Observed on blocks 26527294..26527309
+## Observed on blocks 26527910..26527999
 
-The 16 consecutive blocks contained 4,325 transactions. Percentages use
-the unrounded amounts or counts for this window.
+The 90 consecutive finalized blocks contained 27,784 transactions, from
+11:51:59 to 12:09:47 UTC on 2026-11-30. ETH amounts are rounded to four
+decimal places. Percentages use the original wei amounts or counts.
 
-| Across the 16 blocks | ETH |
+| Across the 90 blocks | ETH |
 |---|---:|
-| Execution and blob base fees burned | 0.1010 |
-| Priority fees | 0.1462 |
-| Adjusted balance residual | 0.0807 |
-| Priority fees + residual | 0.2269 |
-| Value sent by recipients to other addresses in their own transactions | 0.1185 |
+| Execution and blob base fees burned | 0.6302 |
+| Priority fees | 1.0797 |
+| Adjusted balance residual | 2.3984 |
+| Priority fees + residual | 3.4781 |
+| Value sent by recipients to other addresses in their own transactions | 1.7856 |
 
-- The 40 blob transactions accounted for 172,387,468,050,432 wei in blob
-  fees. None was signed by its block's fee recipient, so including the blob
-  fees increased the burn total and left the residual unchanged in this
-  window.
-- The residual was positive in 11 blocks, exactly zero in 5 and negative
-  in 0. It was 35.6% of priority fees plus residual across the window.
-- Recipients sent ETH to other addresses in 11 of the 16 blocks. This value
-  was 52.2% of priority fees plus residual. One destination,
-  `0xfeeeeee44046c3f61a8cc081e0918ef0de0a7ffc`, received 0.1171 ETH,
-  or 98.8% of the 0.1185 ETH sent.
+- The 229 blob transactions burned 1,168,649,047,506,944 wei in blob fees.
+  None was signed by its block's fee recipient. These fees enter the burn
+  total. They add nothing to the recipients' own fees in this window.
+- The residual was positive in 83 blocks, zero in 7 and negative in 0.
+  It accounted for 69.0% of priority fees plus residual across the window.
+- Recipients sent ETH to other addresses in 83 of the 90 blocks. This value
+  was 51.3% of priority fees plus residual. The largest destination,
+  `0xfeeeeee44046c3f61a8cc081e0918ef0de0a7ffc`, received 1.6004 ETH,
+  or 89.6% of the 1.7856 ETH sent.
 - The most frequent fee recipient, `0x4838b106fce9647bdf1e7877bf73ce8b0bad5f97`,
-  appeared in 6 of 16 blocks. Block 26527296, the first of those six, had
-  the self-declared `extraData` text `Titan (titanbuilder.xyz)`.
+  appeared in 54 of the 90 blocks. Its first block, 26527910, had the
+  self-declared `extraData` text `Titan (titanbuilder.xyz)`.
 
-| Position in each of the 16 blocks | Zero priority fee | All transactions | Share |
+| Position in each of the 90 blocks | Zero priority fee | All transactions | Share |
 |---|---:|---:|---:|
-| First three | 10 | 48 | 20.8% |
-| All later positions | 113 | 4,277 | 2.6% |
+| First three | 91 | 270 | 33.7% |
+| All later positions | 842 | 27,514 | 3.1% |
 
-Seven sender addresses accounted for the 10 zero-tip transactions in the
-first three positions. One sent three, another sent two and five sent one
-each. In 3,482 of 4,309 adjacent pairs (80.8%), the earlier transaction
-paid at least as much priority fee per gas as the later one.
+The 91 zero-tip transactions in the first three positions came from 17
+sender addresses. The three most frequent sent 25, 24 and 21 of them.
+In 22,206 of 27,694 adjacent pairs (80.2%), the earlier transaction paid
+at least as much priority fee per gas as the later one.
 
-![In blocks 26527294–26527309, the adjusted balance residual was 35.6% of priority fees plus residual. Zero priority fees occurred in 20.8% of the first three positions and 2.6% of later positions.](figures/payments-and-position.svg)
+![In blocks 26527910–26527999, the adjusted balance residual was 69.0% of priority fees plus residual. Zero priority fees occurred in 33.7% of the first three positions and 3.1% of later positions.](figures/payments-and-position.svg)
 
 ## Reading the result
 
-Across blocks 26527294..26527309, fee recipients' balances rose by a total
-of 0.1082 ETH. Subtracting 0.1462 ETH in priority fees leaves −0.0380 ETH.
-The recipients received no withdrawals. Adding back 0.0002 ETH in fees
-they paid and 0.1185 ETH they sent gives an adjusted residual of 0.0807 ETH.
+Across blocks 26527910..26527999, subtracting priority fees from the fee
+recipients' balance changes leaves 0.6115 ETH. That difference already
+reflects ETH the recipients spent. Adding back their own fees and outgoing
+value gives an adjusted residual of 2.3984 ETH. The full calculation in wei
+shows where the difference comes from.
 
-In those 16 blocks, zero-tip transactions appeared more often near the start,
-and some later transactions paid a higher tip per gas than their neighbour
-immediately before them. Sorting by descending tip per gas would produce a
-different order. Neither the balance calculation nor the ordering identifies
-a buyer or the price of a position.
+| Across the 90 blocks | Wei |
+|---|---:|
+| Closing balances minus opening balances | 1,691,281,075,394,597,161 |
+| Subtract priority fees | −1,079,743,694,734,015,683 |
+| Subtract withdrawals to the recipients | 0 |
+| Add fees paid by the recipients | 1,197,481,050,077,939 |
+| Add value sent to other addresses | 1,785,625,027,757,059,582 |
+| Adjusted balance residual | 2,398,359,889,467,718,999 |
+
+In these 90 blocks, zero-tip transactions were more common in the first
+three positions. Most neighbouring pairs were already in descending tip
+order or tied. Sorting by tip per gas would reverse each pair in which
+the later transaction paid a higher tip per gas.
 
 A direct transfer to `block.coinbase` is one way a Flashbots bundle can pay
 for inclusion (PF-12). If a disallowed revert prevents inclusion, the
@@ -116,35 +125,69 @@ excluded bundle incurs no on-chain gas charge. A bundle may allow a named
 transaction to revert. If included, that transaction still pays for gas
 used (PF-6, PF-12).
 
-The previous report for blocks 26499312..26499401 put the largest recipient
-at 57 of 90 blocks and outgoing value at 78.9% of priority fees plus the
-old remainder. In blocks 26527294..26527309 the largest recipient appeared
-in 6 of 16, and the outgoing ratio was 52.2%. The old window was not
-replayed, so the difference cannot be attributed to the accounting fix.
-
 ## What this lesson cannot tell
 
-- Balances and receipts do not link the residual to a particular transaction
-  or show the gross internal transfers. We did not read execution traces.
-- The block's `miner` gives the fee recipient, and `extraData` can contain
-  a self-declared label (PF-82). These fields do not identify who built the
-  block or whether a validator built it locally (PF-11). Sender
-  counts do not establish an arrangement with a builder. We did not check
-  relay records, destination code or address ownership.
-- Outgoing value can come from an opening balance. These 16 blocks do not
-  establish a builder's earnings or the usual price of a position.
+- In blocks 26527910..26527999, balance snapshots give a net flow for each
+  recipient. Tracing the internal transfers behind that flow would require
+  execution traces. We did not read them.
+- A block's `miner` gives the fee recipient and `extraData` can contain a
+  self-declared label (PF-82). Address counts and labels cannot identify
+  the builder or show whether a validator built locally (PF-11). We did not
+  check relay records, destination code or address ownership.
+- Outgoing ETH can come from an opening balance. Neither the 2.3984 ETH
+  residual nor the zero-tip counts reveal who bought a position, what it
+  cost, or how much a builder earned in these 90 blocks.
 
 ## Offline checks
 
+From this lesson's directory, replay the saved window with the command
+below. It prints the report, then the exact balance calculation and the
+counts used in the text. The cache must already exist.
+
 ```bash
-python3 -B -m unittest discover -s lessons/05-paying-for-position
+python3 -B - --blocks 90 --to-block 26527999 <<'PYTHON'
+import gzip
+import json
+from datetime import datetime, timezone
+from payments import DATA, account_block, eth, main, position_stats
+
+with gzip.open(DATA / "blocks-26527910-26527999.json.gz", "rt") as saved:
+    main()
+    rows = json.load(saved)
+blocks = [account_block(*row) for row in rows]
+change = sum(after - before for _, _, before, after in rows)
+tips = sum(b["priority"] for b in blocks)
+sent = sum(b["passed_on"] for b in blocks)
+residual = sum(b["residual"] for b in blocks)
+withdrawals = own_fees = blobs = own_blobs = 0
+for block, receipts, _, _ in rows:
+    recipient = block["miner"].lower()
+    for w in block["withdrawals"]:
+        if w["address"].lower() == recipient:
+            withdrawals += int(w["amount"], 16) * 10**9
+    for r in receipts:
+        blob_gas = int(r.get("blobGasUsed") or "0x0", 16)
+        blobs += blob_gas > 0
+        if r["from"].lower() == recipient:
+            own_blobs += blob_gas > 0
+            own_fees += int(r["gasUsed"], 16) * int(r["effectiveGasPrice"], 16)
+            own_fees += blob_gas * int(r.get("blobGasPrice") or "0x0", 16)
+assert change - tips - withdrawals + own_fees + sent == residual
+for label, amount in zip(("balance change", "less priority fees", "less withdrawals",
+                          "own fees", "outgoing value", "residual"),
+                         (change, -tips, -withdrawals, own_fees, sent, residual)):
+    print(f"{label}: {amount:,} wei")
+print("Balance change minus tips:", eth(change - tips), "ETH")
+print("Blob transactions:", blobs, "signed by the recipient:", own_blobs)
+print("Distinct senders with zero tips in the first three:", len(position_stats(blocks)[-1]))
+for block, *_ in (rows[0], rows[-1]):
+    print(datetime.fromtimestamp(int(block["timestamp"], 16), timezone.utc).isoformat())
+PYTHON
 ```
 
-For blocks 26527294..26527309, the saved totals reproduce the adjusted
-balance residual. The raw receipts and RPC responses were unavailable for
-this audit. We could not check individual gas prices, compare receipt gas
-totals with block headers, or recover response IDs and rate-limit replies.
-The smallest percentage published for this window was 2.6% (113 of 4,277
-later transactions), above the formatter's `<0.1%` threshold.
+From the repository root, run the tests and regenerate the figure.
 
-Regenerate the figure with `python3 lessons/05-paying-for-position/figures.py`.
+```bash
+python3 -B -m unittest discover -s lessons/05-paying-for-position
+python3 -B lessons/05-paying-for-position/figures.py
+```

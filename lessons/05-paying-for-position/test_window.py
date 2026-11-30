@@ -12,11 +12,11 @@ from payments import MULTICALL3, eth, read_window
 
 class WindowTest(unittest.TestCase):
     def test_report_distinguishes_tips_only_difference_from_adjusted_residual(self):
-        # Sums in wei from blocks 26527294..26527309.
-        balance_change = 108_220_194_418_084_556
+        # Sums in wei from blocks 26527910..26527999.
+        balance_change = 1_691_281_075_394_597_161
         withdrawals = 0
-        recipient_fees = 178_780_548_431_113
-        outgoing_value = 118_525_481_035_803_789
+        recipient_fees = 1_197_481_050_077_939
+        outgoing_value = 1_785_625_027_757_059_582
         less_tips = balance_change - PRIORITY_WEI
         adjusted = less_tips - withdrawals + recipient_fees + outgoing_value
         self.assertEqual(adjusted, RESIDUAL_WEI)

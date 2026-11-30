@@ -5,10 +5,10 @@ from pathlib import Path
 ETH = 10**18
 
 # Block totals and zero-priority-fee counts from the README's observed window.
-FIRST_BLOCK, LAST_BLOCK = 26_527_294, 26_527_309
-PRIORITY_WEI = 146_249_571_751_194_956
-RESIDUAL_WEI = 80_674_884_251_124_502
-ZERO_PRIORITY_COUNTS = (("First three positions", 10, 48), ("All later positions", 113, 4_277))
+FIRST_BLOCK, LAST_BLOCK = 26_527_910, 26_527_999
+PRIORITY_WEI = 1_079_743_694_734_015_683
+RESIDUAL_WEI = 2_398_359_889_467_718_999
+ZERO_PRIORITY_COUNTS = (("First three positions", 91, 270), ("All later positions", 842, 27_514))
 
 
 def eth_label(wei):

@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 324"
      role="img" aria-labelledby="title desc" font-family="Roboto, sans-serif" font-size="14"
      color="#1f2328" fill="currentColor">
-  <title id="title">Adjusted residual of 0.0807 ETH. Zero tips were more common early.</title>
-  <desc id="desc">In blocks 26527294–26527309, the adjusted residual was 35.6% of priority fees plus the residual. The lower bars compare the share of zero-tip transactions in the first three positions with the share in later positions.</desc>
+  <title id="title">Adjusted residual of 2.3984 ETH. Zero tips were more common early.</title>
+  <desc id="desc">In blocks 26527910–26527999, the adjusted residual was 69.0% of priority fees plus the residual. The lower bars compare the share of zero-tip transactions in the first three positions with the share in later positions.</desc>
   <style>
     @media (prefers-color-scheme: dark) {
       svg { color: #e6edf3; }
@@ -11,27 +11,27 @@
   </style>
   <rect class="paper" width="320" height="324" fill="white"/>
   <g font-size="15" font-weight="bold">
-    <text x="16" y="22">Adjusted residual of 0.0807 ETH</text>
+    <text x="16" y="22">Adjusted residual of 2.3984 ETH</text>
     <text x="16" y="41">Zero tips were more common early</text>
   </g>
-  <text x="16" y="60">Blocks 26527294–26527309</text>
+  <text x="16" y="60">Blocks 26527910–26527999</text>
   <text x="16" y="80" font-weight="bold">Fee recipient balance accounting</text>
   <text x="16" y="106">Priority fees</text>
   <text x="304" y="106" text-anchor="end">Adjusted residual</text>
-  <text x="16" y="126">0.1462 ETH</text>
-  <text x="304" y="126" text-anchor="end">0.0807 ETH</text>
-  <rect x="16" y="136" width="185.61" height="16" fill="#307da2"/>
-  <rect x="201.61" y="136" width="102.39" height="16" fill="#ae702d"/>
-  <path d="M201.61 136v16" stroke="currentColor"/>
-  <path d="M201.61 157v5H304v-5" fill="none" stroke="currentColor"/>
-  <text x="252.81" y="180" text-anchor="middle">35.6% of total</text>
+  <text x="16" y="126">1.0797 ETH</text>
+  <text x="304" y="126" text-anchor="end">2.3984 ETH</text>
+  <rect x="16" y="136" width="89.41" height="16" fill="#307da2"/>
+  <rect x="105.41" y="136" width="198.59" height="16" fill="#ae702d"/>
+  <path d="M105.41 136v16" stroke="currentColor"/>
+  <path d="M105.41 157v5H304v-5" fill="none" stroke="currentColor"/>
+  <text x="204.70" y="180" text-anchor="middle">69.0% of total</text>
   <text x="16" y="211" font-weight="bold">Transactions with no priority fee (%)</text>
   <text x="16" y="236">First three positions</text>
-  <text x="304" y="236" text-anchor="end">20.8%</text>
-  <rect x="16" y="242" width="60.00" height="10" fill="#307da2"/>
+  <text x="304" y="236" text-anchor="end">33.7%</text>
+  <rect x="16" y="242" width="97.07" height="10" fill="#307da2"/>
   <text x="16" y="272">All later positions</text>
-  <text x="304" y="272" text-anchor="end">2.6%</text>
-  <rect x="16" y="278" width="7.61" height="10" fill="#307da2"/>
+  <text x="304" y="272" text-anchor="end">3.1%</text>
+  <rect x="16" y="278" width="8.81" height="10" fill="#307da2"/>
   <path d="M16 301v-5h288v5 M160 296v5" fill="none" stroke="currentColor"/>
   <text x="16" y="315">0%</text>
   <text x="160" y="315" text-anchor="middle">50%</text>
