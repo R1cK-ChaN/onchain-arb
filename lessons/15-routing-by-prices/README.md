@@ -182,8 +182,6 @@ Makers*](https://arxiv.org/abs/2204.05238).
 
 ## What this lesson cannot tell
 
-The published hash for block 26,527,857 matches the end hash in
-[lesson 22](../22-cex-dex-footprints/README.md#observed-on-blocks-2652773826527857).
 The pool snapshot and RPC exchanges from this run are unavailable for replay.
 The saved results do not show whether a cache was used, the original address
 padding, the response IDs or any HTTP retry headers. A retry delay changes
