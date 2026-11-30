@@ -25,7 +25,7 @@ DEFAULT_RPC_URL = "https://ethereum-rpc.publicnode.com"
 BINANCE_URL = "https://data-api.binance.vision/api/v3/klines"  # PF-19
 SYMBOL = "ETHUSDC"
 
-# PF-2, PF-3: the Uniswap V2 USDC/WETH pair. token0 is USDC.
+# PF-149: the Uniswap V2 USDC/WETH pair address and token order.
 POOL = "0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc"
 # PF-5
 SYNC_TOPIC = "0x1c411e9a96e071241c2f21f7726b17ae89e3cab4c78be50e062b03a9fffbbad1"
@@ -47,11 +47,27 @@ OFFSETS = [
 ]
 
 
+def save_reply(path, reply):
+    path.parent.mkdir(exist_ok=True)
+    with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as temporary:
+        json.dump(reply, temporary, separators=(",", ":"))
+    Path(temporary.name).replace(path)
+
+
+def cacheable(reply):
+    # Binance returns a list of candles. A successful RPC reply has a non-null result.
+    if isinstance(reply, dict):
+        return "error" not in reply and reply.get("result") is not None
+    return isinstance(reply, list)
+
+
 def http_json(url, body=None, cache_name=None):
     if cache_name:
         path = DATA_DIR / cache_name
         if path.exists():
-            return json.loads(path.read_text())
+            reply = json.loads(path.read_text())
+            if cacheable(reply):
+                return reply
     headers = {"User-Agent": "onchain-arb-lesson"}
     if body is not None:
         headers["Content-Type"] = "application/json"
@@ -60,13 +76,10 @@ def http_json(url, body=None, cache_name=None):
     for attempt in range(4):
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
-                result = json.load(response)
-            if cache_name and not (isinstance(result, dict) and "error" in result):
-                DATA_DIR.mkdir(exist_ok=True)
-                with NamedTemporaryFile(mode="w", dir=DATA_DIR, delete=False) as temporary:
-                    json.dump(result, temporary, separators=(",", ":"))
-                Path(temporary.name).replace(path)
-            return result
+                reply = json.load(response)
+            if cache_name and cacheable(reply):
+                save_reply(path, reply)
+            return reply
         except urllib.error.HTTPError as error:
             detail = error.read()[:300].decode(errors="replace")
             if attempt == 3:
@@ -88,12 +101,27 @@ class Rpc:
         if method == "eth_getLogs":
             query = params[0]
             cache_name = f"usdc-weth-sync-swap-{query['fromBlock']}-{query['toBlock']}.json"
-        elif method == "eth_getBlockByNumber":
-            cache_name = f"block-{params[0]}.json"
         reply = http_json(self.url, body, cache_name)
         if "error" in reply:
             raise RuntimeError(f"{method} failed: {reply['error']}")
+        if reply.get("result") is None:
+            raise RuntimeError(f"{method} returned no result for {params}")
         return reply["result"]
+
+
+def header_timestamp(rpc, block, block_hash):
+    """Only use a header for the exact block that produced the log."""
+    path = DATA_DIR / f"block-{hex(block)}.json"
+    if path.exists():
+        cached = json.loads(path.read_text()).get("result")
+        if cached and (cached.get("hash") or "").lower() == block_hash:
+            return int(cached["timestamp"], 16)
+    header = rpc.call("eth_getBlockByHash", [block_hash, False])
+    if not header or (header.get("hash") or "").lower() != block_hash:
+        raise RuntimeError(f"header hash does not match {block_hash} at block {block}")
+    timestamp = int(header["timestamp"], 16)
+    save_reply(path, {"result": header})
+    return timestamp
 
 
 def fetch_events(rpc, first_block, last_block, chunk):
@@ -114,17 +142,22 @@ def fetch_events(rpc, first_block, last_block, chunk):
         )
         for log in logs:
             block = int(log["blockNumber"], 16)
-            if block not in timestamps:
-                if "blockTimestamp" in log:
-                    timestamps[block] = int(log["blockTimestamp"], 16)
-                else:
-                    header = rpc.call("eth_getBlockByNumber", [hex(block), False])
-                    timestamps[block] = int(header["timestamp"], 16)
+            block_hash = (log.get("blockHash") or "").lower()
+            if log.get("blockTimestamp") is not None:
+                timestamp = int(log["blockTimestamp"], 16)
+            elif block_hash in timestamps:
+                timestamp = timestamps[block_hash]
+            else:
+                if not block_hash:
+                    raise RuntimeError(f"log at block {block} has neither a timestamp nor a hash")
+                timestamp = header_timestamp(rpc, block, block_hash)
+            if block_hash:
+                timestamps[block_hash] = timestamp
             data = log["data"][2:]
             amounts = [int(data[i:i + 64], 16) for i in range(0, len(data), 64)]
             event = {
                 "block": block,
-                "timestamp": timestamps[block],
+                "timestamp": timestamp,
                 "log_index": int(log["logIndex"], 16),
                 "tx_index": int(log["transactionIndex"], 16),
             }
@@ -143,7 +176,7 @@ def fetch_events(rpc, first_block, last_block, chunk):
 
 
 def fetch_prices(first_second, last_second):
-    """Index each close by the first whole second at or after its close time (PF-19)."""
+    """Index each close by its first usable whole second (PF-19, PF-84)."""
     prices = {}
     if last_second > time.time():
         raise ValueError("The last comparison time is still in the future. Choose an earlier block.")
@@ -173,8 +206,9 @@ def to_micro(price_text):
 
 
 def price_at(prices, second):
-    """The latest price at or before `second`. Looks back at most a minute."""
-    for back in range(61):
+    """The latest candle close within 60 seconds of the requested whole second."""
+    # A close indexed at second - 60 is already 60.001 seconds old (PF-84).
+    for back in range(60):
         if second - back in prices:
             return prices[second - back]
     raise KeyError(f"no exchange price within a minute before {second}")
@@ -324,7 +358,7 @@ def main():
     print()
     print(
         f"pool value about {usdc(pool_value, 0)} USDC;"
-        f" the result is {total / pool_value * 10_000:+.2f} bps of it over {hours:.1f} hours"
+        f" the result is {total / pool_value * 10_000:+.4f} bps of it over {hours:.1f} hours"
     )
 
 

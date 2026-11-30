@@ -11,6 +11,7 @@ WETH = 10**18
 class MarkoutTest(unittest.TestCase):
     def test_price_text_is_converted_without_floats(self):
         self.assertEqual(to_micro("1693.11000000"), 1_693_110_000)
+        self.assertEqual(to_micro("1024.07"), 1_024_070_000)
         self.assertEqual(to_micro("2000"), 2_000_000_000)
         self.assertEqual(to_micro("0.1234567"), 123_456)
 

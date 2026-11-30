@@ -10,7 +10,7 @@ difference is the pool's *markout*. It includes the pool's trading fee.
 Run this command from the repository root to reproduce the window below.
 
 ```bash
-python3 lessons/06-pool-vs-exchange/markout.py --blocks 1200 --to-block 26527328
+python3 lessons/06-pool-vs-exchange/markout.py --blocks 513 --to-block 26527841
 ```
 
 Without arguments, the script samples 9,000 blocks and leaves 30 blocks at
@@ -22,13 +22,16 @@ run needs an endpoint that still serves the window.
 ## What it does
 
 1. Reads the pair's `Swap` and `Sync` logs across the same block range
-   (PF-2, PF-3, PF-5, PF-125). Each `Swap` gives the pool's signed token
+   (PF-5, PF-125, PF-149). Each `Swap` gives the pool's signed token
    flows, including the first swap in the window. Each `Sync` gives one
-   post-update reserve price, including updates without a swap.
+   post-update reserve price, including updates without a swap. If a log
+   omits its timestamp, the script checks the block hash before using a
+   timestamp from a header.
 2. For each block timestamp, takes the latest Binance one-second candle
-   that has closed by that instant (PF-19). For example, at 12:00:00 UTC it
-   can use the close at 11:59:59.999 UTC. If a candle is missing, the script
-   looks back up to 60 seconds for a price.
+   that has closed by that instant (PF-19, PF-84). For example, at 12:00:00
+   UTC it can use the close at 11:59:59.999 UTC. If a candle is missing,
+   the script uses an earlier close only if it is at most 60 seconds old.
+   A close at 11:58:59.999 UTC is already 60.001 seconds old and is excluded.
 3. Values each swap in micro-USDC. It adds the net USDC received to the net
    WETH received times the reference price, rounding down to a whole
    micro-USDC. It groups positive, negative and zero results separately.
@@ -41,54 +44,62 @@ run needs an endpoint that still serves the window.
 
 The contract and exchange fields are documented in [Protocol facts](../../docs/protocol-facts.md).
 
-## Observed on blocks 26526129..26527328
+## Observed on blocks 26527329..26527841
 
-Across these 1,200 blocks there were 104 swaps and 106 reserve snapshots.
-Two snapshots had no corresponding swap. The first and last snapshots were
-at 06:01:11 and 09:53:11 UTC on 2026-11-30, 3 h 52 min apart.
+Across these 513 blocks, each of the 42 swaps had a preceding reserve
+snapshot in the same transaction. All 42 snapshots were paired. The first
+and last were at 09:55:23 and 11:34:47 UTC on 2026-11-30, 1 h 39 min 24 s
+apart. All 84 logs carried their own timestamp. Every reference price came
+from a candle that closed 1 ms before the requested time.
 
-| Pool price against Binance after each of the 106 snapshots | Distance |
+| Pool price against Binance after each of the 42 snapshots | Distance |
 |---|---:|
-| Median (upper middle snapshot) | 27.2 bps |
-| 90th percentile | 36.3 bps |
-| 99th percentile | 65.4 bps |
+| Median (upper middle snapshot) | 27.4 bps |
+| 90th percentile | 30.9 bps |
+| 99th percentile | 31.7 bps |
 
 | Binance price time | Pool markout (USDC) | Change from block time (USDC) | Root sum of squared changes (USDC) |
 |---|---:|---:|---:|
-| 12 s before | +615.421368 | +8.824655 | 7.38 |
-| Block timestamp | +606.596713 | 0 | 0 |
-| 12 s after | +605.112841 | -1.483872 | 8.79 |
-| 1 min after | +630.871068 | +24.274355 | 28.19 |
-| 5 min after | +646.663648 | +40.066935 | 115.61 |
+| 12 s before | +17.762005 | +19.629617 | 10.06 |
+| Block timestamp | -1.867612 | 0 | 0 |
+| 12 s after | -1.396660 | +0.470952 | 2.19 |
+| 1 min after | +3.723746 | +5.591358 | 2.37 |
+| 5 min after | -3.027220 | -1.159608 | 8.44 |
 
-![For the 104 swaps in blocks 26526129–26527328, the pool markout was positive at all five price times, from +605.11 to +646.66 USDC.](figures/price-read-time.svg)
+![For the 42 swaps in blocks 26527329–26527841, the pool was ahead only at the prices 12 s before and 1 min after block time. The five totals ranged from -3.03 to +17.76 USDC.](figures/price-read-time.svg)
 
 | At block time | Swaps | Volume (USDC) | Share of volume | Pool markout (USDC) |
 |---|---:|---:|---:|---:|
-| Loss | 34 (32.7%) | 102,980.518248 | 44.0% | -437.533434 |
-| Gain | 68 (65.4%) | 131,118.807713 | 56.0% | +1,044.130147 |
-| Break-even at micro-USDC precision | 2 (1.9%) | 0.000032 | <0.1% | 0 |
-| Total | 104 | 234,099.325993 | 100% | +606.596713 |
+| Loss | 16 (38.1%) | 17,774.359761 | 58.6% | -4.736595 |
+| Gain | 24 (57.1%) | 12,541.431823 | 41.4% | +2.868983 |
+| Break-even at micro-USDC precision | 2 (4.8%) | 0.000032 | <0.1% | 0 |
+| Total | 42 | 30,315.791616 | 100% | -1.867612 |
 
-At block-time prices, the fees paid in USDC and WETH were worth
-705.397450 USDC in total (PF-4). The
-markout before fees was -98.800737 USDC. Together they give +606.596713 USDC,
-or +0.37 bps of the estimated pool value. The estimate doubles the USDC
-reserve at the last snapshot and rounds to 16,541,965 USDC.
+For each swap, we value both gross inputs together at the block-time price,
+apply the fee rate (PF-4) and round down to a whole micro-USDC. Those fees
+sum to 90.946950 USDC. Rounding once on the total would give 90.946964 USDC,
+14 micro-USDC more. Adding the reported fees to the markout before fees
+of -92.814562 USDC gives -1.867612 USDC. That is -0.0011 bps of estimated
+pool value. Twice the USDC reserve at the last snapshot rounds to 16,577,302 USDC.
 
 ## Reading the result
 
 The median price gap after a reserve update was near the pool's 30 bps swap
-fee. The 99th percentile was more than twice that fee. The losing swaps
-were larger on average than the gaining swaps in this window, 3,028.84
-versus 1,928.22 USDC.
+fee (PF-4). Even the largest gap in these 42 snapshots was only 31.7 bps.
+At block time the pool gained on more swaps than it lost on. The losing
+swaps were larger on average, at 1,110.90 USDC versus 522.56 USDC, and
+their losses outweighed the gains.
 
-Moving the reference 12 s later cut the pool markout by 1.483872 USDC.
-Moving it 5 min later added 40.066935 USDC. All five totals stayed
-positive. The earlier report for blocks 26490414..26499413 showed a loss
-at +12 s. That report omitted the first reserve change and could read a
-close after the valuation instant. We measured a different window here.
-The old window has not been revalued with the corrected method.
+Only the prices 12 s before and 1 min after block time put the pool ahead
+in this window. Replaying the preceding window (blocks 26526129..26527328)
+with the corrected script still gives positive totals at all five times,
+including +606.596713 USDC at block time. Both windows had timestamps in
+every log and closes just 1 ms before every reference time. The change
+in sign comes from measuring different swaps and prices.
+
+The earlier report for blocks 26490414..26499413 showed a loss at +12 s.
+It omitted the first reserve change and could read a close after the
+valuation instant. We have not revalued that window with the corrected method.
 
 ## What this lesson cannot tell
 

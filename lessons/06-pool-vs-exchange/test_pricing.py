@@ -13,6 +13,14 @@ def candle(open_second, price):
 
 
 class PricingTest(unittest.TestCase):
+    def test_lookback_uses_the_age_of_the_candle_close(self):
+        with patch.object(markout, "http_json", return_value=[candle(39, 123)]):
+            prices = markout.fetch_prices(40, 40)
+        # The close at 39.999 s is 59.001 s old at 99 s and 60.001 s old at 100 s.
+        self.assertEqual(markout.price_at(prices, 99), 123 * markout.USDC_UNIT)
+        with self.assertRaises(KeyError):
+            markout.price_at(prices, 100)
+
     def test_close_at_100999_ms_is_unavailable_at_second_100(self):
         rows = [candle(99, 100), candle(100, 110)]
         with patch.object(markout, "http_json", return_value=rows):

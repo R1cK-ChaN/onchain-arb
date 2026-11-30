@@ -1,7 +1,11 @@
 """Offline checks for reading Sync and Swap logs from a pinned window."""
 
+import io
+import json
 import unittest
-from unittest.mock import Mock
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
 
 import markout
 
@@ -33,6 +37,66 @@ def read_window(logs, end):
 
 
 class EventTest(unittest.TestCase):
+    def fallback_log(self):
+        row = log(SYNC, 10, 100, 2, (2_000 * USDC, WETH))
+        del row["blockTimestamp"]
+        row["blockHash"] = "0x" + "a" * 64
+        return row
+
+    def rpc_responses(self, results, cache):
+        replies = [io.BytesIO(json.dumps({"result": result}).encode()) for result in results]
+        self.enterContext(patch.object(markout, "DATA_DIR", cache))
+        return self.enterContext(patch.object(markout.urllib.request, "urlopen", side_effect=replies))
+
+    def test_timestamp_fallback_rejects_another_header_at_the_same_height(self):
+        row = self.fallback_log()
+        other_header = {"hash": "0x" + "b" * 64, "timestamp": hex(112), "number": "0xa"}
+        cache = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(markout, "DATA_DIR", cache))
+        rpc = Mock()
+        rpc.call.side_effect = [[row], other_header]
+        with self.assertRaisesRegex(RuntimeError, "hash"):
+            markout.fetch_events(rpc, 10, 10, 1)
+        self.assertEqual(rpc.call.call_args.args, ("eth_getBlockByHash", [row["blockHash"], False]))
+        self.assertFalse((cache / "block-0xa.json").exists())
+
+    def test_timestamp_fallback_reuses_an_inline_timestamp_for_the_same_hash(self):
+        row = self.fallback_log()
+        first = dict(row, blockTimestamp=hex(100), logIndex="0x0")
+        for second in (row, dict(row, blockTimestamp=None)):
+            with self.subTest(second=second):
+                rpc = Mock()
+                rpc.call.side_effect = [[first, second]]
+                syncs, _ = markout.fetch_events(rpc, 10, 10, 1)
+                self.assertEqual([s["timestamp"] for s in syncs], [100, 100])
+                self.assertEqual(rpc.call.call_count, 1)
+
+    def test_missing_header_is_requested_again_then_replayed_from_cache(self):
+        row = self.fallback_log()
+        header = {"hash": row["blockHash"], "timestamp": hex(100), "number": "0xa"}
+        cache = Path(self.enterContext(TemporaryDirectory()))
+        endpoint = self.rpc_responses([[row], None, header], cache)
+        with self.subTest(run=1), self.assertRaisesRegex(RuntimeError, "no result"):
+            markout.fetch_events(markout.Rpc("https://rpc.invalid"), 10, 10, 1)
+        self.assertFalse((cache / "block-0xa.json").exists())
+        for run in (2, 3):
+            with self.subTest(run=run):
+                syncs, _ = markout.fetch_events(markout.Rpc("https://rpc.invalid"), 10, 10, 1)
+                self.assertEqual(syncs[0]["timestamp"], 100)
+        self.assertEqual(endpoint.call_count, 3)
+
+    def test_replay_refetches_a_null_or_wrong_hash_in_an_old_header_cache(self):
+        row = self.fallback_log()
+        header = {"hash": row["blockHash"], "timestamp": hex(100), "number": "0xa"}
+        for stale in (None, dict(header, hash="0x" + "b" * 64, timestamp=hex(112))):
+            with self.subTest(stale=stale):
+                cache = Path(self.enterContext(TemporaryDirectory()))
+                (cache / "block-0xa.json").write_text(json.dumps({"result": stale}))
+                endpoint = self.rpc_responses([[row], header], cache)
+                syncs, _ = markout.fetch_events(markout.Rpc("https://rpc.invalid"), 10, 10, 1)
+                self.assertEqual(syncs[0]["timestamp"], 100)
+                self.assertEqual(endpoint.call_count, 2)
+
     def test_first_swap_and_both_post_swap_reserves_survive_the_window_boundary(self):
         logs = [
             log(SYNC, 10, 100, 2, (2_002_010 * USDC, 999 * WETH)),

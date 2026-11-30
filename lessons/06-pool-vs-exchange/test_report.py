@@ -32,6 +32,26 @@ def run_report(logs):
 
 
 class ReportTest(unittest.TestCase):
+    def test_fees_value_both_inputs_then_round_each_swap(self):
+        # At 2,000 USDC/WETH each input is worth 250 micro-USDC.
+        # Each fee is 1.5 micro-USDC, so the two swaps contribute 1 + 1.
+        weth_in = WETH // 8_000_000
+        amounts = (250, weth_in, 497, 0)
+        logs = [
+            log(SYNC, 10, 100, 0, (2_000 * USDC - 247, WETH + weth_in)),
+            log(SWAP, 10, 100, 1, amounts),
+            log(SYNC, 11, 112, 0, (2_000 * USDC - 494, WETH + 2 * weth_in)),
+            log(SWAP, 11, 112, 1, amounts),
+        ]
+        self.assertRegex(run_report(logs), r"fees on swap inputs\s+0\.000002 USDC")
+
+    def test_small_loss_is_visible_as_a_share_of_pool_value(self):
+        logs = [
+            log(SYNC, 10, 100, 0, (2_000_000 * USDC, 1_000 * WETH)),
+            log(SWAP, 10, 100, 1, (1_999_560_000, 0, 0, WETH)),
+        ]
+        self.assertIn("-0.0011 bps", run_report(logs))
+
     def test_price_window_includes_liquidity_before_swap(self):
         logs = [
             log(SYNC, 10, 100, 0, (2_000_000 * USDC, 1_000 * WETH)),
