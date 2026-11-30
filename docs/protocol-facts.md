@@ -764,6 +764,28 @@ input and completing a two-hop route require a separate measurement.
   Lesson 16 paid the callback in each token on a local fork of block 19000000.
 - **Checked:** 2026-11-30
 
+### PF-133
+
+Let `r` be the SushiSwap USDC price per WETH divided by the Uniswap V2
+price. Before rounding and price impact, the two directions of a round trip
+return `(997/1000)² × r` and `(997/1000)² / r` per unit of input (PF-4).
+Neither exceeds one for `(997/1000)² ≤ r ≤ (1000/997)²`. Measured as
+`10,000 × (r − 1)`, this band runs from −59.91 to about +60.271084 bps.
+Outside it, an integer trade still has to cover both swaps' rounding and
+price impact to make a profit.
+
+- **Source:** Derived from [UniswapV2Library.getAmountOut](https://github.com/Uniswap/v2-periphery/blob/master/contracts/libraries/UniswapV2Library.sol) using the fee for both pairs in PF-4.
+- **Checked:** 2026-11-30
+
+### PF-134
+
+Ethereum executes a block's transactions in index order. Each transaction
+finishes and produces its logs before the next transaction runs. Another
+transaction cannot execute between two logs of the same transaction.
+
+- **Source:** [Ethereum execution specification](https://github.com/ethereum/execution-specs/blob/master/src/ethereum/forks/osaka/fork.py), `apply_body` and `process_transaction`.
+- **Checked:** 2026-11-30
+
 ## Polymarket
 
 These entries are about Polymarket, whose order book is kept off-chain by an
