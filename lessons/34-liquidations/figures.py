@@ -1,26 +1,25 @@
 from pathlib import Path
 
 
-# README.md, "Observed at blocks 20460000–20460199", bonus shares table
-# and the paragraph immediately below it. Shares are percentages of BONUS.
-BLOCKS = "20460000–20460199"
-BONUS = "$41,640.23"
-RECIPIENT_SHARE = 65.95
+# From the costs table under "Observed at blocks 20460150–20460199" in README.md.
+BLOCKS = "20460150–20460199"
+BONUS = "$39,811.865"
+RECIPIENT_SHARE = 67.1
 SHARES = (
-    ("Direct ETH to fee recipients", 65.16, "#168579"),
-    ("Priority fees to fee recipients", 0.79, "#168579"),
-    ("Gas burned", 6.63, "#6e7f91"),
-    ("Left before trading costs", 27.42, "#6e7f91"),
+    ("Direct ETH to fee recipients", 66.4, "#168579"),
+    ("Priority fees to fee recipients", 0.7, "#168579"),
+    ("Gas burned", 5.3, "#6e7f91"),
+    ("Remainder before trading costs", 27.6, "#6e7f91"),
 )
 
 
 def bonus_split():
-    title = "Liquidation bonus by destination"
-    finding = f"{RECIPIENT_SHARE:.2f}% went to block fee recipients"
+    title = "Liquidation costs and bonus"
+    finding = f"Tips + direct ETH = {RECIPIENT_SHARE:.1f}% of the bonus"
     parts = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="360" height="317" viewBox="0 0 360 317"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="16">
   <title id="title">{title}</title>
-  <desc id="desc">Ethereum blocks {BLOCKS}. {finding}, mostly as direct ETH payments.</desc>
+  <desc id="desc">At Ethereum blocks {BLOCKS}, tips and direct ETH payments totaled {RECIPIENT_SHARE:.1f}% of the oracle-marked bonus.</desc>
   <style>
     :root {{ color-scheme: light dark; color: CanvasText; background-color: Canvas; }}
   </style>
@@ -34,7 +33,7 @@ def bonus_split():
         width = plot_width * share / 100
         parts.extend([
             f'  <text x="{left}" y="{y}">{label}</text>',
-            f'  <text x="{left + plot_width}" y="{y}" text-anchor="end">{share:.2f}%</text>',
+            f'  <text x="{left + plot_width}" y="{y}" text-anchor="end">{share:.1f}%</text>',
             f'  <rect x="{left}" y="{y + 5}" width="{width:.2f}" height="12" fill="{color}"/>',
         ])
 
@@ -43,7 +42,7 @@ def bonus_split():
         x = left + plot_width * tick // 100
         parts.append(f'  <path d="M{x} 267v4" stroke="currentColor"/>')
         parts.append(f'  <text x="{x}" y="287" text-anchor="middle">{tick}</text>')
-    parts.append(f'  <text x="180" y="310" text-anchor="middle">Share of {BONUS} at oracle prices (%)</text>')
+    parts.append(f'  <text x="180" y="310" text-anchor="middle">Percent of the {BONUS} marked bonus</text>')
     parts.append("</svg>")
     return "\n".join(parts) + "\n"
 

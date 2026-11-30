@@ -1,47 +1,61 @@
 import unittest
 
 from measure import check_receipt_events, measure_transaction, summarize
+from receipts import LIQUIDATION_CALL, V3_SWAP_CALL, V3_SWAP_CALLBACK
 from rpc import ReadError
-from state import WETH, decode_event
+from state import POOL, WETH, decode_event
 from test_state import DEBT, USER, make_log
 
 
 class MeasurementTest(unittest.TestCase):
     def setUp(self):
         block_hash = "0x" + "12" * 32
-        log = {**make_log(), "blockHash": block_hash}
+        log = {**make_log(), "blockNumber": hex(20_460_019), "transactionIndex": hex(25),
+               "blockHash": block_hash}
         self.logs = [log, {**log, "logIndex": "0x41"}]
         self.events = [{**decode_event(l), "block_hash": block_hash} for l in self.logs]
         self.receipt = {
-            "blockHash": block_hash, "blockNumber": "0x64", "from": USER, "to": DEBT,
-            "transactionIndex": "0xb", "transactionHash": log["transactionHash"],
+            "blockHash": block_hash, "blockNumber": log["blockNumber"], "from": USER, "to": DEBT,
+            "transactionIndex": log["transactionIndex"], "transactionHash": log["transactionHash"],
             "status": "0x1", "gasUsed": "0x4", "effectiveGasPrice": "0x7", "logs": self.logs,
         }
         self.block = {
-            "number": "0x64", "hash": block_hash, "miner": WETH,
-            "transactions": [None] * 11 + [log["transactionHash"]], "baseFeePerGas": "0x5",
+            "number": log["blockNumber"], "hash": block_hash, "miner": WETH,
+            "transactions": [None] * 25 + [log["transactionHash"], "0x" + "cd" * 32],
+            "baseFeePerGas": "0x5",
         }
         self.market = {"assets": {
             WETH: {"symbol": "WETH", "decimals": 18, "price": 10**18},
             DEBT: {"symbol": "USDC", "decimals": 6, "price": 10**8},
         }}
-        self.history = {(100, USER): {"status": "lookback_limit"}}
+        self.history = {(20_460_019, USER): {"status": "lookback_limit"}}
 
-    def test_two_events_one_gas_bill_and_one_direct_payment(self):
+    def measure_payment(self, payment, missing=None):
+        def call(path, children, sender, target, selector="", wei=0):
+            return {"traceAddress": path, "subtraces": children, "type": "call",
+                    "action": {"from": sender, "to": target, "callType": "call",
+                               "input": selector, "value": hex(wei)}}
+
         def trace_rpc(method, params):
+            if method == missing:
+                raise ReadError(f"{method} unavailable")
             if method == "trace_transaction":
                 return [
-                    {"traceAddress": [], "subtraces": 1, "type": "call",
-                     "action": {"from": USER, "to": DEBT, "callType": "call", "value": "0x0"}},
-                    {"traceAddress": [0], "subtraces": 0, "type": "call",
-                     "action": {"from": DEBT, "to": WETH, "callType": "call", "value": "0x3"}},
+                    call([], 2, USER, DEBT),
+                    call([0], 1, DEBT, WETH, V3_SWAP_CALL),
+                    call([0, 0], 1, WETH, DEBT, V3_SWAP_CALLBACK),
+                    call([0, 0, 0], 0, DEBT, POOL, LIQUIDATION_CALL),
+                    call([1], 0, DEBT, WETH, wei=payment),
                 ]
             self.assertEqual(method, "trace_replayTransaction")
             return {"stateDiff": {USER: {"nonce": {"*": {"from": "0x2", "to": "0x3"}}},
-                                  WETH: {"balance": {"+": "0xb"}}}}
+                                  WETH: {"balance": {"+": hex(8 + payment)}}}}
 
-        tx = measure_transaction(lambda m, p: self.receipt, trace_rpc, self.block, self.market,
-                                 self.events, self.history)
+        return measure_transaction(lambda m, p: self.receipt, trace_rpc, self.block, self.market,
+                                   self.events, self.history)
+
+    def test_two_events_one_gas_bill_and_one_direct_payment(self):
+        tx = self.measure_payment(3)
         summary = summarize([tx])
         self.assertEqual((summary["events"], summary["transactions"]), (2, 1))
         self.assertEqual(summary["bonus_usd8"], 2 * tx["events"][0]["bonus_usd8"])
@@ -51,16 +65,40 @@ class MeasurementTest(unittest.TestCase):
         self.assertEqual(summary["residual_usd8"], summary["bonus_usd8"] - 31)
         self.assertEqual(summary["balance_checks"], 1)
 
-    def test_missing_trace_does_not_become_zero_cost(self):
-        def unavailable(method, params):
-            raise ReadError("Trace unavailable")
-        tx = measure_transaction(lambda m, p: self.receipt, unavailable, self.block, self.market,
-                                 self.events, self.history)
+    def test_missing_call_trace_leaves_amounts_and_counts_unknown(self):
+        # Payment and callback at block 20,460,019, index 25.
+        payment = 1_409_567_822_943_707
+        control = self.measure_payment(payment)
+        tx = self.measure_payment(payment, "trace_transaction")
+        self.assertEqual(control["direct_wei"], payment)
+        self.assertIs(control["v3_swap_callback_liquidation"], True)
         summary = summarize([tx])
         self.assertEqual(summary["burn_wei"], 20)
         self.assertIsNone(summary["direct_wei"])
         self.assertIsNone(summary["residual_usd8"])
         self.assertIsNone(summary["actor_net_usd8"])
+        for rows, expected in (
+                ([control], (1, 1)), ([tx], (None, None)), ([control, tx], (None, None))):
+            with self.subTest(rows=len(rows), expected=expected):
+                counts = summarize(rows)
+                self.assertEqual(
+                    (counts["txs_with_direct_payment"], counts["v3_swap_callback_txs"]), expected)
+
+    def test_missing_state_diff_preserves_payment_and_actor_flow(self):
+        payment = 1_409_567_822_943_707
+        tx = self.measure_payment(payment, "trace_replayTransaction")
+        self.assertEqual(tx["direct_wei"], payment)
+        self.assertIs(tx["v3_swap_callback_liquidation"], True)
+        self.assertEqual(tx["residual_usd8"], tx["bonus_usd8"] - 28 - payment)
+        self.assertEqual(tx["actor_net_usd8"], -28)
+        self.assertFalse(tx["balance_checked"])
+        self.assertEqual(tx["missing_reads"], ["trace_replayTransaction unavailable"])
+
+    def test_matching_range_and_receipt_logs_must_agree_with_receipt_index(self):
+        self.receipt["logs"][1]["transactionIndex"] = hex(26)
+        self.events[1]["tx_index"] = 26
+        with self.assertRaisesRegex(ValueError, "index"):
+            check_receipt_events(self.receipt, self.events)
 
     def test_receipt_must_match_both_logs_and_amounts(self):
         with self.assertRaises(ValueError):

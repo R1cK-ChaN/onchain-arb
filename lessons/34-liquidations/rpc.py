@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 import time
 import urllib.error
+from urllib.parse import quote
 import urllib.request
 
 DATA = Path(__file__).resolve().parent / "data"
@@ -25,7 +26,8 @@ class Rpc:
     def __init__(self, url=PUBLIC_NODE, *, offline=False, directory=DATA):
         self.url = url
         self.offline = offline
-        self.directory = directory / "rpc"
+        # Older, unscoped entries cannot establish which endpoint supplied them.
+        self.directory = directory / "rpc" / quote(url, safe="")
         self.directory.mkdir(parents=True, exist_ok=True)
         self.requests = 0
 

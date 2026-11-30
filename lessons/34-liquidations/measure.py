@@ -6,16 +6,16 @@ import json
 
 from balance_check import check_payment
 from flows import actor_flows
-from receipts import receipt_summary
+from receipts import quantity, receipt_summary
 from rpc import DATA, Rpc, ReadError
 from state import (
     LIQUIDATION_TOPIC, POOL, WETH, decode_event, format_units, health_history, read_market, value,
 )
 
-FIRST = 20_460_000
+FIRST = 20_460_150
 LAST = 20_460_199
 ANCHORS = {
-    FIRST: "0x3d4159da8b72271ab64ab68cc16886033aee99169daa82ba375d024b7628b03b",
+    FIRST: "0x7e9c1b91c40c5171cc05a32a68378769b579cc273add364c5bbfe45cb52d94ae",
     LAST: "0x8268fff48648d5f8176fe016140f1965c6f42819bf6d00a73c40ecd9558b85c4",
 }
 TRACE_RPC = "https://eth.drpc.org"
@@ -60,6 +60,9 @@ def check_receipt_events(receipt, events):
             found.append({**decode_event(log), "block_hash": log["blockHash"].lower()})
     if found != events:
         raise ValueError("Receipt liquidation events disagree with the range scan")
+    index = quantity(receipt["transactionIndex"])
+    if any(event["tx_index"] != index for event in found):
+        raise ValueError("Liquidation event disagrees with receipt transaction index")
 
 
 def mark_event(event, quotes, history):
@@ -134,6 +137,8 @@ def summarize(transactions):
         bonuses[event["liquidator"]] += event["bonus_usd8"]
     crossings = Counter(e["health"]["delay_blocks"] for e in events
                         if e["health"].get("delay_blocks") is not None)
+    callbacks = [tx["v3_swap_callback_liquidation"] for tx in transactions]
+    payments = [tx["direct_wei"] for tx in transactions]
     summary = {
         "events": len(events), "transactions": len(transactions),
         "event_blocks": len({e["block"] for e in events}),
@@ -143,11 +148,11 @@ def summarize(transactions):
         "callers_by_bonus_usd8": dict(bonuses.most_common()),
         "explicit_flash_txs": sum(bool(tx["flash_evidence"]) for tx in transactions),
         "swap_txs": sum(bool(tx["swap_evidence"]) for tx in transactions),
-        "v3_swap_callback_txs": sum(tx["v3_swap_callback_liquidation"] is True for tx in transactions),
+        "v3_swap_callback_txs": sum(callbacks) if None not in callbacks else None,
         "flash_and_swap_txs": sum(bool(tx["flash_evidence"] and tx["swap_evidence"]) for tx in transactions),
         "observed_health_crossings_by_delay": dict(sorted(crossings.items())),
         "health_observation_status": dict(Counter(e["health"]["status"] for e in events)),
-        "txs_with_direct_payment": sum((tx["direct_wei"] or 0) > 0 for tx in transactions),
+        "txs_with_direct_payment": sum(wei > 0 for wei in payments) if None not in payments else None,
         "balance_checks": sum(tx["balance_checked"] for tx in transactions),
         "debt_usd8": sum(e["debt_usd8"] for e in events),
         "collateral_usd8": sum(e["collateral_usd8"] for e in events),
@@ -161,6 +166,17 @@ def summarize(transactions):
 
 def measure(rpc, trace_rpc):
     events = collect_events(rpc)
+    log_sources = [rpc.url]
+    log_check_error = None
+    if trace_rpc.url != rpc.url:
+        try:
+            other_events = collect_events(trace_rpc)
+        except ReadError as exc:
+            log_check_error = str(exc)
+        else:
+            if other_events != events:
+                raise ValueError("The endpoints disagree on the liquidation events")
+            log_sources.append(trace_rpc.url)
     history = health_history(rpc, events, LOOKBACK)
     by_block = defaultdict(list)
     for event in events:
@@ -179,6 +195,7 @@ def measure(rpc, trace_rpc):
         for tx_events in by_tx.values():
             transactions.append(measure_transaction(rpc, trace_rpc, block, market, tx_events, history))
     return {"chain_id": 1, "anchors": ANCHORS, "health_lookback": LOOKBACK,
+            "log_sources": log_sources, "log_check_error": log_check_error,
             "summary": summarize(transactions), "markets": markets, "transactions": transactions}
 
 
@@ -193,6 +210,9 @@ def main():
     path.write_text(json.dumps(report, indent=2) + "\n")
     summary = report["summary"]
     print(f"Blocks {FIRST}–{LAST}: {summary['events']} liquidations in {summary['transactions']} transactions.")
+    print("Log sources:", ", ".join(report["log_sources"]))
+    if report["log_check_error"]:
+        print("Second log scan unavailable:", report["log_check_error"])
     for label, key in (("Net bonus", "bonus"), ("Burn", "burn"), ("Tips", "tip"),
                        ("Direct payments", "direct"), ("Bonus after payments", "residual"),
                        ("Sender and liquidator net flows", "actor_net")):
