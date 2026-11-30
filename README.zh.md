@@ -25,6 +25,7 @@
 | 17 | [Base 上的静默调用与套利成交](lessons/17-probes-on-base/) | Python 3 | 可运行 |
 | 18 | [各结果的价格之和贴着手续费带吗？](lessons/18-fee-band-by-category/) | Python 3 | 可运行 |
 | 20 | [YES 和 NO 的订单簿什么时候对不上](lessons/20-mirror-exceptions/) | Python 3 | 可运行 |
+| 27 | [从利润里付钱给区块构建者](lessons/27-paying-the-builder-from-profit/) | Python 3, Foundry | 可运行 |
 
 各课用到的协议事实见 [docs/protocol-facts.md](docs/protocol-facts.md)。
 
