@@ -7,7 +7,11 @@ import unittest
 from unittest.mock import Mock, call, patch
 from urllib.error import HTTPError
 
-from gap import MULTICALL3, Rpc, USDC, WETH, read_snapshot
+from gap import FACTORIES, MULTICALL3, Rpc, USDC, WETH, read_snapshot
+
+
+def abi_words(*values):
+    return "".join(f"{value:064x}" for value in values)
 
 
 def batch_reply(*word_lists):
@@ -17,7 +21,7 @@ def batch_reply(*word_lists):
     for words in word_lists:
         offsets.append(32 * (len(word_lists) + len(items)))
         items.extend([1, 64, 32 * len(words), *words])
-    return "0x" + "".join(f"{word:064x}" for word in [32, len(word_lists), *offsets, *items])
+    return "0x" + abi_words(32, len(word_lists), *offsets, *items)
 
 
 class RpcTest(unittest.TestCase):
@@ -43,28 +47,50 @@ class RpcTest(unittest.TestCase):
             data_dir = Path(directory)
             result = read_snapshot(rpc, 42, data_dir)
             self.assertEqual(read_snapshot(rpc, 42, data_dir), result)
-        self.assertEqual(result, (42, 7, [
+        self.assertEqual(result, (42, block_hash, 7, [
             ("Uniswap V2", f"0x{1:040x}", 10, 20),
             ("SushiSwap", f"0x{2:040x}", 40, 30),
         ]))
         header_call, *batches = rpc.call.call_args_list
         self.assertEqual(header_call, call("eth_getBlockByNumber", ["0x2a", False]))
         self.assertEqual(len(batches), 2)
-        for request, count in zip(batches, (2, 4)):
+
+        # Fixed ABI offsets for these requests. Each tuple holds the target,
+        # allowFailure, payload offset, byte length, and padded payload.
+        lookup = "e6a43905" + abi_words(int(USDC, 16), int(WETH, 16))
+        factory_data = "0x82ad56cb" + abi_words(32, 2, 64, 288)
+        for name in ("Uniswap V2", "SushiSwap"):
+            factory_data += abi_words(int(FACTORIES[name], 16), 0, 96, 68) + lookup.ljust(192, "0")
+
+        pair_data = "0x82ad56cb" + abi_words(32, 4, 128, 288, 448, 608)
+        for pair in (1, 2):
+            for selector in ("0dfe1681", "0902f1ac"):  # token0(), getReserves()
+                pair_data += abi_words(pair, 0, 96, 4) + selector.ljust(64, "0")
+
+        for request, expected_data in zip(batches, (factory_data, pair_data)):
             method, (contract_call, block) = request.args
             self.assertEqual(method, "eth_call")
             self.assertEqual(block, {"blockHash": block_hash, "requireCanonical": True})
             self.assertEqual(contract_call["to"], MULTICALL3)
-            self.assertEqual(contract_call["data"][:10], "0x82ad56cb")
-            self.assertEqual(int(contract_call["data"][74:138], 16), count)
+            self.assertEqual(contract_call["data"], expected_data)
 
-    def test_latest_refreshes_a_replaced_block_at_same_height(self):
+    def test_cached_and_replacement_blocks_keep_their_own_hash_and_fee(self):
         first = {"number": "0x2a", "hash": "0x" + "ab" * 32, "baseFeePerGas": "0x7"}
         second = {"number": "0x2a", "hash": "0x" + "cd" * 32, "baseFeePerGas": "0x8"}
         rpc = Mock()
-        rpc.call.side_effect = [first, second]
+        rpc.call.side_effect = [first, second, second]
         with tempfile.TemporaryDirectory() as directory:
+            cached = Path(directory) / "cached"
+            fresh = Path(directory) / "fresh"
             with patch("gap.read_pools", return_value=[]) as collect:
-                self.assertEqual(read_snapshot(rpc, None, Path(directory))[1], 7)
-                self.assertEqual(read_snapshot(rpc, None, Path(directory))[1], 8)
-        self.assertEqual(collect.call_args_list, [call(rpc, first["hash"]), call(rpc, second["hash"])])
+                original = read_snapshot(rpc, None, cached)
+                replay = read_snapshot(rpc, 42, cached)
+                replacement = read_snapshot(rpc, 42, fresh)
+                refreshed = read_snapshot(rpc, None, cached)
+        self.assertEqual(original, (42, first["hash"], 7, []))
+        self.assertEqual(replay, original)
+        self.assertEqual(replacement, (42, second["hash"], 8, []))
+        self.assertEqual(refreshed, replacement)
+        self.assertEqual(collect.call_args_list, [
+            call(rpc, first["hash"]), call(rpc, second["hash"]), call(rpc, second["hash"])
+        ])

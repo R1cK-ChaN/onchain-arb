@@ -8,21 +8,25 @@ it in the other would return more USDC than it cost.
 
 ```bash
 python3 lessons/01-two-pool-gap/gap.py
-python3 lessons/01-two-pool-gap/gap.py --block 26527491
+python3 lessons/01-two-pool-gap/gap.py --block 26527856
 ```
 
-The first command selects the latest block. The second reproduces the
-observation below. For block 26527491, the script saves the block hash, base
-fee and pool reserves in `data/block-26527491.json`. A repeat run with the
-same block number works offline. Without the cache, the RPC endpoint must
-still serve that block's state. Set `RPC_URL` to use another free public
-endpoint.
+The first command selects the latest block. The second replays the hash,
+base fee and reserves in `data/block-26527856.json` offline if that file
+exists. Otherwise it reads and caches the state at that height, which the
+node must still serve.
+A chain reorganization can replace a block at the same height (PF-200).
+Compare the full hash on the first output line with the one under
+**Observed** to confirm the same state. Set `RPC_URL` to use another free
+public endpoint.
 
 ## What it does
 
-1. Read one block header. In one Multicall3 request, ask both factories for
-   their WETH/USDC pairs (PF-2). In a second request, read each pair's token
-   order and reserves (PF-3). Both batches use the header's hash (PF-22).
+1. For a live read, fetch one block header. Use one Multicall3 request
+   (PF-22) to ask both factories for their WETH/USDC pairs (PF-2). Use a
+   second request to read each pair's token order and reserves (PF-3).
+   Both requests use the header's hash and require the block to be on the
+   node's canonical chain at the time of the call (PF-200).
 2. Compare the reserve ratios to find the cheaper WETH. Express the price
    difference in basis points (bps) relative to that cheaper price.
 3. Buy WETH in the cheaper pool and sell it in the dearer pool. Each swap
@@ -37,18 +41,20 @@ endpoint.
 
 See the [protocol facts](../../docs/protocol-facts.md).
 
-## Observed at block 26527491
+## Observed at block 26527856
+
+Block hash `0xfdf7f5069308d4cdfbcb1439243e438673695046b29011bdcab1cc523ee8569e`.
 
 | Pool | USDC reserve | WETH reserve | USDC per WETH |
 |---|---:|---:|---:|
-| Uniswap V2 | 8,278,660.229926 | 4,996.874318910544470642 | 1,656.767752 |
-| SushiSwap | 108,442.935411 | 65.456646025410956082 | 1,656.713901 |
+| Uniswap V2 | 8,288,650.791747 | 4,990.869576133797481346 | 1,660.762852 |
+| SushiSwap | 108,523.818339 | 65.405290813473262283 | 1,659.251369 |
 
-The gap was **0.33 bps**. Using these reserves, 1,000.00 USDC bought
-0.596311354189407702 WETH on SushiSwap. Selling that WETH on Uniswap V2
-returned **984.868394 USDC**, a loss of **15.131606 USDC** before gas.
+The gap was **9.11 bps**. At these reserves, 1,000.00 USDC would buy
+0.595403466938961935 WETH on SushiSwap. Selling that WETH on Uniswap V2
+would return **985.740243 USDC**, a loss of **14.259757 USDC** before gas.
 
-![At block 26527491 the quoted gap was 0.33 bps. The two-fee threshold was 60.27 bps.](figures/fee-band.svg)
+![At block 26527856 the quoted gap was 9.11 bps. The two-fee threshold was 60.27 bps.](figures/fee-band.svg)
 
 ## Reading the result
 
@@ -58,10 +64,10 @@ That puts the threshold at about **60.27 bps**. The fees set no upper limit
 on how far the two pools' quoted prices can move apart. Above the threshold,
 price impact and integer rounding still affect how much a trade returns.
 
-At block 26527491 the gap was below the threshold, so no input could earn a
-positive gross profit. The earlier example at block 26499213 had a wider gap
-of 3.22 bps. The same 1,000.00 USDC trade returned 985.260005 USDC there,
-also a loss before gas.
+At block 26527491 the gap was 0.33 bps and the same 1,000.00 USDC quote
+returned 984.868394 USDC. The gap at block 26527856 was wider. Both gaps
+fell below the threshold, so no input could earn a positive gross profit
+at either block close.
 
 ## What this lesson cannot tell
 
@@ -78,6 +84,8 @@ python3 lessons/01-two-pool-gap/figures.py
 python3 -m unittest discover -s lessons/01-two-pool-gap
 ```
 
-The tests compare rounded profits with an exhaustive search on small pools,
-check the pinned gas estimate and cached reads, and reproduce the saved SVG
-byte for byte.
+The tests check the buy and sell pools and both swap amounts at block
+26527491. They compare rounded profits with an exhaustive search on small
+pools and check the pinned gas estimate. They also check the contents of
+both Multicall3 requests, distinguish cached and replacement block hashes,
+and reproduce the saved SVG byte for byte.

@@ -80,7 +80,7 @@ class Rpc:
         return reply["result"]
 
     def eth_calls(self, calls, block_hash):
-        """Require every call in this batch to succeed at the selected header."""
+        """Require every call to succeed at this canonical block hash (PF-200)."""
         params = [
             {"to": MULTICALL3, "data": encode_aggregate3(calls)},
             {"blockHash": block_hash, "requireCanonical": True},
@@ -161,7 +161,7 @@ def read_pools(rpc, block_hash):
 
 
 def read_snapshot(rpc, block=None, data_dir=DATA):
-    """Return the block number, base fee in wei per gas and both oriented pools."""
+    """Return the block number, hash, base fee in wei per gas and both oriented pools."""
     header = None
     if block is None:
         header = rpc.call("eth_getBlockByNumber", ["latest", False])
@@ -170,7 +170,8 @@ def read_snapshot(rpc, block=None, data_dir=DATA):
     if path.exists():
         cached = json.loads(path.read_text())
         if header is None or cached["hash"] == header["hash"]:
-            return block, cached["base_fee_per_gas"], [tuple(pool) for pool in cached["pools"]]
+            pools = [tuple(pool) for pool in cached["pools"]]
+            return block, cached["hash"], cached["base_fee_per_gas"], pools
 
     if header is None:
         header = rpc.call("eth_getBlockByNumber", [hex(block), False])
@@ -184,7 +185,7 @@ def read_snapshot(rpc, block=None, data_dir=DATA):
         staged = Path(temp) / path.name
         staged.write_text(json.dumps(snapshot, indent=2) + "\n")
         staged.replace(path)
-    return block, base_fee, pools
+    return block, header["hash"], base_fee, pools
 
 
 def amount_out(amount_in, reserve_in, reserve_out):
@@ -250,9 +251,9 @@ def main():
         parser.error("--gas-units must be nonnegative")
 
     rpc = Rpc(os.environ.get("RPC_URL", DEFAULT_RPC_URL))
-    block, base_fee, pools = read_snapshot(rpc, args.block)
+    block, block_hash, base_fee, pools = read_snapshot(rpc, args.block)
 
-    print(f"block {block}")
+    print(f"block {block} ({block_hash})")
     print()
     for name, pair, usdc, weth in pools:
         price = usdc * 10**WETH_DECIMALS / (weth * 10**USDC_DECIMALS)

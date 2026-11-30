@@ -1,4 +1,4 @@
-"""Offline checks for the gas comparison printed by the lesson."""
+"""Offline checks for the route, swap amounts and gas comparison in the report."""
 
 import io
 import sys
@@ -15,9 +15,11 @@ class ReportTest(unittest.TestCase):
         ("SushiSwap", "0x02", 2_040_000 * 10**6, 1_000 * 10**18),
     ]
 
-    def report(self, base_fee_gwei, current_quote_gwei, pools=None):
-        block = 26499213
-        snapshot = (block, base_fee_gwei * 10**9, self.pools if pools is None else pools)
+    def report(self, base_fee_gwei, current_quote_gwei, pools=None, block=42):
+        block_hash = "0x" + "ab" * 32
+        snapshot = (
+            block, block_hash, base_fee_gwei * 10**9, self.pools if pools is None else pools
+        )
         with (
             patch.object(sys, "argv", ["gap.py", "--block", str(block)]),
             patch.object(gap, "read_snapshot", return_value=snapshot) as read,
@@ -27,7 +29,21 @@ class ReportTest(unittest.TestCase):
             gap.main()
         self.assertEqual(read.call_args.args[1], block)
         rpc.assert_not_called()
-        return output.getvalue()
+        report = output.getvalue()
+        self.assertEqual(report.splitlines()[0], f"block {block} ({block_hash})")
+        return report
+
+    def test_buys_on_sushiswap_at_block_26527491(self):
+        pools = [
+            ("Uniswap V2", "0x01", 8_278_660_229_926, 4_996_874_318_910_544_470_642),
+            ("SushiSwap", "0x02", 108_442_935_411, 65_456_646_025_410_956_082),
+        ]
+        report = self.report(1, 1, pools, block=26527491)
+        self.assertIn("cheaper in SushiSwap, dearer in Uniswap V2", report)
+        self.assertIn(
+            "1,000.00 USDC in -> 0.596311354189407702 WETH -> 984.868394 USDC back",
+            report,
+        )
 
     def test_pinned_gas_comparison_ignores_current_quote(self):
         cheap = self.report(base_fee_gwei=1, current_quote_gwei=1)

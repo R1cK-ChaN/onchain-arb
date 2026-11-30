@@ -3,9 +3,9 @@
 from pathlib import Path
 
 
-# README.md, "Observed at block 26527491".
-BLOCK = 26_527_491
-GAP_BPS = 0.33
+# README.md, "Observed at block 26527856".
+BLOCK = 26_527_856
+GAP_BPS = 9.11
 THRESHOLD_BPS = 60.27
 
 
