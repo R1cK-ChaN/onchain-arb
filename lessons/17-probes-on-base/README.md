@@ -13,11 +13,11 @@ From the repository root, with Python 3.10 or later:
 python3 lessons/17-probes-on-base/probes.py
 ```
 
-The default reproduces Base blocks 64,190,308–64,190,607. To repeat the
+The default reproduces Base blocks 64,209,518–64,209,817. To repeat the
 shorter observation below, or to pick a new finalized end block once:
 
 ```bash
-python3 lessons/17-probes-on-base/probes.py --end 64190607 --blocks 60
+python3 lessons/17-probes-on-base/probes.py --end 64209817 --blocks 60
 python3 lessons/17-probes-on-base/probes.py --finalized --blocks 60
 ```
 
@@ -47,82 +47,88 @@ fees in wei, and any token route the script matched.
    the next input in its smallest unit. At least two different pools must
    participate. A repeated pool or an unverified emitter with a supported
    swap signature disqualifies the route. For Uniswap V4, match one swap
-   from the official manager to one factory-verified pool. Require two swap
-   logs and exactly three ERC-20 transfers that agree on token, amount and
-   address all the way from the target back to itself.
+   from the official manager to one factory-verified pool. Require two
+   supported swap logs and exactly three ERC-20 transfers. The tokens, amounts
+   and addresses must match all the way back to the target. Ignore other
+   event types.
    [Batch reads](../../docs/protocol-facts.md#pf-22) ·
    [Base deployments](../../docs/protocol-facts.md#pf-68) ·
    [Event layouts](../../docs/protocol-facts.md#pf-69)
 4. A **fill** is a successful receipt with a matching loop. A **cycle target**
    has at least one fill and meets the silent-call threshold. For each
-   frequently called contract, the attempt count is every ordinary call to
-   that contract in the window. Fills, silent calls, reverts and other
-   logged successes add up to attempts. The fill rate is fills divided by
+   screened target, count an ordinary call as an attempt only if the target
+   had nonempty code without a delegation indicator at the end of that call's
+   block. The CSV uses this rule for `frequent_contract_call` and
+   `cycle_target_call`. Fills, silent calls, reverts and other logged
+   successes add up to attempts. The fill rate is fills divided by
    attempts. The gas shares below divide by all gas **used** in the window.
 
 ## Observed
 
-On November 30, 2026, the public endpoint returned 64,190,607 as finalized.
+On November 30, 2026, the public endpoint returned 64,209,817 as finalized.
 The first screen covered its last 60 blocks. We then extended it to 300
 blocks with the same end and the same five-call threshold. The short
 window is included in the long one.
 
-| | 64,190,548–64,190,607 | 64,190,308–64,190,607 |
+| | 64,209,758–64,209,817 | 64,209,518–64,209,817 |
 |---|---:|---:|
-| UTC, first to last block | 08:48:05.200–08:48:17.000 | 08:47:17.200–08:48:17.000 |
-| Transactions | 1,251 | 6,448 |
-| Block gas used | 214,876,748 | 1,056,575,672 |
-| Frequent contract targets screened | 9 | 21 |
-| Of those, targets with a verified DEX swap | 3 | 5 |
+| UTC, first to last block | 09:52:07.200–09:52:19.000 | 09:51:19.200–09:52:19.000 |
+| Transactions | 1,159 | 6,840 |
+| Block gas used | 203,188,100 | 1,158,211,312 |
+| Frequent contract targets screened | 11 | 19 |
+| Of those, targets with a verified DEX swap | 3 | 6 |
 | Targets with a matched cycle | 0 | 1 |
-| All successful silent contract calls | 222 | 1,055 |
-| Their share of block gas | 3.622% | 3.487% |
-| All reverted transactions | 88 | 929 |
-| Their share of block gas | 2.887% | 5.567% |
-| All calls at cycle targets, share of block gas | 0% | 0.196% |
-| Silent calls at cycle targets, share of block gas | 0% | 0.024% |
-| Reverts at cycle targets, share of block gas | 0% | 0% |
+| All successful silent contract calls | 227 | 1,354 |
+| Gas used by those calls (% of block gas) | 8,123,678 (3.998%) | 51,637,768 (4.458%) |
+| All reverted transactions | 153 | 1,050 |
+| Gas used by those transactions (% of block gas) | 12,622,980 (6.212%) | 69,348,564 (5.988%) |
+| Gas used by all attempts at cycle targets (% of block gas) | 0 (0%) | 2,115,603 (0.183%) |
+| Of that, gas used by silent calls (% of block gas) | 0 (0%) | 242,175 (0.021%) |
+| Of that, gas used by reverts (% of block gas) | 0 (0%) | 0 (0%) |
 
-One contract qualified in blocks 64,190,308–64,190,607. The script prints
+One contract qualified in blocks 64,209,518–64,209,817. The script prints
 the same breakdown for every screened target, including those with zero
 matched cycles.
 
 | Target | Attempts | Fills | Fill rate | Silent | Reverted | Other logged | Silent gas | Silent fees (wei) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `0xecd4ccce64c13499895a61cf9f16bcf3280167cd` | 16 | 9 | 56.25% | 7 | 0 | 0 | 250,720 | 5,678,550,541,109 |
+| `0xecd4ccce64c13499895a61cf9f16bcf3280167cd` | 15 | 7 | 46.667% | 7 | 0 | 1 | 242,175 | 1,458,557,936,464 |
 
-![In Base blocks 64,190,308–64,190,607, one of 21 screened targets had a matched cycle. Its 16 calls comprised 9 fills and 7 silent successes, with 0 reverts and 0 other logged successes.](figures/call-outcomes.svg)
+![In Base blocks 64,209,518–64,209,817, 1 of 19 screened targets had a matched cycle. Its 15 attempts comprised 7 fills, 7 silent calls, 0 reverts and 1 other logged success.](figures/call-outcomes.svg)
 
-In the 300 blocks, silent calls at this target used 250,720 gas. Reverts
-across all targets used 58,824,094 gas, or 5.567% of the total. By
-transaction count the reverted share was 929/6,448 (14.408%) across the
-window and 0/16 at the cycle target. In the 60-block screen there was no
-qualifying contract, so the fill rate there has no denominator.
+By transaction count, 1,050/6,840 (15.351%) reverted in the 300 blocks,
+including 0/15 at the cycle target. In the 60-block screen there was no
+cycle target, so the fill rate for that group has no denominator.
 
 ## Reading the result
 
-In the 300 blocks, all 204 calls to
-`0x998b2f003e79c01b88b3cdbfde90cadef53d996b` succeeded
-without logs. They used 8,057,802 gas. The window contains no trade at that
-target to explain what it did. The target with seven silent calls provided
-much stronger evidence because its other receipts showed both legs.
+In the new 300-block window, the 218 calls to
+`0x998b2f003e79c01b88b3cdbfde90cadef53d996b` used 8,616,526 gas.
+All 218 receipts showed success and contained no logs. None recorded a swap.
+The receipts do not show what the calls did internally.
 
-At block 64,190,402, position 2, the cycle target paid 70,144,717 units
-of token `0x8335…2913` to a PancakeSwap V3 pool. The next pool received
-616,963,057,787,927,967,344 units of `0x29cc…bdca` and paid 70,190,528
-units of the first token back to the target. The difference was 45,811
-units before the transaction fee. Both swap logs and all three transfers
-are in the receipt. [Round-trip transaction](https://basescan.org/tx/0x97f366982e49b83f5c0cee88552adcbedd04f000e7ee88c898a9945c51028a12)
+The earlier screen at blocks 64,190,308–64,190,607 reported 9/16 fills
+(56.25%) at the same cycle target that now shows 7/15 (46.667%).
+All five matched V4 receipts in the new window had exactly five logs, so
+the extra-event fix did not change its count. The complete earlier window
+was not replayed with the fix.
 
-Six of this target's nine fills used the V4 manager. In block 64,190,391,
-one of those receipts shows 18,571,644 units of the first token paid out
-and 18,611,217 returned. The transfer between the manager and the other
-pool exactly matches both swap amounts for the intermediate token.
-[V4 round-trip transaction](https://basescan.org/tx/0x3fb52e529683d196a5163faa227ad72447c8eef04f397cb791b7095328243b93)
+At block 64,209,538, position 6, the cycle target paid 3,743,476 units of
+`0x8335…2913` to an Aerodrome Slipstream pool. A PancakeSwap V3 pool
+received 35,666,306,307,475,833,206 units of `0xbf92…7cdd` and returned
+3,747,904 units of the starting token to the target. The difference was
+4,428 units before fees. Both swaps and all three transfers are in the
+receipt. [Round-trip transaction](https://basescan.org/tx/0xed7578f97078f8a2450d1ea0282ff67ed28560b8390ba68fcea898f3b56463e7)
 
-A different target used two pools at block 64,190,548. Both pools took
+At block 64,209,720, the same target paid 14,709,533 units of
+`0x8335…2913` to the V4 manager. The manager sent 42,402,275,914,692,892,096
+units of `0x624e…8831` to a Uniswap V3 pool. The pool returned 14,712,531
+units of the starting token to the target.
+[V4 round-trip transaction](https://basescan.org/tx/0xfe12ab2a4d5f934b780286595505af2c553df7f5cca996002d53f2c07f0d27ad)
+
+A different target used two pools at block 64,209,593. Both pools took
 `0xe0cd…` and paid out `0x8335…`. This was a split sale. Counting two
-swap logs as a fill would have misclassified it. [Split-sale transaction](https://basescan.org/tx/0x5c6703bc4107e648268c97f93152bca802930e729728f27ba635451b54330640)
+swap logs as a fill would have misclassified it. [Split-sale transaction](https://basescan.org/tx/0xed827b4622d486330f6c9cbd1c99362f275c05975cf6a973962d0299f1721229)
 
 Solmaz, Heimbach, Vonlanthen and Wattenhofer attributed **51%** of Base
 gas in Q1 2025 to identified cyclic-arbitrage contracts. Their no-swap
@@ -131,11 +137,12 @@ traces to see calls into DEX contracts. Over the paper's longer August
 2023–May 2025 window, **6.3%** of DEX-interacting transactions at those
 contracts on Base executed a trade, compared with **95.8%** on Ethereum.
 That trade measure requires a swap. This lesson requires a recognized
-round trip for each fill and includes every ordinary call to the target
-in its denominator. [Paper, sections 4 and 5](https://arxiv.org/html/2506.14768v2#S4)
+round trip for each fill. Its denominator counts ordinary calls to screened
+targets that passed the code check at the end of the call's own block.
+[Paper, sections 4 and 5](https://arxiv.org/html/2506.14768v2#S4)
 
 Base introduced a minimum base fee after the paper's window. The execution
-base fee in these 300 headers ranged from 5,000,000 to 5,026,706 wei per gas.
+base fee in these 300 headers ranged from 5,000,000 to 5,032,602 wei per gas.
 During the paper's window, blocks were two seconds apart. Base subsequently
 introduced 200 ms Flashblock preconfirmations, then replaced them with
 canonical blocks at that cadence. Each of the 299 adjacent header timestamps

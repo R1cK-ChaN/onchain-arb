@@ -171,6 +171,28 @@ class V4Cycles(unittest.TestCase):
         self.assertEqual(swaps.swap_emitters(self.logs), {PANCAKE_AB})
         self.assertEqual(swaps.cycle_route(self.logs, POOLS, self.target), (TOKEN_A, TOKEN_B, TOKEN_A))
 
+    def test_unrelated_event_preserves_v4_cycle(self):
+        other = {"address": address(50), "topics": ["0x" + word(99)], "data": "0x"}
+        self.assertEqual(swaps.cycle_route([*self.logs, other], POOLS, self.target),
+                         (TOKEN_A, TOKEN_B, TOKEN_A))
+
+    def test_v2_sync_before_swap_preserves_v4_cycle(self):
+        sync = {
+            "address": PAIR_AB,
+            "topics": ["0x1c411e9a96e071241c2f21f7726b17ae89e3cab4c78be50e062b03a9fffbbad1"],
+            "data": "0x" + word(1010) + word(5015),
+        }
+        receipt = [
+            self.manager_swap(13, -50),
+            self.transfer(TOKEN_A, swaps.V4_MANAGER, self.target, 13),
+            self.transfer(TOKEN_A, self.target, PAIR_AB, 10),
+            self.transfer(TOKEN_B, PAIR_AB, swaps.V4_MANAGER, 50),
+            sync,
+            event(PAIR_AB, 10, 0, 0, 50),
+        ]
+        self.assertEqual(swaps.cycle_route(receipt, POOLS, self.target),
+                         (TOKEN_A, TOKEN_B, TOKEN_A))
+
     def test_manager_can_receive_the_initial_payment(self):
         manager = swaps.V4_MANAGER
         receipt = [self.manager_swap(-10, 50), event(PANCAKE_AB, -13, 50),

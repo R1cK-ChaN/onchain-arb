@@ -132,13 +132,36 @@ class WindowTests(unittest.TestCase):
         self.assertFalse(rows[1].contract)
         self.assertTrue(rows[6].contract)
 
-    def test_csv_covers_every_position_and_keeps_the_receipt_fields(self):
-        rows, groups, _ = self.classify(2)
+    def csv_entries(self, rows, groups):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "transactions.csv"
             probes.save_csv(path, rows, groups)
             with path.open(newline="") as handle:
-                entries = list(csv.DictReader(handle))
+                return list(csv.DictReader(handle))
+
+    def test_cycle_target_attempts_exclude_a_predeployment_transfer(self):
+        fill = receipt(BOT, 40, logs=[swap(PAIR, (7, 0, 0, 10)), swap(SECOND_PAIR, (0, 10, 8, 0))])
+        self.blocks = [
+            block(15, [receipt(BOT, 3)]),
+            block(16, [receipt(BOT, 10) for _ in range(5)] + [fill]),
+        ]
+        reader = Mock()
+        reader.contracts.side_effect = lambda targets, header: {
+            target: header["number"] == hex(16) for target in targets
+        }
+        with patch("probes.verified_pools", return_value=POOLS):
+            rows, groups, pools = probes.classify(reader, self.blocks, 5)
+        self.assertIn("Fill rate at cycle targets 1/6 = 16.667%", self.report(rows, groups, pools))
+
+        entries = self.csv_entries(rows, groups)
+        for field in ("frequent_contract_call", "cycle_target_call"):
+            self.assertEqual([row[field] for row in entries], ["0"] + ["1"] * 6)
+        self.assertEqual([row["silent_contract_call"] for row in entries], ["0"] + ["1"] * 5 + ["0"])
+        self.assertEqual([row["screened_swap"] for row in entries], [""] + ["0"] * 5 + ["1"])
+
+    def test_csv_covers_every_position_and_keeps_the_receipt_fields(self):
+        rows, groups, _ = self.classify(2)
+        entries = self.csv_entries(rows, groups)
         expected = [(15, i) for i in range(6)] + [(16, i) for i in range(7)]
         self.assertEqual([(int(r["block"]), int(r["position"])) for r in entries], expected)
         self.assertEqual(entries[0]["cycle_target_call"], "0")  # deposit to BOT

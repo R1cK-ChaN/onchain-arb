@@ -16,7 +16,7 @@ from swaps import cycle_route, decode_swap, is_v4_swap, swap_emitters, swap_logs
 
 
 DATA = Path(__file__).resolve().parent / "data"
-END_BLOCK = 64_190_607
+END_BLOCK = 64_209_817
 DEFAULT_RPC = "https://mainnet.base.org"
 DEPOSIT = 0x7E
 

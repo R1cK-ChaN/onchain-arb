@@ -211,7 +211,7 @@ def v4_cycle(logs, manager_swap, pool_swap, pools, target):
     pool_address = pool_swap["address"].lower()
     pool = pools.get(pool_address)
     deltas = v4_deltas(manager_swap)
-    if not pool or not deltas or len(logs) != 5 or not target:
+    if not pool or not deltas or not target:
         return ()
     target = target.lower()
     pool_leg = decode_swap(pool_swap, pool)
