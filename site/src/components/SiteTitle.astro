@@ -1,0 +1,9 @@
+---
+const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+
+<a class="course-wordmark" href={siteTitleHref}>
+  <img src={`${base}/favicon.svg`} alt="" width="30" height="30" />
+  <span translate="no">{siteTitle}</span>
+</a>

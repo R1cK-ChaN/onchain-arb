@@ -1,0 +1,23 @@
+---
+import LanguageSelect from '@astrojs/starlight/components/LanguageSelect.astro';
+import { siteUrl } from '../../settings.mjs';
+
+const { lang, head } = Astro.locals.starlightRoute;
+const otherLang = lang === 'en' ? 'zh-CN' : 'en';
+const hasCounterpart = head.some(({ attrs }) => attrs?.hreflang === otherLang);
+const otherHome = siteUrl.pathname + (otherLang === 'en' ? '' : 'zh-cn/');
+---
+
+{hasCounterpart
+  ? <LanguageSelect />
+  : <a href={otherHome} lang={otherLang} hreflang={otherLang}>
+      {otherLang === 'en' ? 'English home' : '中文首页'}
+    </a>}
+
+<style>
+  a {
+    color: var(--sl-color-text-accent);
+    font-size: var(--sl-text-sm);
+    text-underline-offset: 0.2em;
+  }
+</style>

@@ -6,3 +6,15 @@ out/
 cache/
 broadcast/
 data/
+
+# Course site dependencies and generated output
+/site/node_modules/
+/site/.npm-cache/
+/site/.astro/
+/site/dist/
+/site/src/generated/
+/site/src/content/docs/lessons/
+/site/src/content/docs/reference/
+/site/src/content/docs/zh-cn/lessons/
+/site/src/content/docs/zh-cn/reference/
+/site/public/figures/

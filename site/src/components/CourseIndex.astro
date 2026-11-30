@@ -1,0 +1,73 @@
+---
+import data from '../generated/course.json';
+
+interface Props { locale: 'en' | 'zh-cn' }
+interface Entry { title: string; summary: string }
+const course: {
+  lessons: { slug: string; number: string; needs: string[]; en: Entry; zh?: Entry }[];
+  references: { slug: string; en?: { title: string }; zh?: { title: string } }[];
+} = data;
+const { locale } = Astro.props;
+const zh = locale === 'zh-cn';
+const { siteTitleHref } = Astro.locals.starlightRoute;
+const home = siteTitleHref.replace(/\/$/, '');
+const referenceLabels: Record<string, string> = {
+  'protocol-facts': '协议事实',
+  glossary: '术语表',
+  literature: '参考文献',
+};
+const rules = zh
+  ? ['只读取公开的链上数据和订单簿。', '所有交易都在本地分叉中模拟，不向公共网络发送交易。', '课程用于学习，不构成投资建议。']
+  : ['Public networks and order books are read-only.', 'Transactions run on a local fork. Nothing is sent to a live network.', 'This course is for education. It is not financial advice.'];
+
+// The number already has a column in the course index.
+function rowTitle(title: string) {
+  const text = title.replace(/^(?:Lesson\s+\d+|第\s*[\d一二三四五六七八九十百]+\s*[课讲])\s*[:：]\s*/i, '');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+---
+
+<div class="course-index not-content">
+  <section class="lesson-path" aria-labelledby="lessons">
+    <header class="path-heading">
+      <h2 id="lessons">{zh ? '课程目录' : 'Lesson path'}</h2>
+      <span>{zh ? `共 ${course.lessons.length} 课` : `${course.lessons.length} lessons`}</span>
+    </header>
+    <ol class="path-list" role="list">
+      {course.lessons.map((lesson) => {
+        const entry = (zh && lesson.zh) || lesson.en;
+        const lang = zh && lesson.zh ? 'zh-CN' : 'en';
+        return (
+          <li class="path-row">
+            <span class="path-number" aria-hidden="true">{lesson.number}</span>
+            <div class="path-entry">
+              <h3>
+                <a lang={lang} href={`${home}/lessons/${lesson.slug}/`}>{rowTitle(entry.title)}</a>
+              </h3>
+              <p lang={lang}>{entry.summary}</p>
+              <div class="path-tools">
+                <span>{zh ? '所需工具' : 'Needs'}</span>
+                {lesson.needs.length ? lesson.needs.join(' + ') : (zh ? '无' : 'None')}
+              </div>
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  </section>
+
+  <aside class="course-notes" aria-label={zh ? '课程说明与参考资料' : 'Course notes and references'}>
+    <section>
+      <h2>{zh ? '实验规则' : 'Working rules'}</h2>
+      <ul class="rule-list" role="list">{rules.map((rule) => <li>{rule}</li>)}</ul>
+    </section>
+    <nav class="references" aria-labelledby="references">
+      <h2 id="references">{zh ? '参考资料' : 'Reference'}</h2>
+      <ul role="list">
+        {course.references.filter((ref) => ref.en || zh).map((ref) => (
+          <li><a href={`${home}/reference/${ref.slug}/`}>{zh ? (ref.zh?.title || referenceLabels[ref.slug] || ref.en?.title) : ref.en?.title}</a></li>
+        ))}
+      </ul>
+    </nav>
+  </aside>
+</div>

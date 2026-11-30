@@ -1,0 +1,20 @@
+---
+interface Props { zh: boolean }
+const { zh } = Astro.props;
+---
+
+<figure class="fork-figure">
+  <div class="fork-drawing" aria-hidden="true" dir="ltr">
+    <div class="fork-chain-line"></div>
+    <div class="fork-branch-line"></div>
+    {['earlier', 'pinned', 'later', 'local'].map((position) => (
+      <div class:list={['fork-block', position]}>
+        <i class="face-top"></i><i class="face-left"></i><i class="face-right"></i>
+      </div>
+    ))}
+    <span class="chain-label">{zh ? '公共链' : 'Public chain'}</span>
+    <span class="pinned-label">{zh ? '固定区块' : 'Pinned block'}</span>
+    <span class="fork-label">{zh ? '本地分叉' : 'Local fork'}</span>
+  </div>
+  <figcaption>{zh ? '在本地分叉上，从同一区块状态重复实验。' : 'A local fork lets you repeat an experiment from the same block.'}</figcaption>
+</figure>

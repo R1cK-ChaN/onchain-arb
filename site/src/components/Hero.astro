@@ -1,0 +1,27 @@
+---
+import { Icon } from '@astrojs/starlight/components';
+import DefaultHero from '@astrojs/starlight/components/Hero.astro';
+import course from '../generated/course.json';
+import ForkDiagram from './ForkDiagram.astro';
+
+const { entry, locale, siteTitleHref } = Astro.locals.starlightRoute;
+const zh = locale === 'zh-cn';
+const { title, tagline } = entry.data.hero!;
+const firstLesson = course.lessons[0];
+const isHome = Astro.url.pathname === siteTitleHref;
+---
+
+{isHome ? <div class="course-hero">
+  <div class="course-intro">
+    <p class="course-kind">{zh ? '实验手册' : 'Field guide'}</p>
+    <h1 id="_top" data-page-title>{title}</h1>
+    <p class="course-deck">{tagline}</p>
+    {firstLesson && (
+      <a class="course-start" href={`${siteTitleHref.replace(/\/$/, '')}/lessons/${firstLesson.slug}/`}>
+        {zh ? `从第 ${firstLesson.number} 课开始` : `Start with lesson ${firstLesson.number}`}
+        <Icon name="right-arrow" size="1.1em" />
+      </a>
+    )}
+  </div>
+  <ForkDiagram zh={zh} />
+</div> : <DefaultHero />}
