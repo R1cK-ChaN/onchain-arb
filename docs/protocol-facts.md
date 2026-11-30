@@ -949,6 +949,8 @@ An amended result restarts the timer. Settlement pays positions and sets
 
 - **Source:** [Get Markets](https://docs.kalshi.com/api-reference/market/get-markets.md),
   [Market Lifecycle](https://docs.kalshi.com/getting_started/market_lifecycle.md).
+- **Checked:** 2026-11-30
+
 ## Arbitrum
 
 ### PF-86
