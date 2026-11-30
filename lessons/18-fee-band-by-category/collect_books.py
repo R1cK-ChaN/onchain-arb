@@ -215,10 +215,11 @@ def event_batches(events):
         yield batch
 
 
-def top(side):
-    if not side:
+def top(levels, best_price):
+    if not levels:
         return None
-    price, size = to_micro(side[-1]["price"]), to_micro(side[-1]["size"])
+    level = best_price(levels, key=lambda level: to_micro(level["price"]))
+    price, size = to_micro(level["price"]), to_micro(level["size"])
     if not 0 <= price <= MICRO or size <= 0:
         raise ValueError("Invalid top of book")
     return [price, size]
@@ -247,8 +248,8 @@ def read_poll(events, index):
             if not book.get("hash") or not book.get("timestamp"):
                 continue
             poll["books"][token] = {
-                "bid": top(book["bids"]),
-                "ask": top(book["asks"]),
+                "bid": top(book["bids"], max),
+                "ask": top(book["asks"], min),
                 "hash": book["hash"],
                 "timestamp_ms": int(book["timestamp"]),
                 "read_ms": read_ms,

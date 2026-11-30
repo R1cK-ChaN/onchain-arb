@@ -204,7 +204,7 @@ def format_report(analysis):
                          len(group.crossing_events), f"{mgap}/{mfee}"))
         lines.append("")
         lines.extend(table((label, "side", "events", "states", "ratios", "ratio p10/p50/p90/max",
-                            "edge", "gap>0", "gap>fee", "events>fee", "median gap/fee (pUSD)"), rows))
+                            "edge", "gap>0", "gap>fee", "events>fee", "median gap (pUSD)/fee (USDC)"), rows))
 
     lines.extend(["", "Fee rate and tradable outcome count together"])
     rows = []

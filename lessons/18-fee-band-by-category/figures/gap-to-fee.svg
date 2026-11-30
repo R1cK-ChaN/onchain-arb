@@ -8,7 +8,7 @@
     .p90 { fill: #168579; }
   </style>
   <text x="12" y="26" font-size="21" font-weight="bold">Gaps relative to fees</text>
-  <text x="12" y="49">2026-11-30 · 09:09:17.173–09:39:26.958 UTC</text>
+  <text x="12" y="49">2026-11-30 · 10:04:16.857–10:14:23.856 UTC</text>
   <circle cx="17" cy="75" r="4" class="p90"/>
   <text x="29" y="80">90th percentile</text>
   <path d="M163 69v12" class="range"/>
@@ -16,26 +16,26 @@
   <text x="12" y="110" font-weight="bold">Fee rate / side</text>
   <text x="307" y="110" text-anchor="middle">Break-even</text>
   <path d="M307 116V282" stroke="currentColor" stroke-dasharray="4 4"/>
-  <text x="12" y="150">0.01 bid</text>
-  <path d="M101.80 145H275.32 M275.32 139v12" class="range"/>
-  <circle cx="101.80" cy="145" r="4" class="p90"/>
-  <text x="101.80" y="136" text-anchor="end">-1.85</text>
-  <text x="275.32" y="136" text-anchor="end">0.56</text>
-  <text x="12" y="190">0.01 ask</text>
-  <path d="M121.96 185H322.84 M322.84 179v12" class="range"/>
-  <circle cx="121.96" cy="185" r="4" class="p90"/>
-  <text x="121.96" y="176" text-anchor="end">-1.57</text>
-  <text x="322.84" y="176" text-anchor="start">1.22</text>
-  <text x="12" y="230">0.05 bid</text>
-  <path d="M224.20 225H306.28 M306.28 219v12" class="range"/>
-  <circle cx="224.20" cy="225" r="4" class="p90"/>
-  <text x="224.20" y="216" text-anchor="end">-0.15</text>
-  <text x="306.28" y="216" text-anchor="end">0.99</text>
-  <text x="12" y="270">0.05 ask</text>
-  <path d="M217.00 265H260.92 M260.92 259v12" class="range"/>
-  <circle cx="217.00" cy="265" r="4" class="p90"/>
-  <text x="217.00" y="256" text-anchor="end">-0.25</text>
-  <text x="260.92" y="256" text-anchor="end">0.36</text>
+  <text x="12" y="145">0.01 bid</text>
+  <path d="M98.20 140H215.56 M215.56 134v12" class="range"/>
+  <circle cx="98.20" cy="140" r="4" class="p90"/>
+  <text x="98.20" y="131" text-anchor="end">-1.90</text>
+  <text x="215.56" y="158" text-anchor="end">-0.27</text>
+  <text x="12" y="185">0.01 ask</text>
+  <path d="M114.04 180H322.84 M322.84 174v12" class="range"/>
+  <circle cx="114.04" cy="180" r="4" class="p90"/>
+  <text x="114.04" y="171" text-anchor="end">-1.68</text>
+  <text x="322.84" y="198" text-anchor="start">1.22</text>
+  <text x="12" y="225">0.05 bid</text>
+  <path d="M224.20 220H260.20 M260.20 214v12" class="range"/>
+  <circle cx="224.20" cy="220" r="4" class="p90"/>
+  <text x="224.20" y="211" text-anchor="end">-0.15</text>
+  <text x="260.20" y="238" text-anchor="end">0.35</text>
+  <text x="12" y="265">0.05 ask</text>
+  <path d="M225.64 260H281.80 M281.80 254v12" class="range"/>
+  <circle cx="225.64" cy="260" r="4" class="p90"/>
+  <text x="225.64" y="251" text-anchor="end">-0.13</text>
+  <text x="281.80" y="278" text-anchor="end">0.65</text>
   <path d="M91 282H345" stroke="currentColor"/>
   <path d="M91 282v5" stroke="currentColor"/>
   <text x="91" y="305" text-anchor="middle">-2</text>
@@ -46,6 +46,6 @@
   <path d="M307 282v5" stroke="currentColor"/>
   <text x="307" y="305" text-anchor="middle">1</text>
   <text x="218" y="327" text-anchor="middle">Gap / one-set fee (×)</text>
-  <text x="12" y="354">All 61 crossings were asks on one event.</text>
+  <text x="12" y="354">All 18 crossings were asks on two events.</text>
   <text x="12" y="375">Fee-free events had no positive gap.</text>
 </svg>

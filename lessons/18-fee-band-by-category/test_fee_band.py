@@ -111,8 +111,33 @@ class DiscoveryTest(unittest.TestCase):
             picked = collect_books.discover(6, directory)
         self.assertCountEqual([spec["id"] for spec in picked], ["1", "2", "4", "5", "7", "8"])
 
+    def test_short_class_redistributes_its_slot_in_volume_order(self):
+        rates = ["0", "0.01", "0.01", "0.01", "0.05", "0.05", "0.05"]
+        candidates = [
+            event([market(10 * i, rate), market(10 * i + 2, rate)], id=str(i))
+            for i, rate in enumerate(rates, 1)
+        ]
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            collect_books, "listed_page", return_value={"discovery_ms": 1, "events": candidates}
+        ):
+            picked = collect_books.discover(6, directory)
+        self.assertEqual([spec["id"] for spec in picked], ["1", "2", "5", "3", "6", "4"])
+
 
 class BooksTest(unittest.TestCase):
+    def test_best_bid_and_ask_keep_their_size_in_either_order(self):
+        bids = [{"price": "0.45", "size": "2.5"}, {"price": "0.44", "size": "7"}]
+        asks = [{"price": "0.46", "size": "8"}, {"price": "0.47", "size": "3.5"}]
+        for bid_levels, ask_levels in ((bids, asks), (bids[::-1], asks[::-1])):
+            with self.subTest(bids=bid_levels, asks=ask_levels):
+                reply = [{"asset_id": "11", "hash": "x", "timestamp": "1",
+                          "bids": bid_levels, "asks": ask_levels}]
+                with patch.object(collect_books, "fetch_json", return_value=reply):
+                    poll = collect_books.read_poll([{"tokens": ["11"]}], 0)
+                book = poll["books"]["11"]
+                self.assertEqual((book["bid"], book["ask"]),
+                                 ([450_000, 2_500_000], [460_000, 8_000_000]))
+
     def test_response_order_and_missing_book_do_not_shift_outcomes(self):
         event = {"tokens": ["11", "12", "13"]}
         raw_books = [

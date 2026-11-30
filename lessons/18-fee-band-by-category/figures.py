@@ -1,16 +1,16 @@
 from pathlib import Path
 
 
-# README.md, "Observed on 2026-11-30", rate/side table and "One event crossed".
+# README.md, "Observed on 2026-11-30", rate/side table.
 # Each pair of ratios is the 90th percentile and maximum for that row.
-WINDOW = "2026-11-30 · 09:09:17.173–09:39:26.958 UTC"
+WINDOW = "2026-11-30 · 10:04:16.857–10:14:23.856 UTC"
 RATIOS = (
-    ("0.01 bid", -1.85, 0.56),
-    ("0.01 ask", -1.57, 1.22),
-    ("0.05 bid", -0.15, 0.99),
-    ("0.05 ask", -0.25, 0.36),
+    ("0.01 bid", -1.90, -0.27),
+    ("0.01 ask", -1.68, 1.22),
+    ("0.05 bid", -0.15, 0.35),
+    ("0.05 ask", -0.13, 0.65),
 )
-CROSSING_READS = 61
+CROSSING_READS = 18
 
 
 def ratio_position(ratio):
@@ -40,7 +40,7 @@ def gap_to_fee():
   <path d="M{boundary} 116V282" stroke="currentColor" stroke-dasharray="4 4"/>"""]
 
     for index, (side, p90, maximum) in enumerate(RATIOS):
-        y = 145 + 40 * index
+        y = 140 + 40 * index
         left = ratio_position(p90)
         right = ratio_position(maximum)
         # Keep each maximum's label on its own side of the break-even line.
@@ -50,7 +50,7 @@ def gap_to_fee():
             f'  <path d="M{left:.2f} {y}H{right:.2f} M{right:.2f} {y - 6}v12" class="range"/>',
             f'  <circle cx="{left:.2f}" cy="{y}" r="4" class="p90"/>',
             f'  <text x="{left:.2f}" y="{y - 9}" text-anchor="end">{p90:.2f}</text>',
-            f'  <text x="{right:.2f}" y="{y - 9}" text-anchor="{anchor}">{maximum:.2f}</text>',
+            f'  <text x="{right:.2f}" y="{y + 18}" text-anchor="{anchor}">{maximum:.2f}</text>',
         ])
 
     parts.append('  <path d="M91 282H345" stroke="currentColor"/>')
@@ -60,7 +60,7 @@ def gap_to_fee():
         parts.append(f'  <text x="{x}" y="305" text-anchor="middle">{tick}</text>')
     parts.extend([
         '  <text x="218" y="327" text-anchor="middle">Gap / one-set fee (×)</text>',
-        f'  <text x="12" y="354">All {CROSSING_READS} crossings were asks on one event.</text>',
+        f'  <text x="12" y="354">All {CROSSING_READS} crossings were asks on two events.</text>',
         '  <text x="12" y="375">Fee-free events had no positive gap.</text>',
         '</svg>',
     ])
