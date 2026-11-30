@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="267" viewBox="0 0 360 267"
+    role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
+  <title id="title">Joint routing came closest</title>
+  <desc id="desc">Each dot shows how far a route's gross WETH gain fell short of the same upper bound. Farther left is closer to the bound.</desc>
+  <style>
+    :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
+  </style>
+  <text x="12" y="26" font-size="21" font-weight="bold">Joint routing came closest</text>
+  <text x="12" y="49">Before gas at block 26,527,347</text>
+  <text x="12" y="70">Shared upper bound: 32,097,739,739,766 wei</text>
+  <text x="12" y="102">Best single cycle</text>
+  <text x="348" y="102" text-anchor="end">7,142,976,452,018 wei</text>
+  <path d="M20 112h320" stroke="currentColor" stroke-opacity=".45"/>
+  <circle cx="335.32" cy="112" r="5" fill="#168579"/>
+  <text x="12" y="148">Greedy cycles</text>
+  <text x="348" y="148" text-anchor="end">99,560,787 wei</text>
+  <path d="M20 158h320" stroke="currentColor" stroke-opacity=".45"/>
+  <circle cx="179.94" cy="158" r="5" fill="#168579"/>
+  <text x="12" y="194">Joint integer replay</text>
+  <text x="348" y="194" text-anchor="end">1,467 wei</text>
+  <path d="M20 204h320" stroke="currentColor" stroke-opacity=".45"/>
+  <circle cx="25.33" cy="204" r="5" fill="#168579"/>
+  <path d="M20 220h320" stroke="currentColor"/>
+  <path d="M20 220v5" stroke="currentColor"/>
+  <text x="20" y="239" text-anchor="middle">1k</text>
+  <path d="M116 220v5" stroke="currentColor"/>
+  <text x="116" y="239" text-anchor="middle">1M</text>
+  <path d="M212 220v5" stroke="currentColor"/>
+  <text x="212" y="239" text-anchor="middle">1B</text>
+  <path d="M308 220v5" stroke="currentColor"/>
+  <text x="308" y="239" text-anchor="middle">1T</text>
+  <text x="180" y="261" text-anchor="middle">Shortfall from the bound (wei, log scale)</text>
+</svg>

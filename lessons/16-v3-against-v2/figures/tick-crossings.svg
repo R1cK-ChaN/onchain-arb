@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="220" viewBox="0 0 360 220"
+    role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
+  <title id="title">Three ticks crossed on V3</title>
+  <desc id="desc">The swap crossed three initialized ticks and ended at tick 197789. QuoterV2 also counted the next boundary at 197780.</desc>
+  <style>
+    :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
+  </style>
+  <text x="12" y="25" font-size="21" font-weight="bold">Three ticks crossed on V3</text>
+  <text x="12" y="48">1,000,000 USDC to WETH at block 19,000,000</text>
+  <text x="12" y="79" font-weight="bold">V3 tick index</text>
+  <text x="12" y="103">Start 197825</text>
+  <text x="268.80" y="103" text-anchor="middle">Stop 197789</text>
+  <path d="M32 109V127H268.80V109" fill="none" stroke="currentColor" stroke-width="2"/>
+  <path d="M268.80 127H328" stroke="currentColor" stroke-dasharray="3 4"/>
+  <circle cx="130.67" cy="127" r="5" fill="#168579"/>
+  <text x="130.67" y="153" text-anchor="middle">197810</text>
+  <circle cx="196.44" cy="127" r="5" fill="#168579"/>
+  <text x="196.44" y="153" text-anchor="middle">197800</text>
+  <circle cx="262.22" cy="127" r="5" fill="#168579"/>
+  <text x="262.22" y="153" text-anchor="middle">197790</text>
+  <path d="M328 121v12" stroke="currentColor"/>
+  <text x="328" y="153" text-anchor="middle">197780</text>
+  <circle cx="17" cy="178" r="5" fill="#168579"/>
+  <text x="29" y="183">Initialized tick crossed by the swap</text>
+  <text x="12" y="208">QuoterV2 also counted boundary 197780.</text>
+</svg>

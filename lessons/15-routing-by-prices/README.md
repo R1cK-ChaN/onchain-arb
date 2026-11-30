@@ -128,6 +128,8 @@ exact price fractions and an integer square root gives an upper limit of
 **1,467 wei** of that limit. It also left six token balances worth about
 1.59 wei together at the solved prices, excluded from the WETH figure.
 
+![At block 26527347, the joint integer replay gained 99,559,320 wei more than greedy before gas and finished 1,467 wei below the upper bound.](figures/route-shortfalls.svg)
+
 ## Reading the result
 
 At this block, greedy captured 99.99969% of the joint upper bound. Greedy
@@ -171,6 +173,8 @@ and 11 observed such failures. Actual token delivery, gas use, borrowing
 terms, transaction inclusion and profit after costs remain unchecked here.
 
 ## Offline checks
+
+Regenerate the figure with `python3 lessons/15-routing-by-prices/figures.py`.
 
 ```bash
 python3 -m unittest discover -s lessons/15-routing-by-prices

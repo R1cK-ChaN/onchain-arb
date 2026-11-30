@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="255" viewBox="0 0 360 255"
+    role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
+  <title id="title">Both round trips lost USDC</title>
+  <desc id="desc">The bars split each loss into the loss before gas and the cost of gas at the block's base fee.</desc>
+  <style>
+    :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
+  </style>
+  <text x="12" y="25" font-size="21" font-weight="bold">Both round trips lost USDC</text>
+  <text x="12" y="48">10,000 USDC in at block 19,000,000</text>
+  <rect x="13" y="65" width="16" height="10" fill="#168579"/>
+  <text x="35" y="76">Loss before gas</text>
+  <rect x="163" y="65" width="16" height="10" fill="none" stroke="#6e7f91" stroke-width="2"/>
+  <text x="186" y="76">Gas at base fee</text>
+  <text x="24" y="106">V3 then V2</text>
+  <text x="288.00" y="106" text-anchor="end">43.999932</text>
+  <rect x="24" y="113" width="215.03" height="12" fill="#168579"/>
+  <rect x="239.03" y="113" width="48.97" height="12" fill="none" stroke="#6e7f91" stroke-width="2"/>
+  <text x="24" y="152">V2 then V3</text>
+  <text x="302.05" y="152" text-anchor="end">46.341243</text>
+  <rect x="24" y="159" width="231.05" height="12" fill="#168579"/>
+  <rect x="255.05" y="159" width="47.00" height="12" fill="none" stroke="#6e7f91" stroke-width="2"/>
+  <path d="M24 184H324" stroke="currentColor"/>
+  <path d="M24 184v5" stroke="currentColor"/>
+  <text x="24" y="205" text-anchor="middle">0</text>
+  <path d="M84 184v5" stroke="currentColor"/>
+  <text x="84" y="205" text-anchor="middle">10</text>
+  <path d="M144 184v5" stroke="currentColor"/>
+  <text x="144" y="205" text-anchor="middle">20</text>
+  <path d="M204 184v5" stroke="currentColor"/>
+  <text x="204" y="205" text-anchor="middle">30</text>
+  <path d="M264 184v5" stroke="currentColor"/>
+  <text x="264" y="205" text-anchor="middle">40</text>
+  <path d="M324 184v5" stroke="currentColor"/>
+  <text x="324" y="205" text-anchor="middle">50</text>
+  <text x="174" y="225" text-anchor="middle">Loss (USDC)</text>
+  <text x="12" y="248">Best input on both routes was 0 USDC.</text>
+</svg>

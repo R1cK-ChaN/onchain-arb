@@ -82,6 +82,8 @@ then crossed 197800 and 197790. The last 24,060.107908 USDC moved the
 price partway toward 197780. The swap stopped at tick 197789. QuoterV2's
 bitmap count includes the bit for 197780 in this case (PF-59).
 
+![At block 19000000 the 1,000,000 USDC swap crossed three initialized ticks and stopped at 197789. QuoterV2 also counted 197780, the next boundary.](figures/tick-crossings.svg)
+
 ## Reading the result
 
 At this block V3 priced one WETH at 2,564.449021 USDC and V2 at
@@ -105,6 +107,8 @@ uses the block's base fee of 20.065519804 gwei and the V2 spot price (PF-6).
 | V3 then V2 | 9,964.161830 | −35.838170 | 158,592 | 8.161762 | −43.999932 |
 | V2 then V3 | 9,961.492385 | −38.507615 | 152,216 | 7.833628 | −46.341243 |
 
+![At block 19000000 a 10,000 USDC round trip lost 43.999932 USDC after gas with V3 first and 46.341243 USDC with V2 first.](figures/round-trip-losses.svg)
+
 On the same fork, a V3-only swap of 10,000 USDC used 128,448 gas and
 stayed inside the starting range. A swap of 1,000,000 USDC used 206,314
 gas and crossed three initialized ticks. Both returned the exact WETH
@@ -126,6 +130,8 @@ at other sizes and blocks. Exact swaps that need a bitmap word outside
 the saved window stop and name the missing word.
 
 ## Offline checks
+
+Regenerate the figures with `python3 lessons/16-v3-against-v2/figures.py`.
 
 ```bash
 python3 -m unittest discover -s lessons/16-v3-against-v2
