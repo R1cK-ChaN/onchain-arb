@@ -2,18 +2,17 @@ from pathlib import Path
 
 
 # README.md, "Observed" (block range, gain tokens and execution fees).
-FIRST_BLOCK = 26_527_425
-LAST_BLOCK = 26_527_474
+FIRST_BLOCK = 26_527_839
+LAST_BLOCK = 26_527_888
 OUTCOMES = (
-    ("WETH gain above execution fee", 11, "#168579"),
-    ("WETH gain below execution fee", 0, "#b47629"),
+    ("WETH gain above execution fee", 8, "#168579"),
+    ("WETH gain below execution fee", 1, "#b47629"),
     ("USDT gain, no comparison with ETH fee", 1, "#6e7f91"),
 )
 
 
 def gain_vs_fee():
-    total = sum(count for _, count, _ in OUTCOMES)
-    title = f"{total} atomic arbitrage transactions"
+    title = "Gross gains vs. execution fees"
     parts = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="360" height="268" viewBox="0 0 360 268"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="16">
   <title id="title">{title}</title>

@@ -12,9 +12,9 @@ import detect
 
 
 # Chosen at the finalized head, before inspecting the receipts.
-SAMPLE_FIRST = 26_527_425
-SAMPLE_LAST = 26_527_474
-SAMPLE_HASH = "0x5a6abff96178e39c3cd1ca759b1a7788df1a864eb7e98aef18690857152e2e02"
+SAMPLE_FIRST = 26_527_839
+SAMPLE_LAST = 26_527_888
+SAMPLE_HASH = "0xb57c8cb92afce4ab3111e28eb2d5920f2d0f254ce5837c2f4e29fc9328c35afe"
 WETH = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"  # PF-1
 
 

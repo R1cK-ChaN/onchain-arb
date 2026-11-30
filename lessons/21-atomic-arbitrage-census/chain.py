@@ -97,6 +97,32 @@ def finalized_head():
     return int(header["number"], 16), header["hash"]
 
 
+def check_final_log(height, hashes, receipts):
+    """Find the last nonempty receipt independently, starting at the header's last hash."""
+    end = len(hashes)
+    batch_size = 1
+    identity = ("blockHash", "blockNumber", "transactionHash", "transactionIndex")
+    while end:
+        start = max(0, end - batch_size)
+        indices = range(end - 1, start - 1, -1)
+        replies = rpc_batch([("eth_getTransactionReceipt", [hashes[i]]) for i in indices])
+        for i, reference in zip(indices, replies, strict=True):
+            receipt = receipts[i]
+            if not reference or any(reference.get(k) != receipt[k] for k in identity):
+                raise ValueError(f"wrong separate receipt for the final log check at {height}, index {i}")
+            logs = reference.get("logs")
+            if not isinstance(logs, list) or len(logs) != len(receipt["logs"]):
+                raise ValueError(f"final log count disagrees at {height}, index {i}")
+            if logs:
+                last = receipt["logs"][-1]
+                if any(logs[-1].get(k) != last[k] for k in (*identity, "logIndex")):
+                    raise ValueError(f"final log does not match the separate receipt at {height}")
+                return
+        # Only read a batch if the block ends in transactions with no logs.
+        end = start
+        batch_size = 8
+
+
 def compact_block(height, header, receipts):
     """Match every receipt and log to its block before filtering on swap topics."""
     if not header or int(header["number"], 16) != height or not isinstance(receipts, list):
@@ -108,7 +134,6 @@ def compact_block(height, header, receipts):
     kept = []
     next_log = 0
     block_bloom = 0
-    last_logging_receipt = None
     ordered = sorted(receipts, key=lambda r: int(r["transactionIndex"], 16))
     for index, receipt in enumerate(ordered):
         if (
@@ -126,8 +151,6 @@ def compact_block(height, header, receipts):
         if bool(bloom) != bool(receipt["logs"]):
             raise ValueError(f"receipt bloom disagrees with logs at {height}, index {index}")
         block_bloom |= bloom
-        if bloom:
-            last_logging_receipt = receipt
         for log in receipt["logs"]:
             if (
                 log.get("removed", False)
@@ -144,19 +167,9 @@ def compact_block(height, header, receipts):
         kept.append(item)
     if block_bloom != int(header["logsBloom"], 16):
         raise ValueError(f"receipt blooms disagree with the block bloom at {height}")
-    if last_logging_receipt:
+    if block_bloom:
         # Consecutive log indices alone cannot reveal a missing suffix (PF-179).
-        tx_hash = last_logging_receipt["transactionHash"]
-        reference, = rpc_batch([("eth_getTransactionReceipt", [tx_hash])])
-        if (
-            not reference
-            or any(reference.get(key) != last_logging_receipt[key] for key in (
-                "blockHash", "blockNumber", "transactionHash", "transactionIndex"
-            ))
-            or not reference.get("logs")
-            or int(reference["logs"][-1]["logIndex"], 16) != next_log - 1
-        ):
-            raise ValueError(f"final log does not match the separate receipt at {height}")
+        check_final_log(height, hashes, ordered)
     return {
         "number": height, "hash": block_hash, "parentHash": header["parentHash"],
         "timestamp": int(header["timestamp"], 16), "receipts": kept,
@@ -164,8 +177,8 @@ def compact_block(height, header, receipts):
 
 
 def get_block(height, offline=False):
-    # Earlier snapshots discarded the logs needed to check for a missing suffix.
-    path = DATA / "blocks-v2" / f"block-{height}.json.gz"
+    # Earlier snapshots did not independently locate the block's final log.
+    path = DATA / "blocks-v3" / f"block-{height}.json.gz"
     if offline:
         if not path.exists():
             raise FileNotFoundError(f"no checked receipt cache for block {height}; run online first")

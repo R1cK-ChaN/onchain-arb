@@ -38,6 +38,15 @@ def synthetic_block():
     return header, receipts, pools
 
 
+def individual_receipts(receipts):
+    by_call = {("eth_getTransactionReceipt", r["transactionHash"]): r for r in receipts}
+
+    def reply(calls):
+        return [by_call[method, tx] for method, (tx,) in calls]
+
+    return reply
+
+
 class CensusTest(unittest.TestCase):
     def test_scan_counts_every_receipt_and_charges_only_the_matched_transaction(self):
         header, receipts, pairs = synthetic_block()
@@ -68,9 +77,13 @@ class CensusTest(unittest.TestCase):
 
     def test_missing_final_swap_rejected_even_with_consecutive_indices(self):
         header, receipts, _ = synthetic_block()
-        # The block can end with transactions that emit no logs.
-        header["transactions"].append("trailing")
-        receipts.append(dict(receipts[0], transactionIndex="0x2", transactionHash="trailing"))
+        # More than one batch of trailing transactions emits no logs.
+        for index in range(2, 12):
+            tx = f"trailing-{index}"
+            header["transactions"].append(tx)
+            receipts.append(dict(receipts[0], transactionIndex=hex(index), transactionHash=tx))
+        with patch.object(chain, "rpc_batch", side_effect=individual_receipts(receipts)):
+            self.assertEqual(len(chain.compact_block(10, header, receipts)["receipts"]), 12)
         for repeated in (False, True):
             if repeated:
                 # Repeating a log adds no new bits to its receipt's bloom.
@@ -78,13 +91,36 @@ class CensusTest(unittest.TestCase):
             truncated = deepcopy(receipts)
             truncated[1]["logs"].pop()
             with self.subTest(repeated=repeated), \
-                 patch.object(chain, "rpc_batch", return_value=[receipts[1]]), \
+                 patch.object(chain, "rpc_batch", side_effect=individual_receipts(receipts)), \
                  self.assertRaisesRegex(ValueError, "final log"):
+                chain.compact_block(10, header, truncated)
+
+    def test_missing_last_cycle_rejected_when_receipt_blooms_overlap(self):
+        header, receipts, pairs = synthetic_block()
+        first, last = receipts
+        first["logsBloom"] = last["logsBloom"]
+        first["logs"] = [
+            dict(log, transactionIndex="0x0", transactionHash=first["transactionHash"])
+            for log in last["logs"]
+        ]
+        for index, log in enumerate(last["logs"], start=2):
+            log["logIndex"] = hex(index)
+        with patch.object(chain, "rpc_batch", side_effect=individual_receipts(receipts)):
+            full = chain.compact_block(10, header, receipts)
+            with patch.object(chain, "get_block", return_value=full), \
+                 patch.object(chain, "get_pairs", return_value=pairs):
+                self.assertEqual(census.scan(10, 10)["arbitrages"], 2)
+            # Both cycles used the same pools and topics. The header bloom still matches.
+            truncated = [first, dict(last, logs=[], logsBloom="0x0")]
+            with self.assertRaisesRegex(ValueError, "final log"):
                 chain.compact_block(10, header, truncated)
 
     def test_final_log_check_requires_receipt_from_same_transaction_and_block(self):
         header, receipts, _ = synthetic_block()
-        for changes in ({"blockHash": "orphan"}, {"transactionHash": "other"}, {"logs": []}):
+        first, last = receipts[1]["logs"]
+        for changes in ({"blockHash": "orphan"}, {"transactionHash": "other"}, {"logs": []},
+                        {"logs": [first, dict(last, logIndex="0x2")]},
+                        {"logs": [first, dict(last, transactionHash="other")]}):
             with self.subTest(changes=changes), \
                  patch.object(chain, "rpc_batch", return_value=[dict(receipts[1], **changes)]), \
                  self.assertRaisesRegex(ValueError, "final log"):
@@ -166,6 +202,7 @@ class CacheReorgTest(unittest.TestCase):
     def test_legacy_receipts_cannot_bypass_log_checks_offline(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(chain, "DATA", Path(directory)):
             chain.save_cache(Path(directory) / "block-11.json.gz", {"hash": "unchecked"})
+            chain.save_cache(Path(directory) / "blocks-v2" / "block-11.json.gz", {"hash": "old-check"})
             with self.assertRaises(FileNotFoundError):
                 chain.get_block(11, offline=True)
 

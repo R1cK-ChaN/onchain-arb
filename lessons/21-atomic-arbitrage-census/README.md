@@ -1,9 +1,9 @@
 # Lesson 21: counting executed atomic arbitrages
 
-In 50 Ethereum blocks on November 30, 2026, 12 transactions had V2- or
+In 50 Ethereum blocks on November 30, 2026, 10 transactions had V2- or
 V3-style swaps that formed a closed loop and left a surplus in one token.
-All 11 WETH gains exceeded their transaction's execution fee. The other
-gain was in USDT.
+Eight of the nine WETH gains exceeded their transaction's execution fee.
+One fell below it. The remaining transaction gained USDT.
 
 ## Run it
 
@@ -13,13 +13,14 @@ Use Python 3.10 or newer, from the repository root.
 python3 lessons/21-atomic-arbitrage-census/census.py --summary
 ```
 
-The default is the observed window below. Omit `--summary` for a JSON row
-per match, including each pool, token address, integer amount, sender, target,
-execution fee and place in its block. To replay a cached range or sample a
-new finalized window, use:
+The default is the observed window below. The CLI prints one JSON object.
+Omit `--summary` to include its `transactions` array. Each match has one
+entry listing its pools, token addresses, integer amounts, sender, target,
+execution fee and place in its block. The following commands replay a cached
+range and sample a new finalized window.
 
 ```sh
-python3 lessons/21-atomic-arbitrage-census/census.py --blocks 26527425 26527474 --offline
+python3 lessons/21-atomic-arbitrage-census/census.py --blocks 26527839 26527888 --offline
 python3 lessons/21-atomic-arbitrage-census/census.py --recent 50 --summary
 ```
 
@@ -28,7 +29,7 @@ pool reads. Both are free and require no account. The script backs off on rate l
 The lesson caches the checked receipts and pool reads in its ignored `data/`
 directory. An online run checks each cached block against the current header
 at that height and fetches fresh receipts if the hash has changed. Older
-receipt caches predate the log checks and need one online run to refresh.
+receipt caches need one online run to verify the end of each block's logs.
 `--offline` replays the saved chain without consulting either provider.
 
 ## What it does
@@ -36,10 +37,11 @@ receipt caches predate the log checks and need one online run to refresh.
 1. Match each receipt to the block's transaction list. Before filtering logs,
    check that their indices are consecutive. Compare each receipt's log list
    with its bloom to see whether they agree on the presence of logs, then
-   compare the combined bloom with the header. For a block with logs, fetch
-   the last log-bearing transaction's receipt separately and check its final
-   log index (PF-179). Stop on a mismatch. Check parent hashes across the
-   range and the expected end hash for the published sample or `--recent`.
+   compare the combined bloom with the header. For a block with logs, start
+   at the end of the header's transaction list and read receipts by transaction
+   hash until one has logs. Its transaction and final log index must match
+   the end of the bulk logs (PF-179). Stop on a mismatch. Check parent hashes
+   across the range and the expected end hash for the published sample or `--recent`.
 2. Collect the two supported swap signatures. In successful receipts with at
    least two such logs, read each emitting pool's token addresses through
    Multicall3 at that block hash. Decode one input and one output per swap.
@@ -65,71 +67,75 @@ receipt caches predate the log checks and need one online run to refresh.
 
 ## Observed
 
-Ethereum mainnet, blocks **26,527,425–26,527,474** inclusive, November 30,
-2026, **10:14:35–10:24:23 UTC**. The window ended at the finalized head
-selected before reading the swaps. The census checked 13,897 receipts.
+Ethereum mainnet, blocks **26,527,839–26,527,888** inclusive, November 30,
+2026, **11:37:35–11:47:35 UTC**. The window ended at the finalized head
+selected before reading the swaps. The census checked 13,068 receipts.
 
 | Boundary | Block hash |
 | --- | --- |
-| First | `0xf272e7c8a7257f822ff1af4a1fbbd5ad5afc99a32bde7ef1f3a773cf56d24c07` |
-| Last | `0x5a6abff96178e39c3cd1ca759b1a7788df1a864eb7e98aef18690857152e2e02` |
+| First | `0xa16415a1d2768071ec5700a7ec5037a7adde1cee5c355fd9a85c662eff32f734` |
+| Last | `0xb57c8cb92afce4ab3111e28eb2d5920f2d0f254ce5837c2f4e29fc9328c35afe` |
 
-Of the transactions, 111 reverted and 13,586 succeeded with fewer than two
-recognized swaps. That left 200 candidates. In 183, the swaps did
-not form one simple loop. Five more had mismatched amounts. The remaining
-12 matched. All candidates had usable pool getters and swap data. No
-amount-matched loop broke even or lost, and the sandwich screen removed none.
+Of the transactions, 61 reverted and 12,874 succeeded with fewer than two
+recognized swaps. That left 133 candidates. In 122, the swaps did not form
+one simple loop. In one, a pool's token addresses could not be resolved.
+The remaining 10 matched. No candidate was rejected for a mismatch in
+intermediate amounts. No decoded loop broke even or lost before fees, and the
+sandwich screen removed none.
 
-| Pools per loop | Transactions in the window | Share of the 12 (rounded) |
+| Pools per loop | Transactions in the window | Share of the 10 |
 | ---: | ---: | ---: |
-| 2 | 5 | 41.7% |
-| 3 | 4 | 33.3% |
-| 4 | 1 | 8.3% |
-| 5 | 1 | 8.3% |
-| 6 | 1 | 8.3% |
+| 2 | 7 | 70.0% |
+| 3 | 3 | 30.0% |
 
 | Surplus token | Transactions | Total gross gain | Median gross gain | Execution fees for those transactions |
 | --- | ---: | ---: | ---: | ---: |
-| WETH (PF-1) | 11 | 0.002834793582165608 WETH | 0.000129540121551214 WETH | 0.000945068586938250 ETH |
-| USDT (PF-76) | 1 | 0.279457 USDT | 0.279457 USDT | 0.000068309928835820 ETH |
+| WETH (PF-1) | 9 | 0.001725113403495527 WETH | 0.000067280001875519 WETH | 0.000597076094385758 ETH |
+| USDT (PF-76) | 1 | 0.107990 USDT | 0.107990 USDT | 0.000061330402332210 ETH |
 
-Across the 12 matches, execution fees totaled **0.001013378515774070 ETH**.
-All 11 WETH gains exceeded their own fee, comparing WETH and ETH in equal
-base units (PF-8). The USDT gain is reported in its own currency. Each match
-has its own fee and block position in the [transaction table](transactions.md).
+Across the 10 matches, execution fees totaled **0.000658406496717968 ETH**.
+Comparing WETH and ETH in equal base units (PF-8), eight WETH gains exceeded
+their own fee and one fell below it. The USDT gain is reported in its own
+currency. The table lists each match's fee and position. [Transaction table](transactions.md)
 
-![In blocks 26,527,425–26,527,474, all 11 WETH gains exceeded their own fee. The remaining gain was in USDT.](figures/gain-vs-fee.svg)
+![In blocks 26,527,839–26,527,888, eight WETH gains exceeded their own execution fee and one fell below it. One USDT gain was not compared with its ETH fee.](figures/gain-vs-fee.svg)
 
-The matches appeared in 8 blocks. None was among the first three
-transactions or in the first tenth of its block, counting the first
-`ceil(block size / 10)` places. Each of the 12 senders appeared once.
-There were 11 top-level targets. Only
-`0xf0a6637eeeee3b2b53768c117113e7b72e44da1b` appeared twice
-(2 of 12, or 16.7%).
+The matches appeared in 9 blocks. None was among the first three transactions.
+One was in the first tenth of its block, counting the first
+`ceil(block size / 10)` places. It was 28th of 332 in block 26,527,862.
+Each of the 10 senders appeared once. Of the 8 top-level targets,
+`0xfbe0b30d3653626b2d38c4c295d70cd4207020fb` and
+`0x72ae27f34c333dff3aeb4facf2603b2523165bc5` each appeared twice
+(2 of 10, or 20% each).
 
 ## Reading the result
 
-At block 26,527,438, transaction 114 of 232 linked two pools through the
-same amount of USDC (PF-1). One pool took 0.051038264452933080 WETH and
-paid out 84.672519 USDC. The other took 84.672519 USDC and paid out
-0.051167804574484294 WETH. These amounts leave a surplus of
-0.000129540121551214 WETH. The receipt reports 382,389 gas at
-186,517,755 wei per gas, a fee of 0.000071322337816695 ETH.
-[Transaction receipt](https://etherscan.io/tx/0xf093d30ea1cb3319f8660f748fb0437fb239af1027906f3260faf8204917432b)
+At block 26,527,880, transaction 214 of 409 linked two pools through the
+same amount of USDC (PF-1). One pool took 0.299343805946975947 WETH and
+paid out 497.704894 USDC. The other took 497.704894 USDC and paid out
+0.299415888329703424 WETH. These amounts leave a surplus of
+0.000072082382727477 WETH. The receipt reports 209,265 gas at
+184,914,296 wei per gas, a fee of 0.000038696090152440 ETH.
+[Transaction receipt](https://etherscan.io/tx/0xd2045b6b46a5432635291b969ea15114990b1fd221340e215abcb5bd21bde0fb)
 
-In the earlier published window (blocks 26,527,148–26,527,347), 2 of the 27
-WETH gains fell below their own fee. In this 50-block window, all 11 cleared
-it. The earlier window was not rescanned with the new log checks.
+In block 26,527,854, transaction 320 of 377 gained 0.000020047743222104 WETH
+against an execution fee of 0.000041428935295587 ETH. It was the only WETH
+gain below its own fee in this window. The previous census at blocks
+26,527,425–26,527,474 reported that all 11 WETH gains cleared their fee.
+The older census at blocks 26,527,148–26,527,347 reported that 2 of 27 fell
+below it. Those windows were not rescanned with the corrected receipt check.
+Whether it would change their counts is unknown.
 
 McLaughlin, Kruegel and Vigna studied February 28, 2020 through July 10,
-2022. Their Table 1 reports 47.3% two-exchange and 43.7% three-exchange
-routes among 3,797,259 single-cycle transactions, before their sandwich
-screen. Here those shares were 41.7% and 33.3%. Their Table 4 reports
-median WETH-route revenue of 0.030 ETH before fees, after removing
-sandwiches. The median here was 0.000129540121551214 WETH.
+2022. Among 3,797,259 single-cycle transactions before their sandwich
+screen, 47.3% used two exchange-contract addresses and 43.7% used three
+(Table 1). This census counts distinct pool addresses. In this window,
+70.0% used two pools and 30.0% used three. One DEX can have several pools.
+Their Table 4 reports median WETH-route revenue of 0.030 ETH before fees, after removing
+sandwiches. The median here was 0.000067280001875519 WETH.
 [USENIX Security 2023, §3 and Tables 1 and 4](https://www.usenix.org/system/files/usenixsecurity23-mclaughlin.pdf)
 
-The new window spans 9 minutes 48 seconds. It samples one mix of trades
+The new window spans 10 minutes. It samples one mix of trades
 and fees, and the venues and routes in use can change over years. The
 measurement also selects different trades. The paper inferred exchanges
 from ERC-20 transfers. This census requires specific pool events, one
@@ -153,8 +159,9 @@ a change over time from a difference in what the two methods count.
   blocks. An intervening swap shows order and direction. It cannot establish
   intent, identify a private bundle or show what the middle trader would
   have received at a different position.
-- The log checks compare two RPC methods from the same provider. A consistent
-  error in both replies can pass. The script does not rebuild the receipt trie
+- The separate receipt reads check where the log sequence ends. The event
+  amounts come from the bulk response. Both methods use the same provider,
+  and a shared error can pass. The script does not rebuild the receipt trie
   to verify the block's receipts root.
 
 ## Offline checks
@@ -167,6 +174,8 @@ python3 -m unittest discover -s lessons/21-atomic-arbitrage-census
 
 The hand-made receipts cover two- and three-pool cycles, a plain swap, an
 open multi-hop trade, a losing cycle and a sandwich unwind. They also
-exercise callback order, integer amounts, omitted final logs, cache refresh
-after a reorganization, token getter order and failure, rate-limit retries
-and fee reporting. These tests need no network access or downloaded data.
+cover opposite swaps in two receipts of one block and a last receipt whose
+logs are all missing despite an unchanged block bloom. Other checks cover
+callback order, integer amounts, cache refresh after a reorganization, token
+getter order and failure, rate-limit retries and fee reporting. These tests
+need no network access or downloaded data.

@@ -62,10 +62,10 @@ class ClassifyTest(unittest.TestCase):
                 self.assertEqual([leg.amount_in for leg in cycle.legs], [100, 200, 300])
 
     def test_plain_swap_and_opposite_swaps_in_separate_receipts(self):
-        for log in two_pool_swaps():
-            tx = receipt(log)
+        block = [receipt(log) for log in two_pool_swaps()]
+        for tx in block:
             self.assertEqual(candidate_pools(tx), set())
-            self.assertEqual(classify(tx, PAIRS), ("fewer_than_two_swaps", None))
+        self.assertEqual(classify_block(block, PAIRS), [("fewer_than_two_swaps", None)] * 2)
 
     def test_multi_hop_trade_does_not_close(self):
         first, _ = two_pool_swaps()
