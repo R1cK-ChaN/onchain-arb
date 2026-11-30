@@ -47,6 +47,8 @@ python3 lessons/07-yes-no-sum/yes_no.py --markets 50 --polls 300
 | 两个卖一价之和比 1 高多少 | 中位数 0.010，90% 分位数 0.010，最大值 0.170 pUSD |
 | NO 订单簿每一档都与翻转后的 YES 订单簿相同 | 12,218 |
 
+![在全部 12,227 组订单簿中，两个买一价之和比 1 pUSD 低一个 YES 买卖价差，两个卖一价之和高出同样的幅度。价差的中位数和 90% 分位数均为 0.010 pUSD，最大为 0.170 pUSD。](figures/quote-spreads.svg)
+
 以吃单方身份买入 100 份 YES 和 100 份 NO，再合并成 100 pUSD，结果如下。
 
 | | 中位数 | 90% 分位数 | 最大值 |
@@ -81,3 +83,5 @@ python3 lessons/07-yes-no-sum/yes_no.py --markets 50 --polls 300
 ```bash
 python3 -m unittest discover -s lessons/07-yes-no-sum
 ```
+
+运行 `python3 lessons/07-yes-no-sum/figures.py` 可重新生成这张图。

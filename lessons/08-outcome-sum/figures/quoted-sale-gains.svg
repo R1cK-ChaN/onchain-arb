@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="325" viewBox="0 0 320 260"
+     role="img" aria-labelledby="title" aria-describedby="desc"
+     font-family="'Source Sans 3', system-ui, sans-serif" font-size="13" fill="currentColor">
+  <title id="title">Fees erased the quoted gains</title>
+  <desc id="desc">Among the 675 event states with bids totaling over 1 pUSD, even the best quoted gain per 100 sets was negative after taker fees.</desc>
+  <style>
+    svg:root { color: #24292f; background-color: white; }
+    @media (prefers-color-scheme: dark) {
+      svg:root { color: #f0f6fc; background-color: #0d1117; }
+    }
+  </style>
+  <text x="12" y="25" font-size="18" font-weight="bold">Fees erased the quoted gains</text>
+  <text x="12" y="46">2026-11-26, 12:45:12–12:55:13 UTC</text>
+  <text x="12" y="65">Bid sums above 1 pUSD in 675 of 4,500 states</text>
+  <path d="M184 90V207 M49 207H274" fill="none" stroke="currentColor"/>
+  <text x="12" y="89">Median before fees</text>
+  <rect x="184" y="98" width="76.5" height="8" fill="#b57324"/>
+  <text x="266.5" y="106" text-anchor="start">+1.70</text>
+  <text x="12" y="132">Median after fees</text>
+  <rect x="54.85" y="141" width="129.15" height="8" fill="#287ea8"/>
+  <text x="48.85" y="149" text-anchor="end">−2.87</text>
+  <text x="12" y="175">Best after fees</text>
+  <rect x="148.9" y="184" width="35.1" height="8" fill="#287ea8"/>
+  <text x="142.9" y="192" text-anchor="end">−0.78</text>
+  <path d="M49 207v4" stroke="currentColor"/>
+  <text x="49" y="227" text-anchor="middle">−3</text>
+  <path d="M94 207v4" stroke="currentColor"/>
+  <text x="94" y="227" text-anchor="middle">−2</text>
+  <path d="M139 207v4" stroke="currentColor"/>
+  <text x="139" y="227" text-anchor="middle">−1</text>
+  <path d="M184 207v4" stroke="currentColor"/>
+  <text x="184" y="227" text-anchor="middle">0</text>
+  <path d="M229 207v4" stroke="currentColor"/>
+  <text x="229" y="227" text-anchor="middle">+1</text>
+  <path d="M274 207v4" stroke="currentColor"/>
+  <text x="274" y="227" text-anchor="middle">+2</text>
+  <text x="160" y="249" text-anchor="middle">Quoted gain (pUSD per 100 sets)</text>
+</svg>

@@ -68,6 +68,8 @@ For 100 sets, in the 675 states above 1:
 | Gain after fees | -2.87 | -0.78 |
 | Sets the bids could take | 11 | 91 |
 
+![In the 675 states with bid sums above 1 pUSD, the median quoted gain per 100 sets was +1.70 pUSD before taker fees and −2.87 pUSD after. Even the best after-fee result was a loss of 0.78 pUSD.](figures/quoted-sale-gains.svg)
+
 - Two events, with 30 and 32 outcomes at a fee rate of 0.05, had bids summing
   to about 1.017 in all 300 states: the whole ten minutes.
 - Two more were above 1 for at most 46 and 86 seconds. The second, 27
@@ -125,3 +127,5 @@ The other 11 events can gain outcomes, so their asks were not summed.
 ```bash
 python3 -m unittest discover -s lessons/08-outcome-sum
 ```
+
+Regenerate the figure with `python3 lessons/08-outcome-sum/figures.py`.

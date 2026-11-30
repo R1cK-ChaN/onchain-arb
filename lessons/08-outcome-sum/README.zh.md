@@ -50,6 +50,8 @@ python3 lessons/08-outcome-sum/outcome_sum.py --polls 300
 | 扣费后收益 | -2.87 | -0.78 |
 | 买单能接下的套数 | 11 | 91 |
 
+![在买一价之和超过 1 pUSD 的 675 个状态中，按报价折算，每 100 套的收益中位数为扣费前 +1.70 pUSD、扣费后 −2.87 pUSD。扣费后最好的一次也亏损 0.78 pUSD。](figures/quoted-sale-gains.svg)
+
 - 两个事件分别有 30 和 32 个结果，费率均为 0.05。在全部 300 次采样中，两者的买一价之和都在 1.017 左右，持续了整整十分钟。
 - 另有两个事件的买一价之和也超过了 1，持续时间分别至多为 46 秒和 86 秒。后一个事件有 27 个结果，费率为 0.01，买一价之和为 1.001，最接近盈利。卖出 100 套还差 0.78 pUSD 才能回本。
 - 唯一免手续费的事件有 22 个结果，买一价之和从未超过 0.931。
@@ -86,3 +88,5 @@ python3 lessons/08-outcome-sum/outcome_sum.py --polls 300
 ```bash
 python3 -m unittest discover -s lessons/08-outcome-sum
 ```
+
+运行 `python3 lessons/08-outcome-sum/figures.py` 可重新生成这张图。

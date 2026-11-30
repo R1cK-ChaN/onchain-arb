@@ -60,6 +60,8 @@ Facts are in [docs/protocol-facts.md](../../docs/protocol-facts.md).
 | Best asks summed to 1 plus | median 0.010, 90% 0.010, max 0.170 pUSD |
 | NO book equal to the flipped YES book at every level | 12,218 |
 
+![In all 12,227 book pairs, the bid sum was one YES spread below 1 pUSD and the ask sum one spread above. The spread was 0.010 pUSD at both the median and the 90th percentile, and 0.170 pUSD at its widest.](figures/quote-spreads.svg)
+
 Buying 100 YES and 100 NO as a taker and merging them into 100 pUSD:
 
 | | median | 90% | max |
@@ -124,3 +126,5 @@ Buying 100 YES and 100 NO as a taker and merging them into 100 pUSD:
 ```bash
 python3 -m unittest discover -s lessons/07-yes-no-sum
 ```
+
+Regenerate the figure with `python3 lessons/07-yes-no-sum/figures.py`.
