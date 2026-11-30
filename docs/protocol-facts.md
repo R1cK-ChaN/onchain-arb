@@ -243,6 +243,17 @@ decimals. Uniswap V2 has a USDC/DAI pair at
   issuer's published list.
 - **Checked:** 2026-11-27
 
+### PF-109
+
+On the WETH contract in PF-1, `withdraw(wad)` debits `wad` from the
+caller's WETH balance and sends the caller `wad` wei of ETH.
+
+- **Source:** [WETH9.sol, `withdraw`](https://github.com/gnosis/canonical-weth/blob/master/contracts/WETH9.sol).
+  On a local fork of block 26499325, withdrawing 244384180092141387 units
+  reduced WETH's ETH balance by that many wei. The calling contract sent
+  the same amount on to the test fee recipient.
+- **Checked:** 2026-11-30
+
 ## Polymarket
 
 These entries are about Polymarket, whose order book is kept off-chain by an
