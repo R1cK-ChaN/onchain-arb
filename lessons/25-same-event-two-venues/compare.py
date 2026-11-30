@@ -40,9 +40,9 @@ def number(amount, places=6):
     return f"{sign}{whole}.{fraction:0{places}d}".rstrip("0").rstrip(".")
 
 
-def per_share(amount):
-    """A millionth of a dollar across 100 contracts is 1e-8 per contract."""
-    return number(amount, 8)
+def per_share(amount, size=CONTRACTS * UNIT):
+    """Display dollars per matched unit to at most eight decimal places."""
+    return number(round(Fraction(amount * 10**8, size)), 8)
 
 
 def read(path, digest=None):
@@ -106,8 +106,10 @@ def aligned_tokens(market, label):
 def poly_rate(market):
     if market["feesEnabled"] is False:
         return 0
-    schedule = market["feeSchedule"]
-    if market["feesEnabled"] is not True or str(schedule["exponent"]) != "1":
+    schedule = market.get("feeSchedule")
+    if not isinstance(schedule, dict) or schedule.get("exponent") is None or schedule.get("rate") is None:
+        raise ValueError("Unknown Polymarket fee schedule")
+    if market["feesEnabled"] is not True or units(schedule["exponent"]) != UNIT:
         raise ValueError("Unsupported Polymarket fee schedule")
     return units(schedule["rate"])
 
@@ -142,6 +144,16 @@ def kalshi_fee(price, size, multiplier, gross, carry):
     return trade_fee + rounding - rebate, carry - rebate
 
 
+def fill_cost(price, size, rate, venue, carry=0):
+    gross, remainder = divmod(size * price, UNIT)
+    if remainder:
+        raise ValueError(f"{venue} fill is finer than a millionth of a dollar")
+    if venue == "P":
+        return gross, poly_fee(price, size, rate), carry
+    fee, carry = kalshi_fee(price, size, rate, gross, carry)
+    return gross, fee, carry
+
+
 def buy(book, rate, venue, contracts=CONTRACTS):
     remaining = contracts * UNIT
     if remaining < book.minimum:
@@ -149,13 +161,7 @@ def buy(book, rate, venue, contracts=CONTRACTS):
     cost = fees = carry = 0
     for price, available in book.asks:
         size = min(available, remaining)
-        gross, remainder = divmod(size * price, UNIT)
-        if remainder:
-            raise ValueError(f"{venue} fill is finer than a millionth of a dollar")
-        if venue == "P":
-            fee = poly_fee(price, size, rate)
-        else:
-            fee, carry = kalshi_fee(price, size, rate, gross, carry)
+        gross, fee, carry = fill_cost(price, size, rate, venue, carry)
         cost += gross
         fees += fee
         remaining -= size
@@ -192,10 +198,24 @@ def top_only(poly, kalshi, rate, multiplier):
         return "-"
     poly_price, poly_size = poly.asks[0]
     kalshi_price, kalshi_size = kalshi.asks[0]
-    size = CONTRACTS * UNIT
-    k_fee, _ = kalshi_fee(kalshi_price, size, multiplier, CONTRACTS * kalshi_price, 0)
-    total = CONTRACTS * (poly_price + kalshi_price) + poly_fee(poly_price, size, rate) + k_fee
-    return f"{per_share(total)} ({number(min(poly_size, kalshi_size))} units at the top)"
+    size = min(CONTRACTS * UNIT, poly_size, kalshi_size)
+    if size < max(poly.minimum, kalshi.minimum):
+        return "-"
+    p_gross, p_fee, _ = fill_cost(poly_price, size, rate, "P")
+    k_gross, k_fee, _ = fill_cost(kalshi_price, size, multiplier, "K")
+    cost = p_gross + p_fee + k_gross + k_fee
+    return f"{per_share(cost, size)} ({number(size)} units at the top)"
+
+
+def quote_direction(poly, kalshi, rate, multiplier):
+    try:
+        best = top_only(poly, kalshi, rate, multiplier)
+    except ValueError as error:
+        best = f"unpriced ({error})"
+    try:
+        return best, route(poly, kalshi, rate, multiplier)
+    except ValueError as error:
+        return f"{best} [{CONTRACTS}-unit order unpriced: {error}]", None
 
 
 def terms(metadata, pair):
@@ -286,10 +306,10 @@ def assess(sample, ids, kalshi, rate, multiplier):
     reads = [stamp(batch[key]) for batch in (poly_batch, kalshi_batch) for key in ("start", "end")]
     if max(reads) - min(reads) > timedelta(seconds=10):
         return quotes + "  [read window over 10s]", (None, None)
-    legs = ((poly_yes, kalshi_no), (poly_no, kalshi_yes))
-    best = [top_only(first, second, rate, multiplier) for first, second in legs]
-    quotes += f"\n    Best asks only, fees included: A {best[0]}, B {best[1]}"
-    return quotes, tuple(route(first, second, rate, multiplier) for first, second in legs)
+    best_a, total_a = quote_direction(poly_yes, kalshi_no, rate, multiplier)
+    best_b, total_b = quote_direction(poly_no, kalshi_yes, rate, multiplier)
+    quotes += f"\n    Best asks only, fees included: A {best_a}, B {best_b}"
+    return quotes, (total_a, total_b)
 
 
 def summarize(name, observations):
@@ -349,7 +369,8 @@ def report(directory, summary=False):
     if samples:
         print(f"{len(samples)} reads from {samples[0]['poly']['start']} to {samples[-1]['kalshi']['end']}.")
         print(f"Book capture SHA-256 {digest.hexdigest()}")
-    print(f"All-in cost per share for {CONTRACTS} matched units. Rule review dated 2026-11-30.")
+    print(f"Cost per matched unit including fees. Depth quotes use {CONTRACTS} units per venue. "
+          "Rule review dated 2026-11-30.")
     for pair in metadata["pairs"]:
         print(f"\n{pair['name']}")
         try:

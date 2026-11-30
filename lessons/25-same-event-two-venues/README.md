@@ -17,7 +17,7 @@ Run these commands from the repository root with Python 3.10 or later.
 
 ```bash
 cd lessons/25-same-event-two-venues
-python3 capture.py --samples 12 --interval 45
+python3 capture.py --samples 5 --interval 30
 python3 compare.py
 ```
 
@@ -27,7 +27,7 @@ texts side by side, both books' best bids and asks, both purchase costs, and
 the hold times. This command replays the published window from its original cache.
 
 ```bash
-python3 compare.py data/20261130T094206125457Z --summary
+python3 compare.py data/20261130T100826297389Z --summary
 ```
 
 Each run gets a separate directory under `data/`, ignored by Git. Only a
@@ -52,13 +52,17 @@ of the listed markets still trade. Closed or missing pairs are reported.
    Polymarket outcome timestamps must also agree. These are off-chain reads.
 4. Prices two purchases for **100 shares on each venue**. **A** buys
    Polymarket Yes and Kalshi No. **B** buys Polymarket No and Kalshi Yes.
-   The report first shows the best asks with both fees and the size
-   available there. It then walks the asks in price order until both legs
-   have 100. All reported costs are dollars per matched unit. A missing ask
-   or insufficient total depth leaves just that direction unpriced.
+   At the best asks it takes the quantity available on both venues, up to
+   100 units. It shows that quantity and the average cost after fees for
+   that size, provided it meets the order minimum. Separately, it walks
+   both books for 100 units. Each cost is in dollars per matched unit.
+   A missing ask or insufficient depth leaves that direction unpriced.
 5. Uses integer millionths for prices, sizes and money. It charges each
-   venue's taker fee on the prices paid, including the Polymarket rounding
-   convention and Kalshi's direct-member balance rounding (PF-16, PF-99).
+   venue's taker fee on the prices paid. The model rounds the Polymarket
+   fee down and applies Kalshi's direct-member balance rounding (PF-16, PF-99).
+   An unknown fee schedule leaves the pair unpriced. If a fill cannot be
+   priced in whole millionths of a dollar, the report skips the quote
+   that needs that fill and keeps the other quotes and reads.
    Each price level used counts as one fill. The fee accumulator starts
    empty for each Kalshi order. The comparison values one pUSD at one US
    dollar and assumes no account rebates.
@@ -68,11 +72,11 @@ Protocol sources and check dates are in
 
 ## Observed on November 30, 2026 (UTC)
 
-All seven pairs were open in the metadata read from 09:41:53 to 09:42:06.
-Gamma returned zero clarifications for the seven market IDs and their
-event IDs in separate reads from 09:43:32 to 09:43:59.
+All seven pairs were open in the metadata read from 10:08:14.294 to
+10:08:26.297. Gamma returned zero clarifications for the market IDs and
+their event IDs in separate reads from 10:08:26.306 to 10:08:27.763.
 
-The first book read ran from 09:42:06.134 to 09:42:07.829. All quotes
+The first book read ran from 10:08:27.763 to 10:08:29.040. All quotes
 below are dollars per share. A slash separates bid and ask. Every Polymarket
 book reported a five-share minimum. The last two columns include depth and
 fees for the full 100 units.
@@ -81,34 +85,30 @@ fees for the full 100 units.
 |---|---:|---:|---:|---:|---:|---:|
 | Espanyol wins | .46/.47 | .53/.54 | .46/.47 | .53/.54 | 1.048101 | 1.039857 |
 | Tampa Bay wins | .63/.64 | .36/.37 | .63/.64 | .36/.37 | 1.037837 | 1.037783 |
-| NYC high near 61°F | .61/.64 | .36/.39 | .13/.14 | .86/.87 | 1.5455984 | .5622802 |
-| Dallas high 60–61°F | .37/.41 | .59/.63 | .31/.32 | .68/.69 | 1.120114 | .9861767 |
+| NYC high near 61°F | .62/.66 | .34/.38 | .14/.15 | .85/.86 | 1.5597976 | .6845172 |
+| Dallas high 60–61°F | .38/.41 | .59/.62 | .32/.33 | .67/.68 | 1.1126709 | .988606 |
 | Fed cuts 25 bp | .001/.002 | .998/.999 | —/.01 | .99/— | — | 1.0097029 |
 | Boston wins the NBA title | .08/.09 | .91/.92 | .07/.08 | .92/.93 | 1.028652 | 1.008832 |
 | Vance wins the presidency | .092/.093 | .907/.908 | .096/.098 | .902/.904 | 1.0072925 | 1.0163648 |
 
-**Movement over the window.** The 12 reads ran from 09:42:06.134 to
-09:50:53.250 UTC. The third read took 15.049 seconds across venues
-and was excluded. The other 11 gave 143 priced directions. The Fed's
-Kalshi No had no ask on any of them. New York B and Dallas B each cost
-less than $1 on every included read, accounting for all 22 sub-dollar totals.
+**Movement over the window.** The five paired reads ran from 10:08:27.763
+to 10:10:34.581 UTC. Each took between 1.257 and 1.524 seconds. The Fed's
+Kalshi No had no ask on any read, so 13 of 14 directions could be priced
+each time. Of the 65 quotes for 100 units, nine cost less than $1 per unit.
+New York B accounted for five and Dallas B for four.
 
 | Question whose cost moved | A minimum–maximum | B minimum–maximum | B first → last |
 |---|---:|---:|---:|
-| Espanyol | 1.039843–1.048101 | 1.039857–1.039857 | 1.039857 → 1.039857 |
-| NYC high | 1.5425994–1.5458824 | .5582713–.5629187 | .5622802 → .5626750 |
-| Dallas high | 1.1155360–1.1254539 | .9851527–.9911847 | .9861767 → .9911847 |
+| NYC high | 1.5597976–1.5597976 | .5623328–.6845172 | .6845172 → .5708023 |
+| Dallas high | 1.1126709–1.1176794 | .988606–1.0044948 | .988606 → 1.0044948 |
 
-![New York B and Dallas B cost less than $1 on all 11 included reads. Dallas B would pay zero if Love Field reported 60°F and Dallas/Fort Worth reported 62°F.](figures/weather-costs.svg)
+![Over five reads, New York B cost less than $1 per unit five times and Dallas B four times. Dallas B would pay zero if Love Field reported 60°F and Dallas/Fort Worth reported 62°F.](figures/weather-costs.svg)
 
-The priced directions for Tampa Bay, the Fed, Boston and Vance stayed
-at their first-read costs. Dallas B finished 0.88 cents below $1, down
-from 1.38 cents below at the first read. An earlier six-pair run also saw
-NYC B below $1 on all 16 reads from 09:32:27 to 09:48:10 UTC
-($0.5578174–$0.5717827). The two windows overlap.
+The priced directions for Espanyol, Tampa Bay, the Fed, Boston and Vance
+stayed at their first-read costs.
 
 **Capital held until resolution.** The table uses the end of the first read,
-09:42:07.829 UTC on November 30, as the purchase time. Polymarket's column
+10:08:29.040 UTC on November 30, as the purchase time. Polymarket's column
 assumes a prompt, undisputed proposal at the reference time in `pairs.json`
 and adds the challenge period (PF-101). For Kalshi it uses expected expiry
 plus the published settlement timer (PF-100). The later column is how long
@@ -117,13 +117,13 @@ rounded down to minutes.
 
 | Question | Polymarket | Kalshi | Later payout |
 |---|---:|---:|---:|
-| Espanyol | 12h 32m | 13h 17m | 13h 17m |
-| Tampa Bay | 18h 47m | 18h 33m | 18h 47m |
-| NYC high | 21h 17m | 1d 10h 22m | 1d 10h 22m |
-| Dallas high | 20h 32m | 1d 10h 22m | 1d 10h 22m |
-| December Fed | 9d 11h 17m | 9d 9h 27m | 9d 11h 17m |
-| Boston | 212d 20h 16m | 243d 4h 22m | 243d 4h 22m |
-| Vance | 708d 21h 16m | 783d 5h 22m | 783d 5h 22m |
+| Espanyol | 12h 6m | 12h 51m | 12h 51m |
+| Tampa Bay | 18h 21m | 18h 7m | 18h 21m |
+| NYC high | 20h 51m | 1d 9h 56m | 1d 9h 56m |
+| Dallas high | 20h 6m | 1d 9h 56m | 1d 9h 56m |
+| December Fed | 9d 10h 51m | 9d 9h 1m | 9d 10h 51m |
+| Boston | 212d 19h 50m | 243d 3h 56m | 243d 3h 56m |
+| Vance | 708d 20h 50m | 783d 4h 56m | 783d 4h 56m |
 
 For Boston the reference is Polymarket's declaration deadline. An early
 elimination can release that leg sooner. For Vance the scenario uses a
@@ -132,11 +132,19 @@ expiry. Both venues have rules that can change those dates.
 
 ## Reading the result
 
-At the first read, Vance A cost $0.997 before fees. The two fees added
-$0.0102925 per unit. In Dallas, B looked cheaper at the best asks even
-after fees ($0.967563), but only ten units were available at those prices.
-Buying 100 cost $98.61767 in total. If both contracts pay out as in the
-Dallas example, the entire $98.61767 is lost.
+At the first read, Vance A cost $0.997 per unit before fees and $1.0072925
+after fees. In Dallas, the best asks of $0.62 and $0.33 had seven matched
+units. Those seven cost $6.77489 including fees, about $0.96784143 per unit.
+Buying 100 across price levels cost $98.86060. If Love Field reports 60°F and
+Dallas/Fort Worth reports 62°F, both legs pay zero and the full $98.86060
+is lost.
+
+The earlier November 30 run (09:42:06.134–09:50:53.250 UTC) reported Dallas B
+below $1 on all 11 accepted reads for 100 units. Its first read showed ten
+units at best asks of $0.63 and $0.32. Applying the fee model to those ten
+gives $9.675710 in total, or $0.967571 per unit. The earlier raw books were
+unavailable for replay. In the new window, the 100-unit cost rose from
+$0.988606 to $1.0044948 per unit. The gap had closed by the last read.
 
 The following are the conditions someone calling each pair a hedge would
 have to accept. The full market descriptions and the date and time cutoffs
@@ -178,14 +186,15 @@ Run the tests from the repository root.
 python3 -m unittest discover -s lessons/25-same-event-two-venues
 ```
 
-The tests use invented books, including a team in the second outcome slot,
-an empty bid ladder, a thin best ask and a fractional Kalshi fill.
+The tests cover rounded fees on a thin best ask, the same fee exponent
+written as `1` and `1.0`, a missing fee schedule followed by a valid pair,
+and a fill that leaves the other direction and later reads priced.
 
 With the original cache, this command in the lesson directory identifies
 the exact book responses and request windows used above.
 
 ```bash
-gzip -cd data/20261130T094206125457Z/sample-*.json.gz | sha256sum
+gzip -cd data/20261130T100826297389Z/sample-*.json.gz | sha256sum
 ```
 
-The SHA-256 is `71581db29a2f811cb6e44e3abe8312a6c54edf952764c7c5f087de02a0d957fb`.
+The SHA-256 is `7624ae79dd69e92398c05606d27b91044c1ec7944cd17d0a45c22c913b55b8f7`.

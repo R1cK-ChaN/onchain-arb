@@ -63,6 +63,17 @@ def metadata():
     }
 
 
+def replay(meta, samples, summary=False):
+    with TemporaryDirectory() as directory, patch("urllib.request.urlopen", side_effect=AssertionError):
+        root = Path(directory)
+        capture.save(root / "metadata.json.gz", meta)
+        for index, books in enumerate(samples, 1):
+            capture.save(root / f"sample-{index:03d}.json.gz", books)
+        with redirect_stdout(io.StringIO()) as output:
+            compare.report(root, summary=summary)
+        return output.getvalue()
+
+
 class OrdersTest(unittest.TestCase):
     def test_named_outcome_can_be_the_second_token_on_either_api_version(self):
         market = metadata()["gamma"]["data"][0]
@@ -93,7 +104,18 @@ class OrdersTest(unittest.TestCase):
         total = compare.route(poly, kalshi, 50_000, compare.UNIT)
         self.assertEqual(total, compare.Total(104_900_000, 1_200_000, 1_750_000))
         self.assertEqual(compare.per_share(total.cost), "1.0785")
-        self.assertEqual(compare.top_only(poly, kalshi, 50_000, compare.UNIT), "0.9295 (25.5 units at the top)")
+        self.assertEqual(compare.top_only(poly, kalshi, 50_000, compare.UNIT), "0.92950196 (25.5 units at the top)")
+
+    def test_dallas_best_asks_charge_fees_on_the_matched_quantity(self):
+        poly = compare.Book(None, [(630_000, 150 * compare.UNIT)], 5 * compare.UNIT)
+        for available, expected in (
+            (10, "0.967571 (10 units at the top)"),
+            (150, "0.967563 (100 units at the top)"),
+            (4, "-"),
+        ):
+            with self.subTest(available=available):
+                kalshi = compare.Book(None, [(320_000, available * compare.UNIT)])
+                self.assertEqual(compare.top_only(poly, kalshi, 10_000, compare.UNIT), expected)
 
     def test_insufficient_depth_or_minimum_prevents_a_full_sweep(self):
         book = compare.Book(None, [(500_000, 99_990_000)])
@@ -109,6 +131,15 @@ class OrdersTest(unittest.TestCase):
 
 
 class FeesTest(unittest.TestCase):
+    def test_equivalent_json_exponents_have_the_same_rate(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "market.json.gz"
+            for exponent in (1, 1.0):
+                with self.subTest(exponent=exponent):
+                    schedule = {"exponent": exponent, "rate": "0.01", "takerOnly": True}
+                    capture.save(path, {"feesEnabled": True, "feeSchedule": schedule})
+                    self.assertEqual(compare.poly_rate(compare.read(path)), 10_000)
+
     def test_poly_fees_floor_at_five_decimal_places(self):
         self.assertEqual(compare.poly_fee(1_000, compare.UNIT, 10_000), 0)
         self.assertEqual(compare.poly_fee(1_000, 2 * compare.UNIT, 10_000), 10)
@@ -197,6 +228,19 @@ class ReplayTest(unittest.TestCase):
         self.assertIsNone(first)
         self.assertEqual(second.cost, 110_000_000)
 
+    def test_unpriceable_top_fill_keeps_the_same_direction_depth_quote(self):
+        books = sample()
+        books["poly"]["data"][1]["asks"] = [
+            {"price": ".5", "size": "5.1234"}, {"price": ".6", "size": "100"},
+        ]
+        kalshi_book = books["kalshi"]["data"]["orderbooks"][0]["orderbook_fp"]
+        kalshi_book["yes_dollars"] = [[".649", "100"]]
+        # K No costs .351 x 5.1234 at the top, but exactly $35.10 for 100.
+        quotes, (first, second) = compare.assess(books, self.ids, self.kalshi, 0, 0)
+        self.assertNotRegex(quotes, r"Best asks only[^\n]*?\bA [0-9]")
+        self.assertEqual(first.cost, 94_587_660)
+        self.assertEqual(second.cost, 110_000_000)
+
     def test_incoherent_wide_and_closed_reads_are_excluded(self):
         books = sample()
         books["poly"]["data"][0]["timestamp"] = "45"
@@ -208,14 +252,7 @@ class ReplayTest(unittest.TestCase):
         self.assertIn("past K trading close", compare.assess(sample(), self.ids, self.kalshi, 0, 0)[0])
 
     def test_offline_replay_prints_rules_horizon_and_both_costs(self):
-        with TemporaryDirectory() as directory, patch("urllib.request.urlopen", side_effect=AssertionError):
-            root = Path(directory)
-            capture.save(root / "metadata.json.gz", metadata())
-            capture.save(root / "sample-001.json.gz", sample())
-            output = io.StringIO()
-            with redirect_stdout(output):
-                compare.report(root)
-        text = output.getvalue()
+        text = replay(metadata(), [sample()])
         self.assertIn("POLYMARKET", text)
         self.assertIn("A tie pays half.", text)
         self.assertIn("Hedge: Assume a winner.", text)
@@ -223,6 +260,35 @@ class ReplayTest(unittest.TestCase):
         self.assertIn("A (P Yes + K No): 0.98", text)
         self.assertIn("B (P No + K Yes): 1.1", text)
         self.assertIn("below 1 on 1 reads", text)
+
+    def test_null_fee_schedule_leaves_the_next_pair_priced(self):
+        meta = metadata()
+        market = meta["gamma"]["data"][0]
+        meta["gamma"]["data"].insert(0, dict(market, id="43", feesEnabled=True, feeSchedule=None))
+        pair = dict(meta["pairs"][0], name="Missing fee", gamma_id="43", kalshi_ticker="GAME-26-MISSING")
+        meta["pairs"].insert(0, pair)
+        markets = meta["events"]["GAME-26"]["data"]["markets"]
+        markets.append(dict(markets[0], ticker=pair["kalshi_ticker"]))
+        text = replay(meta, [sample()], summary=True)
+        earlier, later = text.split("\nHome wins\n")
+        self.assertIn("Missing fee", earlier)
+        self.assertIn("Unpriced pair", earlier)
+        self.assertIn("fee", earlier.split("Unpriced pair")[1].lower())
+        self.assertIn("A (P Yes + K No): 1/1 priced, first 0.98", later)
+        self.assertIn("B (P No + K Yes): 1/1 priced, first 1.1", later)
+
+    def test_unpriceable_middle_fill_keeps_five_directional_quotes(self):
+        middle = sample()
+        middle["poly"]["data"][1]["asks"].insert(0, {"price": "0.351", "size": "5.1234"})
+        for summary in (True, False):
+            with self.subTest(summary=summary):
+                text = replay(metadata(), [sample(), middle, sample()], summary=summary)
+                self.assertIn("A (P Yes + K No): 2/3 priced, first 0.98, last 0.98", text)
+                self.assertIn("B (P No + K Yes): 3/3 priced, first 1.1, last 1.1", text)
+                if not summary:
+                    self.assertEqual(text.count("A (P Yes + K No): 0.98"), 2)
+                    self.assertEqual(text.count("B (P No + K Yes): 1.1"), 3)
+                    self.assertIn("finer than a millionth", text)
 
     def test_hold_uses_the_slower_payout_and_the_sports_override(self):
         meta = metadata()
