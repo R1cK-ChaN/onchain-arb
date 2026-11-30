@@ -31,7 +31,8 @@ live sample size, number of polls and seconds between polls. Use
 
 1. Request up to 500 active, open Gamma markets ordered by 24-hour volume.
    Keep markets accepting orders, with a book enabled, the labels Yes and No
-   in that order, a two-sided quote and a future scheduled end. Take turns
+   in that order, a two-sided quote and a future scheduled end. Skip later
+   rows that repeat an eligible market's ID, condition ID or YES token. Take turns
    drawing the next market by volume from each time band until reaching 36.
    The bands are up to one day, over one through 30 days, and over 30 days.
    Pin the question, market ID, YES identifier and scheduled end at discovery.
@@ -41,7 +42,8 @@ live sample size, number of polls and seconds between polls. Use
    request all YES books in one batch. Save when the first attempt started,
    when the successful attempt started, and when its response arrived. Keep
    the highest bid and lowest ask with positive size, the book's update time
-   and its hash. Save each YES trade's price, size, taker side, event time
+   and its hash. Recording and replay both skip books without a nonblank
+   string hash. Save each YES trade's price, size, taker side, event time
    and local receipt time. A broken stream leaves an incomplete recording
    that replay rejects. [PF-14](../../docs/protocol-facts.md#pf-14) ·
    [PF-193](../../docs/protocol-facts.md#pf-193)
@@ -194,3 +196,11 @@ with a superseded copy leaves the mark missing. A retry starting after the
 target can supply the mark even when the first attempt started before it.
 The stream tests check both a complete capture of a public trade and a
 connection that breaks before the final poll.
+
+In the 2026-11-30 11:32–12:02 UTC recording, all 2,196 books had nonblank
+string hashes. The 36 selected markets had distinct market IDs, condition IDs
+and YES tokens. The per-fill replay report matched byte for byte after both
+fixes. For the 12:37–13:07 UTC window that day, the published table lists
+36 distinct market IDs. Its recording was unavailable for checking book
+hashes or condition IDs. Neither window's original Gamma listing was
+available to rerun selection with the duplicate checks.

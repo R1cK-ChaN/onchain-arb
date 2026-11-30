@@ -92,7 +92,9 @@ def as_array(value):
 def choose(markets, count, checked_ms):
     """Round-robin three end-date buckets, preserving the Gamma volume ranking."""
     groups = [deque(), deque(), deque()]
-    seen = set()
+    seen_ids = set()
+    seen_conditions = set()
+    seen_tokens = set()
     for row in markets:
         if not (row.get("active") is True and row.get("closed") is False
                 and row.get("acceptingOrders") is True and row.get("enableOrderBook") is True
@@ -109,14 +111,20 @@ def choose(markets, count, checked_ms):
         end_ms = (end - datetime(1970, 1, 1, tzinfo=timezone.utc)) // timedelta(milliseconds=1)
         left = end_ms - checked_ms
         token = tokens[0]
-        if (not isinstance(token, str) or not token.strip() or left <= 0 or token in seen
-                or not row.get("conditionId")):
+        condition = row.get("conditionId")
+        if (not isinstance(token, str) or not token.strip() or left <= 0
+                or not isinstance(condition, str) or not condition):
             continue
-        seen.add(token)
+        market_id = str(row["id"])
+        if market_id in seen_ids or condition in seen_conditions or token in seen_tokens:
+            continue
+        seen_ids.add(market_id)
+        seen_conditions.add(condition)
+        seen_tokens.add(token)
         group = 0 if left <= DAY_MS else 1 if left <= 30 * DAY_MS else 2
         groups[group].append({
-            "id": str(row["id"]), "question": row["question"], "yes_token": token,
-            "condition_id": row["conditionId"], "end_ms": end_ms,
+            "id": market_id, "question": row["question"], "yes_token": token,
+            "condition_id": condition, "end_ms": end_ms,
             "volume24hr": str(row["volume24hr"]),
         })
     selected = []
@@ -138,17 +146,20 @@ def book_poll(by_token):
         market = by_token.get(book["asset_id"])
         if market is None or book.get("market") != market["condition_id"]:
             continue
+        book_hash = book.get("hash")
+        if not isinstance(book_hash, str) or not book_hash.strip():
+            continue
         if market["id"] in books:
             raise ValueError("Duplicate book in response")
         bids = [millionths(level["price"]) for level in book["bids"] if millionths(level["size"]) > 0]
         asks = [millionths(level["price"]) for level in book["asks"] if millionths(level["size"]) > 0]
-        if bids and asks and book.get("timestamp") and book.get("hash"):
+        if bids and asks and book.get("timestamp"):
             bid, ask = max(bids), min(asks)
             min_size = millionths(book["min_order_size"])
             if 0 <= bid < ask <= MICRO and min_size > 0:
                 books[market["id"]] = {
                     "bid": bid, "ask": ask, "book_ms": int(book["timestamp"]),
-                    "hash": book["hash"], "min_size": min_size,
+                    "hash": book_hash, "min_size": min_size,
                 }
     return {"type": "poll", "start_ms": start, "request_ms": request, "read_ms": read, "books": books}
 

@@ -54,13 +54,15 @@ class MarkoutsTest(unittest.TestCase):
                          [("A", "bid"), ("A", "ask"), ("B", "ask"), ("A", "bid")])
 
     def test_mark_requires_a_valid_timely_read_and_never_skips_a_missing_book(self):
-        for change in ("missing", "crossed", "future timestamp", "gap"):
+        for change in ("missing", "blank hash", "crossed", "future timestamp", "gap"):
             with self.subTest(change=change):
                 data = sample()
                 polls = [r for r in data if r["type"] == "poll"]
                 candidate = polls[2]  # first request at or after the five-second target
                 if change == "missing":
                     del candidate["books"]["A"]
+                elif change == "blank hash":
+                    candidate["books"]["A"]["hash"] = " "
                 elif change == "crossed":
                     candidate["books"]["A"]["bid"] = 475000
                 elif change == "future timestamp":
@@ -69,6 +71,16 @@ class MarkoutsTest(unittest.TestCase):
                     # Missing whole polls leave the next quote too far beyond the target.
                     data = [r for r in data if r is not polls[2] and r is not polls[3]]
                 self.assertNotIn(5, analyze(data, (5,)).fills[0].marks)
+
+    def test_books_without_a_nonblank_hash_cannot_fill_orders(self):
+        for invalid_hash in (" ", 1):
+            with self.subTest(invalid_hash=invalid_hash):
+                data = sample()
+                for poll in (row for row in data if row["type"] == "poll"):
+                    for book in poll["books"].values():
+                        book["hash"] = invalid_hash
+                group = analyze(data, (5,)).groups["all"]
+                self.assertEqual((len(group.fills), group.orders), (0, 0))
 
     def test_superseded_book_cannot_price_a_mark_or_open_an_order(self):
         data = sample()

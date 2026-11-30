@@ -10,20 +10,25 @@ from unittest.mock import AsyncMock, Mock, patch
 from urllib.error import HTTPError
 
 import recording
-from markouts import analyze
+from markouts import analyze, read_rows
 from resting_orders import rows
+
+
+def open_market():
+    return {
+        "id": "a", "question": "Will A happen?", "conditionId": "cond-a",
+        "outcomes": '["Yes","No"]', "version": "v1", "clobTokenIds": '["11","12"]',
+        "positionIds": ["21", "22"], "endDate": "1970-01-02T00:00:00Z",
+        "bestBid": "0.47", "bestAsk": "0.52", "orderMinSize": "5", "volume24hr": "100",
+        "active": True, "closed": False, "acceptingOrders": True, "enableOrderBook": True,
+    }
 
 
 class PublicDataTest(unittest.TestCase):
     def test_only_the_labeled_yes_token_from_the_correct_id_family_is_selected(self):
-        market = {
-            "id": "a", "question": "Will A happen?", "conditionId": "cond-a",
-            "outcomes": '["Yes","No"]', "version": "v1", "clobTokenIds": '["11","12"]',
-            "positionIds": ["21", "22"], "endDate": "1970-01-02T00:00:00Z",
-            "bestBid": "0.47", "bestAsk": "0.52", "orderMinSize": "5", "volume24hr": "100",
-            "active": True, "closed": False, "acceptingOrders": True, "enableOrderBook": True,
-        }
-        other = {**market, "version": "v2", "id": "b", "endDate": "1970-03-01T00:00:00Z"}
+        market = open_market()
+        other = {**market, "version": "v2", "id": "b", "conditionId": "cond-b",
+                 "endDate": "1970-03-01T00:00:00Z"}
         markets = [
             {**market, "outcomes": '["No","Yes"]', "clobTokenIds": '["31","32"]'},
             {**market, "closed": True, "clobTokenIds": '["41","42"]'},
@@ -31,6 +36,21 @@ class PublicDataTest(unittest.TestCase):
         ]
         chosen = recording.choose(markets, count=2, checked_ms=0)
         self.assertEqual([(m["id"], m["yes_token"]) for m in chosen], [("a", "11"), ("b", "21")])
+
+    def test_discovery_keeps_the_first_eligible_market_per_id_condition_and_yes_token(self):
+        first = {**open_market(), "id": "A", "conditionId": "c", "version": "v2",
+                 "positionIds": ["11", "12"]}
+        other = {**first, "id": "B", "conditionId": "d", "positionIds": ["21", "22"]}
+        for collision in ({"id": "A", "conditionId": "c"}, {"id": "A"},
+                          {"conditionId": "c"}, {"positionIds": ["11", "22"]}):
+            with self.subTest(collision=collision):
+                listed = [{**first, "closed": True}, first, {**other, **collision}, other]
+                chosen = recording.choose(listed, count=2, checked_ms=0)
+                data = list(rows(Path(__file__).parent / "fixtures" / "handmade.jsonl"))
+                data[0]["markets"] = chosen
+                _, markets, _, _, _ = read_rows(data)
+                self.assertEqual([(m["id"], m["condition_id"], m["yes_token"]) for m in markets.values()],
+                                 [("A", "c", "11"), ("B", "d", "21")])
 
     def test_rate_limit_waits_before_reading_compressed_json(self):
         limited = HTTPError(recording.GAMMA, 429, "busy", {"Retry-After": "7"}, None)
@@ -98,14 +118,17 @@ class PublicDataTest(unittest.TestCase):
             "bids": [{"price": "0.45", "size": "2"}, {"price": "0.49", "size": "1"}],
             "asks": [{"price": "0.50", "size": "0"}, {"price": "0.52", "size": "8"}],
         }
-        reply = (100, 100, 103, [{**book, "asset_id": "21"}, book])
-        with patch.object(recording, "request_json", return_value=reply):
-            poll = recording.book_poll(by_token)
-        self.assertEqual((poll["start_ms"], poll["request_ms"], poll["read_ms"]), (100, 100, 103))
-        self.assertEqual(poll["books"], {
-            "a": {"bid": 490000, "ask": 520000, "book_ms": 99, "hash": "state-a",
-                  "min_size": 5_000_000},
-        })
+        for invalid_hash in (" ", 1):
+            with self.subTest(invalid_hash=invalid_hash):
+                unpinned = {**book, "asset_id": "21", "market": "cond-b", "hash": invalid_hash}
+                reply = (100, 100, 103, [{**book, "asset_id": "21"}, unpinned, book])
+                with patch.object(recording, "request_json", return_value=reply):
+                    poll = recording.book_poll(by_token)
+                self.assertEqual((poll["start_ms"], poll["request_ms"], poll["read_ms"]), (100, 100, 103))
+                self.assertEqual(poll["books"], {
+                    "a": {"bid": 490000, "ask": 520000, "book_ms": 99, "hash": "state-a",
+                          "min_size": 5_000_000},
+                })
 
 
 class PublicStreamTest(unittest.IsolatedAsyncioTestCase):

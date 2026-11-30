@@ -77,7 +77,8 @@ def usable_books(poll, markets, latest_book_ms, interval):
     read = poll["read_ms"]
     timely = read - poll["start_ms"] <= interval
     for key, book in poll["books"].items():
-        if key not in markets or not book or not book.get("hash"):
+        if (key not in markets or not book or not isinstance(book.get("hash"), str)
+                or not book["hash"].strip()):
             continue
         updated = integer(book, "book_ms")
         if not latest_book_ms.get(key, 0) <= updated <= read:
