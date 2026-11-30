@@ -15,6 +15,7 @@ interface IFactory {
 interface Vm {
     function createSelectFork(string calldata url, uint256 blockNumber) external returns (uint256);
     function envOr(string calldata name, string calldata defaultValue) external view returns (string memory);
+    function envOr(string calldata name, bool defaultValue) external view returns (bool);
     function deal(address account, uint256 newBalance) external;
     function prank(address sender) external;
     function snapshotState() external returns (uint256);
@@ -38,6 +39,9 @@ abstract contract CandidateCheck {
     address internal constant UNISWAP_FACTORY = 0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f;
     address internal constant SUSHISWAP_FACTORY = 0xC0AEe478e3658e2610c5F7A4A2E1777cE9e4f2Ac;
 
+    uint256 internal constant PUBLISHED_BLOCK = 26_527_251;
+    bytes32 internal constant PUBLISHED_CANDIDATES = 0x122978aac0adde64d7ddfa9542e6a0acf3daf0ab6424bff579c9c6fea2e4d648;
+
     address internal constant WHALE = address(0xCAFE);
 
     enum Outcome {
@@ -59,7 +63,7 @@ abstract contract CandidateCheck {
         uint256 reserve; // token reserve the first pool reports
         uint256 sent; // tokens the first pool was asked to send
         uint256 arrived; // tokens that reached the second pool
-        uint256 counted; // tokens the second pool saw as input
+        uint256 excess; // pre-swap balance above the second pool's token reserve
         uint256 back; // WETH that came back
         string reason; // revert reason, if a half reverted
     }
@@ -80,15 +84,22 @@ abstract contract CandidateCheck {
         uint256 smallBuys;
     }
 
-    function _checkCandidates(string memory json) internal returns (Totals memory totals) {
+    function _checkCandidates(string memory json, bool checkPublished) internal returns (Totals memory totals) {
         address[] memory tokens = vm.parseJsonAddressArray(json, ".tokens");
         uint256[] memory inputs = vm.parseJsonUintArray(json, ".inputs");
         uint256[] memory predicted = vm.parseJsonUintArray(json, ".predicted");
-        require(tokens.length > 0, "empty candidates file");
         require(tokens.length == inputs.length && tokens.length == predicted.length, "malformed candidates file");
 
+        if (checkPublished) {
+            require(block.number == PUBLISHED_BLOCK, "wrong block for published census");
+            require(
+                keccak256(abi.encode(tokens, inputs, predicted)) == PUBLISHED_CANDIDATES,
+                "published candidate arrays changed"
+            );
+        }
+
         emit log("token | first pool holds, of its reserve | route | outcome | predicted gain | then:");
-        emit log("  a completed round trip: actual result | arrived of sent | counted of sent");
+        emit log("  a completed round trip: actual result | arrived of sent | pre-swap excess of sent");
         emit log("  a revert: the reason | arrived of sent, if the buy went through");
         for (uint256 i = 0; i < tokens.length; i++) {
             Result memory r = _roundTrip(tokens[i], inputs[i], predicted[i]);
@@ -121,19 +132,14 @@ abstract contract CandidateCheck {
         emit log_named_decimal_uint("WETH actually gained, all candidates", totals.gained, 18);
         emit log_named_decimal_uint("WETH actually lost, all candidates", totals.lost, 18);
 
-        // Match the published census by its decoded arrays so JSON formatting can vary.
-        if (
-            block.number == 26_503_367
-                && keccak256(abi.encode(tokens, inputs, predicted))
-                    == 0x7bab7f025cbbc87aed139f05f89b662255fcaa140252be9a933c8a79d9b51282
-        ) {
-            uint256[6] memory expected = [uint256(1), 2, 8, 0, 22, 3]; // Outcome order
+        if (checkPublished) {
+            uint256[6] memory expected = [uint256(0), 0, 6, 0, 21, 2]; // Outcome order
             for (uint256 kind = 0; kind < expected.length; kind++) {
                 require(totals.count[kind] == expected[kind], names[kind]);
             }
             require(totals.smallBuys == 0, "published small-buy count");
-            require(totals.gained == 30_140_492_307_343, "published WETH gain in wei");
-            require(totals.lost == 689_786_370_678_882, "published WETH loss in wei");
+            require(totals.gained == 0, "published WETH gain in wei");
+            require(totals.lost == 682_714_027_822_631, "published WETH loss in wei");
             emit log("Published census totals matched.");
         }
     }
@@ -178,8 +184,8 @@ abstract contract CandidateCheck {
         try probe.buy(first, second, WETH, amountIn, viaProbe) returns (uint256 sent, uint256 arrived) {
             r.sent = sent;
             r.arrived = arrived;
-            try probe.sell(second, WETH, address(this)) returns (uint256 counted, uint256 back) {
-                r.counted = counted;
+            try probe.sell(second, WETH, address(this)) returns (uint256 excess, uint256 back) {
+                r.excess = excess;
                 r.back = back;
                 if (back == amountIn) r.outcome = Outcome.BreakEven;
                 else if (back == amountIn + predicted) r.outcome = Outcome.AsPredicted;
@@ -246,7 +252,7 @@ abstract contract CandidateCheck {
         if (r.outcome == Outcome.AsPredicted) kind = "as predicted";
         else if (r.outcome == Outcome.OtherGain) kind = "other gain";
         else if (r.outcome == Outcome.Loss) kind = "loss";
-        return string.concat(head, kind, want, got, " | ", _share(r.arrived, r.sent), " | ", _share(r.counted, r.sent));
+        return string.concat(head, kind, want, got, " | ", _share(r.arrived, r.sent), " | ", _share(r.excess, r.sent));
     }
 
     /// `part` as a percentage of `whole`, with two decimals.
@@ -256,9 +262,9 @@ abstract contract CandidateCheck {
         return string.concat(_decimal(part * 10_000 / whole, 2), "%");
     }
 
-    /// Wei as WETH with six decimals.
+    /// Wei as WETH, retaining the last wei.
     function _weth(uint256 amount) private pure returns (string memory) {
-        return _decimal(amount / 1e12, 6);
+        return _decimal(amount, 18);
     }
 
     function _decimal(uint256 scaled, uint256 places) private pure returns (string memory) {
@@ -346,7 +352,7 @@ contract LongTailTest is CandidateCheck {
 
         Result memory result = _roundTrip(USDC, amountIn, predicted);
         require(result.outcome == Outcome.AsPredicted, "the probe disagrees with the formula on USDC");
-        require(result.arrived == result.sent && result.counted == result.sent, "USDC did not arrive in full");
+        require(result.arrived == result.sent && result.excess == result.sent, "USDC did not arrive in full");
         require(
             !result.viaProbe && result.balanceAvailable && result.held == result.reserve, "USDC needed the longer route"
         );
@@ -355,7 +361,7 @@ contract LongTailTest is CandidateCheck {
     }
 
     function test_Candidates_RoundTripsFromTheCensus() public {
-        _checkCandidates(json);
+        _checkCandidates(json, vm.envOr("CHECK_PUBLISHED", block.number == PUBLISHED_BLOCK));
         emit log_named_decimal_uint("1 WETH in USDC at the Uniswap price", _usdcPerWeth(), 6);
     }
 

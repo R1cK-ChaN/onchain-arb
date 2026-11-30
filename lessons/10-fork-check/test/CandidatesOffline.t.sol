@@ -5,6 +5,7 @@ import {CandidateCheck, IFactory} from "./LongTail.t.sol";
 import {IERC20, IPair, RoundTripProbe} from "../src/RoundTripProbe.sol";
 
 interface FixtureVm {
+    function roll(uint256 height) external;
     function mockCall(address callee, bytes calldata data, bytes calldata result) external;
     function mockCallRevert(address callee, bytes calldata data, bytes calldata reason) external;
     function expectCall(address callee, bytes calldata data, uint64 count) external;
@@ -39,7 +40,7 @@ contract CandidatesOfflineTest is CandidateCheck {
         Result memory r = _roundTrip(FLOKI, INPUT, 1);
         require(r.outcome == Outcome.BuyReverts && r.viaProbe && !r.smallBuyWorks, "buy classification");
         string memory expected = string.concat(
-            vm.toString(FLOKI), " | unavailable | via probe | buy reverts | 0.000000 | ", REFLECTION_ERROR
+            vm.toString(FLOKI), " | unavailable | via probe | buy reverts | 0.000000000000000001 | ", REFLECTION_ERROR
         );
         string memory actual = _line(FLOKI, INPUT, 1, r);
         require(keccak256(bytes(actual)) == keccak256(bytes(expected)), actual);
@@ -52,8 +53,9 @@ contract CandidatesOfflineTest is CandidateCheck {
         mock.expectCall(address(probe), _buy(INPUT / 1000, true), 0);
         Result memory r = _roundTrip(FLOKI, INPUT, 1);
         require(r.outcome == Outcome.SellReverts && !r.viaProbe, "direct sell classification");
-        string memory expected =
-            string.concat(vm.toString(FLOKI), " | 0.00% | direct | sell reverts | 0.000000 | sell failed | 80.00%");
+        string memory expected = string.concat(
+            vm.toString(FLOKI), " | 0.00% | direct | sell reverts | 0.000000000000000001 | sell failed | 80.00%"
+        );
         string memory actual = _line(FLOKI, INPUT, 1, r);
         require(keccak256(bytes(actual)) == keccak256(bytes(expected)), actual);
     }
@@ -90,7 +92,8 @@ contract CandidatesOfflineTest is CandidateCheck {
         Totals memory totals = _checkCandidates(
             string.concat(
                 '{"tokens":["', rows, '"],"inputs":[1000,1500,2000,3000,4000],"predicted":[2956,4419,5873,8752,11593]}'
-            )
+            ),
+            false
         );
         require(totals.count[uint256(Outcome.OtherGain)] == 1 && totals.gained == 500, "gain total");
         require(totals.count[uint256(Outcome.BreakEven)] == 1, "break-even total");
@@ -99,13 +102,58 @@ contract CandidatesOfflineTest is CandidateCheck {
         require(totals.count[uint256(Outcome.BuyReverts)] == 1 && totals.smallBuys == 1, "small buy total");
     }
 
-    function test_RejectsEmptyCandidateArrays() public {
-        mock.expectRevert(bytes("empty candidates file"));
-        this.checkEmptyCandidates();
+    function test_PublishedRunRejectsChangedInputEvenWhenItsQuoteMatches() public {
+        // The two KICK pool reserves and inputs at block 26503367 reproduce the 94-wei change.
+        address kick = 0x824a50dF33AC1B41Afc52f4194E2e8356C17C3aC;
+        uint256 originalInput = 6_252_218_367_748_485;
+        uint256 revisedInput = 6_252_218_367_748_237;
+        bytes memory lookup = abi.encodeCall(IFactory.getPair, (kick, WETH));
+        mock.mockCall(SUSHISWAP_FACTORY, lookup, abi.encode(FIRST));
+        mock.mockCall(UNISWAP_FACTORY, lookup, abi.encode(SECOND));
+        mock.mockCall(address(FIRST), abi.encodeCall(IPair.token0, ()), abi.encode(kick));
+        mock.mockCall(address(SECOND), abi.encodeCall(IPair.token0, ()), abi.encode(kick));
+        mock.mockCall(kick, abi.encodeCall(IERC20.balanceOf, (address(FIRST))), abi.encode(204108970898908));
+        mock.mockCall(
+            address(FIRST), abi.encodeCall(IPair.getReserves, ()), abi.encode(204108970898908, 16422663621950128, 0)
+        );
+        mock.mockCall(
+            address(SECOND), abi.encodeCall(IPair.getReserves, ()), abi.encode(689316451552370, 124143776123102172, 0)
+        );
+        require(_formulaProfit(FIRST, SECOND, originalInput) == 3_073_701_894_510_784, "original quote");
+        require(_formulaProfit(FIRST, SECOND, revisedInput) == 3_073_701_894_510_878, "revised quote");
+        mock.mockCall(address(probe), _buy(revisedInput, false), abi.encode(100, 100));
+        mock.mockCall(address(probe), _sell(), abi.encode(100, revisedInput));
+        string memory json = string.concat(
+            '{"tokens":["', vm.toString(kick), '"],"inputs":["6252218367748237"],"predicted":["3073701894510878"]}'
+        );
+        Totals memory totals = _checkCandidates(json, false);
+        require(totals.count[uint256(Outcome.BreakEven)] == 1, "custom census was not processed");
+        mock.roll(PUBLISHED_BLOCK);
+        mock.expectRevert(bytes("published candidate arrays changed"));
+        this.checkCandidates(json, true);
     }
 
-    function checkEmptyCandidates() external {
-        _checkCandidates('{"tokens":[],"inputs":[],"predicted":[]}');
+    function test_PublishedRunRejectsWrongBlock() public {
+        mock.roll(PUBLISHED_BLOCK - 1);
+        mock.expectRevert(bytes("wrong block for published census"));
+        this.checkCandidates('{"tokens":[],"inputs":[],"predicted":[]}', true);
+    }
+
+    function test_RejectsUnequalCandidateArrayLengths() public {
+        mock.expectRevert(bytes("malformed candidates file"));
+        this.checkCandidates('{"tokens":[],"inputs":["1"],"predicted":[]}', false);
+    }
+
+    function checkCandidates(string memory json, bool checkPublished) external {
+        _checkCandidates(json, checkPublished);
+    }
+
+    function test_EmptyCandidateArraysHaveZeroTotals() public {
+        Totals memory totals = _checkCandidates('{"tokens":[],"inputs":[],"predicted":[]}', false);
+        for (uint256 i = 0; i < totals.count.length; i++) {
+            require(totals.count[i] == 0 && totals.predictedSum[i] == 0, "empty outcome");
+        }
+        require(totals.gained == 0 && totals.lost == 0 && totals.smallBuys == 0, "empty totals");
     }
 
     function _buy(uint256 input, bool viaProbe) private pure returns (bytes memory) {

@@ -9,20 +9,23 @@ ETH (PF-8).
 
 ## Run it
 
-From the repository root, run the lesson 9 census at the block used below.
-It batches the pool reads with Multicall3 (PF-22). Then run the Foundry
-test on the block recorded in the saved file.
+From the repository root, use the revision of the lesson 9 census that
+selected the inputs below. It batches the pool reads with Multicall3
+(PF-22). The Foundry test checks the block and the saved tokens, inputs
+and quotes before comparing the round trips with the published totals.
 
 ```bash
 lesson=lessons/10-fork-check
 export RPC_URL=https://eth.drpc.org
-python3 lessons/09-long-tail-census/census.py --block 26503367 --top 0 --save "$lesson/data/candidates.json"
-~/.foundry/bin/forge test --offline --root "$lesson" --match-contract LongTailTest -j 1 \
+mkdir -p "$lesson/data"
+git show 2a3802d24f77370b6da34c3ef213b8a52e69994a:lessons/09-long-tail-census/census.py > "$lesson/data/census.py"
+python3 "$lesson/data/census.py" --block 26527251 --top 0 --save "$lesson/data/candidates.json"
+CHECK_PUBLISHED=true ~/.foundry/bin/forge test --offline --root "$lesson" --match-contract LongTailTest -j 1 \
   --compute-units-per-second 160 --fork-retries 4 --fork-retry-backoff 3000 -vv
 ```
 
-You need Python 3, [Foundry](https://getfoundry.sh) and solc 0.8.30
-installed. `--offline` uses the installed compiler. The fork still reads
+You need a Git clone of the repository, Python 3, [Foundry](https://getfoundry.sh)
+and solc 0.8.30. `--offline` uses the installed compiler. The fork still reads
 missing state from the RPC. Keep the candidates file in the ignored
 `data/` directory to repeat the test without running the census again.
 
@@ -30,16 +33,18 @@ missing state from the RPC. Keep the candidates file in the ignored
 
 1. Check the probe on USDC. A local trade opens a gap between two pools.
    The round trip must then return the quoted profit to the last wei. The
-   tokens credited to the second pool and the amount it counts as input
-   must both equal the amount requested from the first pool.
+   increase in the second pool's token balance and its balance above reserve
+   just before the sell must both equal the amount requested from the first pool.
 2. For each candidate, read both pools at the saved block and recompute
    the quote at the saved input (PF-4). It must match the census file.
    Record the first pool's reported token balance as a share of its reserve.
    A failed balance read is marked unavailable.
 3. Buy directly from pool to pool. The probe records how many tokens the
    first pool was asked to send and how much the second pool's balance
-   grew. On a successful buy, sell the balance above the second pool's
-   token reserve and measure how much WETH comes back (PF-7, PF-23).
+   grew. After a successful buy, use the token balance above the second
+   pool's stored reserve to size the WETH request. Measure how much WETH
+   comes back. The pair checks its own balances after paying the output
+   (PF-7, PF-23). The probe does not read the input recorded by the pair.
 4. Retry the full input only if the direct buy reverts. This time the
    first pool pays the probe, which forwards its receipt to the second
    pool. If this buy succeeds, try the sell.
@@ -52,41 +57,42 @@ The test restores a snapshot after each attempt, so retries and new
 candidates start from the same state.
 [RoundTripProbe.sol](src/RoundTripProbe.sol)
 
-## Observed on a fork of block 26503367
+## Observed on a fork of block 26527251
 
-All 36 reserve quotes matched the census at the saved inputs. In the USDC
-control, the input was 4.425872598773479129 WETH. Both the quote and the
-measured profit were 0.328379602734368820 WETH.
+All 29 reserve quotes matched the census at the saved inputs. In the USDC
+control, the input was 4.406750204680007518 WETH. Both the quote and the
+measured profit were 0.320953710553343641 WETH.
 
 | Result at the census input | Pairs | Quoted gain (WETH) | Measured change (WETH, before gas) |
 |---|---:|---:|---:|
-| Gain as quoted | 1 | 0.000024305711679607 | +0.000024305711679607 |
-| Different gain | 2 | 0.000029882175271831 | +0.000005834780627736 |
+| Gain as quoted | 0 | 0 | — |
+| Different gain | 0 | 0 | — |
 | Break-even | 0 | 0 | — |
-| Loss | 8 | 0.002670412406866608 | -0.000689786370678882 |
-| Buy reverted | 22 | 2.320810387321779312 | — |
-| Sell reverted | 3 | 0.120136525393689219 | — |
+| Loss | 6 | 0.002666747665033075 | -0.000682714027822631 |
+| Buy reverted | 21 | 2.316513046721232771 | — |
+| Sell reverted | 2 | 0.120121516497856799 | — |
 
-The 36 quotes totalled 2.443671513009286577 WETH before gas. Eleven
+The 29 quotes totalled 2.439301310884122645 WETH before gas. Six
 round trips completed, all on the direct route. Together they returned
-0.000659645878371539 WETH less than they spent, about 1.12 USDC at the
+0.000682714027822631 WETH less than they spent, about 1.13 USDC at the
 pinned Uniswap price.
 
-![At block 26503367, 22 buys and 3 sells reverted. Of the 11 completed round trips, 3 gained WETH and 8 lost WETH before gas.](figures/round-trip-outcomes.svg)
+![At block 26527251, 21 buys and 2 sells reverted. All 6 completed round trips lost WETH before gas.](figures/round-trip-outcomes.svg)
 
-- All 22 direct buy reverts also reverted through the probe at full size.
-  The final full-size error was `UniswapV2: TRANSFER_FAILED` for 17,
+- All 21 direct buy reverts also reverted through the probe at full size.
+  The final full-size error was `UniswapV2: TRANSFER_FAILED` for 16,
   `token would not move on to the second pool` for 4 and
   `Amount must be less than total reflections` for FLOKI. Its first pool's
-  balance was unavailable. None of the 22 smaller buys completed.
-- The 3 sell reverts followed successful direct buys. Two reported
+  balance was unavailable. None of the 21 smaller buys completed.
+- Both sell reverts followed successful direct buys. One reported
   `UniswapV2: OVERFLOW`. The other reported
-  `UniswapV2: INSUFFICIENT_OUTPUT_AMOUNT`, with zero measured arrival.
-  These 3 and the 11 completed round trips received neither retry.
-- In one of the 2 smaller-than-quoted gains, the second pool's balance
-  rose by 100.00% of the requested transfer, but it counted only 85.00% as
-  sale input. In the other, both shares read 99.00%. The log truncates
-  these percentages to two decimal places.
+  `UniswapV2: INSUFFICIENT_OUTPUT_AMOUNT`, with a logged arrival share
+  of 0.00%. Neither sell failure triggered a retry.
+- For token `0xE253A8C7acE13BE372f3934AdDEc95FAf61aA5Ef`, the second
+  pool's token balance grew by 214.78% of the requested transfer. Just
+  before the sell, its balance above reserve was 90.00% of that request.
+  The probe spent 55 wei of WETH and received 21 wei, a loss of 34 wei.
+  The log truncates the displayed percentages to two decimal places.
 
 ## Reading the result
 
@@ -95,20 +101,26 @@ Of the 21 full-size buy reverts, 16 ended in `UniswapV2: TRANSFER_FAILED`
 on the route through the probe. One of the 21 smaller buys completed.
 There was no sell at that size.
 
-At block 26503367 the census selected those 28 tokens and 8 more. All 3
-gross gains came from the added group. Only the gain of
-0.000024305711679607 WETH exceeded the census allowance of
-7,784,352,059,135 wei at this block. The fork measured token receipts.
-The allowance is an estimate of gas for screening candidates.
+The earlier fork at block 26503367 reported 3 gains among 36 candidates.
+One gain exceeded that block's 7,784,352,059,135-wei gas allowance. In one of the other two,
+the 100.00% and 85.00% readings were the balance increase on arrival and
+the excess above reserve used by the probe to size the sell. At block
+26527251, 28 of the 29 tokens also appeared in the earlier 36. None of the
+29 gained even before gas. The inputs, pool state and sample differ
+between the two runs. [Earlier fork results](https://github.com/R1cK-ChaN/onchain-arb/blob/6f52737e1c4250e59580b9eeb428d62b87dc28e4/lessons/10-fork-check/README.md)
 
-The two measurements at the second pool explain how a quote can miss.
-The buy records how much the balance grew during the transfer. The sell
-uses the balance above the stored reserve. Those amounts can differ, as
-the 100.00% arrival and 85.00% sale input show.
+The census revision matters even with the block held fixed. At block
+26503367 the newer search changed the input for 35 of the original 36
+tokens. Two quotes rose, by 94 and 524 wei. Their increases took the
+total from 2.443671513009286577 to 2.443671513009287195 WETH. Both
+of those buys reverted on the fork at both inputs. Replaying all 36
+tokens at both sets of inputs gave the same outcome for each token.
+Four losses each shrank by 1 wei. The net loss before gas fell from
+659,645,878,371,539 to 659,645,878,371,535 wei.
 
 The probe separates the two legs so a failed sell can be identified.
-Lesson 3 puts both swaps in one call and reverts if less WETH comes back
-than went in. There, a failed sell also undoes the buy.
+Lesson 3 puts both swaps in one call and reverts if the WETH returned is
+less than or equal to the input. There, a failed sell also undoes the buy.
 [Lesson 3, atomic arbitrage](../03-atomic-arb/README.md)
 
 Lesson 14 revisited the original 28 at block 26499575. It tried 3,210
@@ -116,7 +128,7 @@ combinations of route and size. Of these, 216 gained before gas. Four
 tokens had a gain at a smaller input. One token's
 best observed gross gain was 0.000046102904821720 WETH, enough to cover
 the census gas allowance. Lesson 14 did not measure that route's gas.
-[Lesson 14, why tokens refuse](../14-why-tokens-refuse/README.md)
+[Lesson 14 at block 26499575](https://github.com/R1cK-ChaN/onchain-arb/blob/58d903b15b8404cbb6557b7090038c71f861ec0c/lessons/14-why-tokens-refuse/README.md)
 
 ## What this lesson cannot tell
 
@@ -127,18 +139,21 @@ the census gas allowance. Lesson 14 did not measure that route's gas.
 - A pair can report a failed transfer without exposing the token's own
   error (PF-23). These results locate the failed step. They do not
   establish the token author's intent or why other traders acted or waited.
-- The sample covers the two exchanges, the WETH pairs and the block in the
-  candidates file. Gas for each candidate, other blocks, trade sizes and
-  execution order were not measured here.
+- The sample covers WETH pairs shared by the two exchanges at the
+  selected block. Candidate gas costs and the effect of trade ordering
+  were not measured.
 
 ## The candidates file
 
 ```json
-{"block": 26503367, "tokens": ["0x..."], "inputs": ["..."], "predicted": ["..."]}
+{"block": 26527251, "tokens": ["0x..."], "inputs": ["..."], "predicted": ["..."]}
 ```
 
 `inputs` and `predicted` are WETH amounts in wei, as decimal strings.
-`CANDIDATES` sets another path and `RPC_URL` another endpoint.
+`CANDIDATES` sets another path and `RPC_URL` another endpoint. For a
+different census, set `CHECK_PUBLISHED=false` on the Forge command. It
+still checks each quote at the file's block. Three empty arrays give
+zero candidates and zero totals.
 
 ## Offline checks
 
@@ -151,6 +166,9 @@ python3 -B -m unittest discover -s lessons/10-fork-check -v
 ```
 
 The tests regenerate the figure twice and compare the bytes with the saved
-SVG. They also run local Solidity fixtures for balance reads, sell failures,
-both retries, break-even, totals, empty candidate files and the control's
-input calculation. These checks use no RPC or candidates file.
+SVG. A local token and two pools exercise the probe's forwarding transfer.
+The fixture delivers 100 token units to a pool that starts 15 below reserve.
+The probe sizes the sell from the 85 units above reserve. Other fixtures
+check changed published inputs, balance reads, sell failures, both retries,
+break-even, totals, empty candidate arrays and the control's input calculation.
+These checks use no RPC or candidates file.

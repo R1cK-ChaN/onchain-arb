@@ -26,9 +26,8 @@ library V2Math {
 /// The round trip of lesson 3, taken apart so that each half can be watched.
 ///
 /// Lesson 3 did both swaps in one call and only looked at the WETH that came
-/// back. Here the two swaps are separate calls, and each reports what the
-/// token actually did: how much of it arrived, and how much of it the second
-/// pool was willing to count.
+/// back. Here the buy measures the second pool's balance increase. The sell
+/// uses its balance above reserve to calculate how much WETH to request.
 ///
 /// This is a measuring instrument for a local fork, not something to deploy.
 contract RoundTripProbe {
@@ -47,7 +46,7 @@ contract RoundTripProbe {
         returns (uint256 sent, uint256 arrived)
     {
         address token = _other(first, weth);
-        // PF-7: a V2 pair expects its input to arrive before swap() is called.
+        // This swap uses no callback, so the probe pays before calling swap (PF-7).
         require(IERC20(weth).transferFrom(msg.sender, address(first), amountIn), "WETH transfer failed");
         (uint256 wethReserve, uint256 tokenReserve) = _reserves(first, weth);
         sent = V2Math.amountOut(amountIn, wethReserve, tokenReserve);
@@ -69,17 +68,15 @@ contract RoundTripProbe {
         arrived = afterwards > before ? afterwards - before : 0;
     }
 
-    /// Second half: `second` swaps the token it holds above its reserve for
-    /// WETH, sent to `to`.
-    ///
-    /// `counted` is the token input the pair will see, which is its balance
-    /// above its stored reserve (PF-7). `back` is the WETH that reached `to`.
-    function sell(IPair second, address weth, address to) external returns (uint256 counted, uint256 back) {
+    /// `excess` is the token balance above reserve before the swap. The probe
+    /// sizes its request from this reading. The pair checks its own balances
+    /// after paying out (PF-7). `back` is the WETH that reached `to`.
+    function sell(IPair second, address weth, address to) external returns (uint256 excess, uint256 back) {
         address token = _other(second, weth);
         (uint256 wethReserve, uint256 tokenReserve) = _reserves(second, weth);
         uint256 balance = IERC20(token).balanceOf(address(second));
-        counted = balance > tokenReserve ? balance - tokenReserve : 0;
-        uint256 out = V2Math.amountOut(counted, tokenReserve, wethReserve);
+        excess = balance > tokenReserve ? balance - tokenReserve : 0;
+        uint256 out = V2Math.amountOut(excess, tokenReserve, wethReserve);
 
         uint256 before = IERC20(weth).balanceOf(to);
         _swapOut(second, weth, out, to);

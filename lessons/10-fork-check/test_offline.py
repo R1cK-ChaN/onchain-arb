@@ -16,7 +16,14 @@ class ForkChecksTest(unittest.TestCase):
             stderr=subprocess.STDOUT,
         )
         self.assertEqual(run.returncode, 0, run.stdout)
-        self.assertIn("test_FlokiBalanceRevert()", run.stdout)
+        for fixture in (
+            "test_FlokiBalanceRevert",
+            "test_PublishedRunRejectsChangedInputEvenWhenItsQuoteMatches",
+            "test_EmptyCandidateArraysHaveZeroTotals",
+            "test_ForwardedArrivalAndPreSwapExcess",
+        ):
+            with self.subTest(fixture=fixture):
+                self.assertIn(f"[PASS] {fixture}()", run.stdout)
 
 
 if __name__ == "__main__":
