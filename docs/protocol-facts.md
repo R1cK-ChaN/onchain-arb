@@ -897,6 +897,26 @@ should return an error if that hash is outside its canonical chain at the
 time of the call.
 
 - **Source:** [EIP-1898](https://eips.ethereum.org/EIPS/eip-1898#specification).
+## Ethereum mainnet
+
+### PF-187
+
+Uniswap's Ethereum deployment and Circle's mainnet list identify the WETH
+and native USDC in PF-1. Their tier-500 pool and QuoterV2 are in PF-55.
+For that pool, the price in PF-56 is in raw WETH per raw USDC.
+QuoterV2's `quoteExactOutputSingle` reports how much input the pool needs
+to deliver a specified output. With a zero price limit it checks that the
+swap delivers that whole output. Both this quote and the exact-input quote
+in PF-59 use the pool's fee and liquidity at the queried state.
+EIP-1898 lets `eth_call` identify that state by block hash. Setting
+`requireCanonical` to true asks the node to reject a noncanonical block.
+
+- **Source:** [Uniswap Ethereum deployments](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments),
+  [Circle USDC deployments](https://developers.circle.com/stablecoins/usdc-contract-addresses),
+  [QuoterV2](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/lens/QuoterV2.sol)
+  and [EIP-1898](https://eips.ethereum.org/EIPS/eip-1898).
+  At Ethereum block 26525855, the factory returned the PF-55 pool. Buying
+  exactly 0.1 WETH there quoted 167.812340 USDC.
 - **Checked:** 2026-11-30
 
 ## Polymarket
@@ -1469,6 +1489,37 @@ getters returned 18 and 6 respectively.
   [WETH9 predeploy](https://specs.optimism.io/protocol/predeploys.html#weth9),
   [WETH9 implementation](https://github.com/ethereum-optimism/optimism/blob/2b1c99b39744579cc226077d356ae9e5f162db4a/packages/contracts-bedrock/src/vendor/WETH9.sol#L18-L52),
   [Circle's Base USDC address](https://developers.circle.com/stablecoins/usdc-contract-addresses#mainnet).
+### PF-188
+
+On Base, Uniswap lists WETH at `0x4200000000000000000000000000000000000006`
+and QuoterV2 at `0x3d4e44Eb1374240CE5F1B871ab261CD16335B76a`.
+Circle lists native USDC at `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`.
+At Base block 64122122, the PF-68 factory's `getPool(WETH, USDC, 500)`
+returned `0xd0b53d9277642d899df5c87a3966a349a798f224`. The pool reported
+WETH as token0 and USDC as token1. Their decimals were 18 and 6.
+Read in this order, the price in PF-56
+is in raw USDC per raw WETH. The single-pool quotes in PF-187 apply.
+PF-66 describes Base's header timestamp precision.
+
+- **Source:** [Uniswap Base deployments and pool lookup](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-base-deployments),
+  [Circle USDC deployments](https://developers.circle.com/stablecoins/usdc-contract-addresses).
+  Lesson 31 read the factory, token order, decimals and fee together at
+  block 64122122. The pool quoted 167.809635 USDC to buy exactly 0.1 WETH.
+- **Checked:** 2026-11-30
+
+### PF-189
+
+On Base, GasPriceOracle at `0x420000000000000000000000000000000000000F`
+exposes two inputs to the fee calculation in PF-64.
+`getL1FeeUpperBound` takes the unsigned serialized transaction length in
+bytes and returns an upper-bound estimate for the L1 fee in wei.
+`getOperatorFee` takes the execution gas used and returns the operator
+fee in wei at that state.
+
+- **Source:** [Base network fees](https://docs.base.org/specifications/transactions/network-fees#querying-the-l1-fee)
+  and [GasPriceOracle implementation](https://github.com/ethereum-optimism/optimism/blob/develop/packages/contracts-bedrock/src/L2/GasPriceOracle.sol).
+  At Base block 64122122 the oracle returned 1,092,508,114 wei for 300
+  unsigned bytes and a zero operator fee for 150,000 gas.
 - **Checked:** 2026-11-30
 
 ## Arbitrum
@@ -1556,4 +1607,42 @@ See also PF-87, PF-89.
 - **Source:** [Controller event](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol#L106-L121),
   [initial assignment](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L354-L371)
   and [transfer logic](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L522-L559).
+- **Checked:** 2026-11-30
+
+### PF-190
+
+On Arbitrum One, Uniswap lists the v3 factory and QuoterV2 at the same
+addresses given for Ethereum in PF-55. Its WETH is the address in PF-88.
+Circle lists native USDC at `0xaf88d065e77c8cC2239327C5EDb3A432268e5831`.
+At Arbitrum One block 528752888 the factory's `getPool(WETH, USDC, 500)`
+returned `0xc6962004f452be9203591991d15f6b388e09e8d0`. The pool reported
+WETH as token0 and USDC as token1. Their decimals were 18 and 6. Its price and quotes
+follow PF-56 and PF-187 with the same units as PF-188.
+
+Arbitrum One's L2 block timestamps can stay equal across successive
+blocks. The sequencer normally sets them from its clock, and each timestamp
+must be at least the preceding one. A lookup for the last L2 block at or
+before a time must therefore include the last block tied at that time.
+
+- **Source:** [Uniswap Arbitrum deployments and pool lookup](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-arbitrum-deployments),
+  [Circle USDC deployments](https://developers.circle.com/stablecoins/usdc-contract-addresses)
+  and [Arbitrum block timestamps](https://docs.arbitrum.io/time).
+  At block 528752888 the pool quoted 167.817412 USDC to buy exactly 0.1 WETH.
+- **Checked:** 2026-11-30
+
+### PF-191
+
+On Arbitrum One the second result of `ArbGasInfo.getPricesInWei()` at
+`0x000000000000000000000000000000000000006c` gives the posting price
+in wei per compressed byte. Nitro prices an ordinary sequencer
+transaction using the compressed size of its serialized bytes. It
+converts the resulting wei charge to whole L2 gas units by dividing
+by the gas price paid, rounding down. For a zero-tip model the divisor
+is the block's base fee.
+
+- **Source:** [ArbGasInfo price tuple](https://github.com/OffchainLabs/nitro/blob/consensus-v61/precompiles/ArbGasInfo.go#L23-L60),
+  [Nitro poster cost](https://github.com/OffchainLabs/nitro/blob/consensus-v61/arbos/l1pricing/l1pricing.go#L486-L517)
+  and [Nitro poster gas calculation](https://github.com/OffchainLabs/nitro/blob/consensus-v61/arbos/tx_processor.go#L449-L518).
+  At Arbitrum One block 528752888 the precompile returned 19,674,592
+  wei per compressed byte. The block base fee was 20,052,000 wei per gas.
 - **Checked:** 2026-11-30
