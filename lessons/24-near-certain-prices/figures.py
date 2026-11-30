@@ -4,9 +4,9 @@ from pathlib import Path
 # README.md, "Observed", first table: entry threshold, positions, zero payouts,
 # and the mean and median net returns (percent).
 THRESHOLDS = (
-    ("0.95", 304, 4, 1.113, 2.511),
-    ("0.97", 226, 1, 1.132, 1.508),
-    ("0.99", 125, 0, 0.542, 0.497),
+    ("0.95", 306, 7, 0.142, 2.536),
+    ("0.97", 227, 2, 0.696, 1.508),
+    ("0.99", 123, 0, 0.556, 0.497),
 )
 
 
@@ -20,7 +20,7 @@ def returns_by_threshold():
     :root {{ color-scheme: light dark; color: CanvasText; background-color: Canvas; }}
   </style>
   <text x="12" y="25" font-size="20" font-weight="bold">{title}</text>
-  <text x="12" y="48">Scheduled ends: Nov 24, 2026, 17:00–23:00 UTC</text>"""]
+  <text x="12" y="48">Scheduled ends: Nov 24, 2026, 16:00–22:00 UTC</text>"""]
 
     left = 74
     pixels_per_percent = 76

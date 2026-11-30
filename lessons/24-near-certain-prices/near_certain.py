@@ -21,7 +21,7 @@ SHARES = 100
 THRESHOLDS = (950_000, 970_000, 990_000)
 GROUPS = ("no dispute flag", "disputed", "unknown")
 YEAR = 365 * 86400
-DEFAULT_RECORDING = "nov24-17-23"
+DEFAULT_RECORDING = "nov24-16-22"
 
 
 class Excluded(ValueError):
@@ -213,7 +213,9 @@ def percent(value):
 
 
 def hours(seconds):
-    return f"{float(seconds / 3600):.3f}"
+    thousandths = round(Fraction(seconds) * 1000 / 3600)
+    whole, remainder = divmod(thousandths, 1000)
+    return f"{whole}.{remainder:03d}"
 
 
 def report(study, read_times):

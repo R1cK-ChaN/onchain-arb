@@ -97,8 +97,14 @@ class PositionsTest(unittest.TestCase):
         self.assertEqual(rows[950000].entry, END - recording.LOOKBACK + 1)
 
     def test_tie_does_not_depend_on_the_payout(self):
-        rows = self.measure([[point(-10, "0.99")], [point(-10, "0.99")]])
-        self.assertEqual(rows[990000].side, "Home")
+        histories = [[point(-10, "0.99")], [point(-10, "0.99")]]
+        for prices in ([0, 1], [1, 0]):
+            with self.subTest(prices=prices):
+                payouts = [price * study.MICRO for price in prices]
+                details = market() | {"outcomePrices": json.dumps(prices)}
+                settled = resolution() | {"payouts": payouts}
+                rows, _ = study.positions(study.prepare(details, settled), histories)
+                self.assertEqual((rows[990000].side, rows[990000].payout), ("Home", payouts[0]))
 
     def test_duplicate_ticks_count_once_and_conflicts_are_excluded(self):
         details = study.prepare(market(), resolution())
@@ -151,6 +157,12 @@ class PositionsTest(unittest.TestCase):
         self.assertEqual(metrics["annual"], Fraction(
             (winning.received - winning.cost - losing.cost) * 365 * 86400,
             winning.cost * winning.held + losing.cost * losing.held))
+
+    def test_display_hours_rounds_exact_ties_to_even(self):
+        entry = recording.epoch("2026-11-24T17:31:10Z")
+        settled = recording.epoch("2026-11-24T19:32:49Z")
+        self.assertEqual(study.hours(settled - entry), "2.028")
+        self.assertEqual(study.hours(Fraction(9, 5)), "0.000")
 
 
 class PublicReadsTest(unittest.TestCase):
@@ -221,13 +233,30 @@ class PublicReadsTest(unittest.TestCase):
                 self.assertEqual(recording.download(recording.HISTORY), b'{"history":{}}')
         self.assertIn(12, [call.args[0] for call in sleep.call_args_list])
 
-    def test_ctf_recovery_uses_matching_log_and_exact_split(self):
+    def split_resolution_log(self):
         words = (2, 64, 2, 1, 1)
-        log = {
+        return {
             "topics": [recording.RESOLUTION_TOPIC, "condition-7"], "address": recording.CTF,
             "blockNumber": hex(recording.FIRST_BLOCK + 10), "blockTimestamp": hex(END + 7200),
             "removed": False, "data": "0x" + "".join(f"{word:064x}" for word in words),
         }
+
+    def test_incomplete_data_api_settlement_recovers_from_ctf_log(self):
+        pages = {
+            recording.GAMMA: {"markets": [market() | {"outcomePrices": '["0.5","0.5"]'}]},
+            recording.RESOLUTIONS: {"data": [{"condition_id": "condition-7", "was_disputed": True}]},
+            recording.POLYGON: {"result": [self.split_resolution_log()]},
+            recording.HISTORY: {"history": {"home": [point(-30, "0.01")], "away": [point(-30, "0.99")]}},
+        }
+        with patch.object(recording.Recording, "read", side_effect=lambda endpoint, **kwargs: pages[endpoint]):
+            result = study.run(recording.Recording(None, offline=True))
+        self.assertEqual(result.settlements, {"CTF log": 1})
+        self.assertEqual(result.covered, {"disputed": 1})
+        row, = result.rows[990000]
+        self.assertEqual((row.payout, row.block, row.settled), (500000, recording.FIRST_BLOCK + 10, END + 7200))
+
+    def test_ctf_recovery_uses_matching_log_and_exact_split(self):
+        log = self.split_resolution_log()
         with patch.object(recording.Recording, "read", return_value={"result": [log]}) as read:
             rows = recording.ctf_settlements(recording.Recording(None, True), ["condition-7"])
             self.assertEqual(read.call_count, 1)

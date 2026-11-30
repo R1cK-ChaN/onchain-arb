@@ -3,9 +3,9 @@
 What happened after an outcome first reached 0.95, 0.97 or 0.99 pUSD
 shortly before a binary market was scheduled to end? The model buys at
 the first observed price at or above each threshold. In the November 24,
-2026 sample, 300 of 304 positions at the 0.95 threshold paid out. Four
-paid zero. The mean return after estimated fees was 1.113% and the median
-was 2.511%.
+2026 sample, 299 of 306 positions at the 0.95 threshold paid out. Seven
+paid zero. The mean return after estimated fees was 0.142% and the median
+was 2.536%.
 
 ## Run it
 
@@ -17,7 +17,7 @@ python3 lessons/24-near-certain-prices/near_certain.py --replay
 ```
 
 `--record` saves each public response and its read time under the ignored
-`data/nov24-17-23/` directory beside the script. An interrupted recording resumes
+`data/nov24-16-22/` directory beside the script. An interrupted recording resumes
 from that cache. `--replay` reads it offline and reports a missing response
 if it is incomplete. Both commands accept an optional recording name. Use a
 new name to request the fixed historical window again. The provider can
@@ -26,7 +26,7 @@ revise metadata or return a different density of historical prices later.
 ## What it does
 
 1. Take closed binary Gamma markets scheduled to end on 2026-11-24 between
-   17:00 UTC inclusive and 23:00 UTC exclusive. Read every page. Keep one row
+   16:00 UTC inclusive and 22:00 UTC exclusive. Read every page. Keep one row
    per condition with two distinct token IDs and two distinct, nonblank
    outcome labels. Sort by the SHA-256 of the condition ID and take the
    first 800, before looking at winners or prices. PF-93 documents the
@@ -62,49 +62,51 @@ Net return per position is `(cash returned − cash paid) / cash paid`.
 The simple annual rate is `365 × total net profit / sum(cash paid × days
 held)`. It measures profit per unit of capital-time. The holding time runs
 from the price observation until settlement, including any wait after the
-market ends. The calculations use integers and exact fractions.
+market ends. The calculations use integers and exact fractions. Holding
+times are rounded to the nearest thousandth of an hour for display. Exact
+ties go to the even last digit.
 
 [Protocol facts and sources](../../docs/protocol-facts.md)
 
 ## Observed
 
-For markets scheduled to end on 2026-11-24 between 17:00 and 23:00 UTC,
-the recorder saved 253 responses on 2026-11-30 from 10:08:56 to 10:13:29 UTC.
-Gamma listed 9,212 eligible conditions. Of the 800 sampled, 755 had a
+For markets scheduled to end on 2026-11-24 between 16:00 and 22:00 UTC,
+the recorder saved 250 responses on 2026-11-30 from 11:59:01 to 12:03:53 UTC.
+Gamma listed 9,244 eligible conditions. Of the 800 sampled, 753 had a
 confirmed payout and in-window prices on both sides. Settlement blocks
-came from the Data API for 625 markets and from Polygon logs for 130.
-Of the 45 exclusions,
-24 settled outside the resolution window and 21 had no matching payout log
+came from the Data API for 642 markets and from Polygon logs for 111.
+Of the 47 exclusions,
+27 settled outside the resolution window and 20 had no matching payout log
 in the scanned blocks. The earliest included settlement was block 97877963
 at 12:13:34 UTC on November 24. The latest was block 97924222 at 07:30:02
 UTC on November 25.
 
-The 755 covered markets had 471,874 distinct token/time observations in
+The 753 covered markets had 472,116 distinct token/time observations in
 their entry windows. Within a token, the median gap was 60 seconds and the
 longest was 153 seconds. The November 30 fee schedules gave a rate of
-0.01 for 115 markets and 0.05 for 640. All returns below include the
+0.01 for 114 markets and 0.05 for 639. All returns below include the
 estimated charge under those schedules.
 
 | Threshold | Positions | Favourite paid zero | Splits | Mean net return | Median net return | Hours locked, mean / median / max | Simple annual rate |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 0.95 | 304 | 4 (1.316%) | 0 | 1.113% | 2.511% | 6.147 / 8.181 / 11.876 | 1,573.521% |
-| 0.97 | 226 | 1 (0.442%) | 0 | 1.132% | 1.508% | 5.239 / 6.204 / 10.649 | 1,878.849% |
-| 0.99 | 125 | 0 (0%) | 0 | 0.542% | 0.497% | 3.305 / 1.188 / 10.314 | 1,435.252% |
+| 0.95 | 306 | 7 (2.288%) | 0 | 0.142% | 2.536% | 6.389 / 8.190 / 11.876 | 206.903% |
+| 0.97 | 227 | 2 (0.881%) | 0 | 0.696% | 1.508% | 5.458 / 7.439 / 10.649 | 1,113.465% |
+| 0.99 | 123 | 0 (0%) | 0 | 0.556% | 0.497% | 3.471 / 2.006 / 10.314 | 1,401.036% |
 
-![In the November 24, 2026 sample, 4 of 304 positions at the 0.95 threshold paid zero. Their group had a mean net return of 1.113% and a median of 2.511%. All 125 positions at 0.99 paid out.](figures/returns-by-threshold.svg)
+![In the November 24, 2026 sample, 7 of 306 positions at the 0.95 threshold paid zero. Their group had a mean net return of 0.142% and a median of 2.536%. All 123 positions at 0.99 paid out.](figures/returns-by-threshold.svg)
 
-Of the 755 covered markets, Gamma flagged 13 as disputed. All 13 concerned
+Of the 753 covered markets, Gamma flagged 13 as disputed. All 13 concerned
 the same Rangers–Aberdeen match. The Data API marked all 13
 `was_disputed=false`. A positive flag from either source counts as disputed.
-The other 742 had no dispute flag (PF-95).
+The other 740 had no dispute flag (PF-95).
 
 | Threshold | Dispute flag | Positions | Paid zero | Mean / median net return | Median hours locked | Simple annual rate |
 |---|---|---:|---:|---:|---:|---:|
-| 0.95 | No flag | 299 | 3 (1.003%) | 1.443% / 2.536% | 8.168 | 2,060.650% |
+| 0.95 | No flag | 301 | 6 (1.993%) | 0.454% / 2.536% | 8.189 | 636.099% |
 | 0.95 | Disputed | 5 | 1 (20%) | −18.623% / 0.477% | 9.959 | −16,117.206% |
-| 0.97 | No flag | 223 | 1 (0.448%) | 1.136% / 1.508% | 6.200 | 1,909.600% |
+| 0.97 | No flag | 224 | 2 (0.893%) | 0.695% / 1.508% | 6.380 | 1,123.723% |
 | 0.97 | Disputed | 3 | 0 | 0.803% / 0.477% | 9.959 | 702.414% |
-| 0.99 | No flag | 123 | 0 | 0.546% / 0.497% | 1.031 | 1,493.218% |
+| 0.99 | No flag | 121 | 0 | 0.559% / 0.497% | 2.006 | 1,455.374% |
 | 0.99 | Disputed | 2 | 0 | 0.334% / 0.334% | 9.959 | 293.498% |
 
 Selected entries from the three lowest net returns at each threshold in
@@ -115,29 +117,30 @@ the largest cash loss at both 0.95 and 0.97.
 |---|---|---:|---:|---:|---:|
 | 0.95 and 0.97 | 7291455, five-minute ETH move, Up | 0.985 → 0 | −98.51477 | 0.019 | 97896435 |
 | 0.95 | 5866034, Rangers 3–2 Aberdeen, No | 0.962 → 0 | −96.38278 | 9.959 | 97906132 |
-| 0.95 | 7322848, Matthieu Udol to score, No | 0.960 → 0 | −96.19200 | 2.863 | 97901942 |
-| 0.99 | 7290731, PuckChamp to win game one, PuckChamp | 0.9995 → 1 | +0.04751 | 2.027 | 97895533 |
+| 0.97 | 7311332, ETH above 1,680, Yes | 0.970 → 0 | −97.02910 | 1.756 | 97887485 |
+| 0.99 | 7030542, CZ to publish 160–179 posts, No | 0.9995 → 1 | +0.04951 | 8.047 | 97894342 |
 
 ## Reading the result
 
-At 0.99, 113 of 125 first qualifying prices were **above** the threshold.
-All 125 paid out. Their combined gain was 67.32124 pUSD after 2.02876 pUSD
-in estimated fees. One additional 100-share position bought at exactly 0.99
+At 0.99, 108 of 123 first qualifying prices were **above** the threshold.
+All 123 paid out. Together they returned 12,300 pUSD on a purchase cost of
+12,230.05000 pUSD plus 2.05831 pUSD in estimated fees. The net gain was
+67.89169 pUSD. One additional 100-share position bought at exactly 0.99
 and paying zero would lose at least 99 pUSD, more than the whole gain.
 
-The earlier run covered scheduled ends from 18:00 to midnight UTC on
-November 24. At 0.97 it recorded three zero payouts in 218 positions and
-a 0.237% mean return. Moving the window one hour earlier gave one zero
-payout in 226 positions and a 1.132% mean. Replaying both versions of the
-code on the new responses produced the same positions. The original
-response cache was unavailable to check the effect on the earlier sample.
+The November 24 window from 17:00 to 23:00 UTC had four zero payouts
+in 304 positions at 0.95 and a mean return of 1.113%. In the 16:00–22:00
+window, seven of 306 paid zero and the mean was 0.142%. Replaying the
+17:00–23:00 responses with both versions of the code gave identical
+positions. Only the displayed holding time for market 7290731 changed.
+Its 7,299 seconds are exactly 2.0275 hours, displayed as 2.028.
 
 The threshold groups overlap. For example, the ETH Up position in the
 table entered at 0.985 and counted at both 0.95 and 0.97. Adding the
 rows would count the same losing purchase twice.
 
 The annual rates scale a few hours of exposure to a year. Positions can
-tie up cash at the same time. At 0.95 the median holding time was 8.181
+tie up cash at the same time. At 0.95 the median holding time was 8.190
 hours, although all entries came in the last six hours before scheduled end.
 
 ## What this lesson cannot tell
@@ -148,7 +151,7 @@ hours, although all entries came in the last six hours before scheduled end.
   can be missed. The historical API leaves its price rule under other book
   conditions unspecified.
 - **The result across Polymarket.** This is one six-hour slice of scheduled
-  ends. Sports accounted for 627 of the 755 markets by fee type, and some
+  ends. Sports accounted for 628 of the 753 markets by fee type, and some
   Gamma end times coincide with kickoff. An event's actual finish or an
   earlier version of its schedule was not reconstructed. Open markets and
   disputes still unresolved at the cutoff are outside the sample.
@@ -167,5 +170,7 @@ python3 -m unittest discover -s lessons/24-near-certain-prices
 The tests use hand-made histories, payouts, public responses and a Polygon
 log. They check fractional-second entry boundaries, equivalent JSON fee
 exponents, outcome labels and the 800-condition selection across pages.
-They also cover a reversal, a split, fee rounding, annualization and
-offline replay.
+They swap the payouts on a same-second tie and check that the first outcome
+still wins the tie. They also recover a missing API settlement from a Polygon
+log and check the displayed hours on an exact rounding tie. Other tests
+cover a reversal, a split, fee rounding, annualization and offline replay.

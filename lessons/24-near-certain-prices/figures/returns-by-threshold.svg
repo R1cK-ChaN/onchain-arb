@@ -6,31 +6,31 @@
     :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
   </style>
   <text x="12" y="25" font-size="20" font-weight="bold">Returns on near-certain outcomes</text>
-  <text x="12" y="48">Scheduled ends: Nov 24, 2026, 17:00–23:00 UTC</text>
+  <text x="12" y="48">Scheduled ends: Nov 24, 2026, 16:00–22:00 UTC</text>
   <text x="12" y="79" font-weight="bold">0.95 pUSD threshold</text>
-  <text x="348" y="79" text-anchor="end">4 of 304 paid zero</text>
+  <text x="348" y="79" text-anchor="end">7 of 306 paid zero</text>
   <path d="M74 87v37" stroke="currentColor"/>
   <text x="12" y="102">Mean</text>
-  <rect x="74" y="92" width="84.59" height="9" fill="#168579"/>
-  <text x="164.59" y="102">1.113%</text>
+  <rect x="74" y="92" width="10.79" height="9" fill="#168579"/>
+  <text x="90.79" y="102">0.142%</text>
   <text x="12" y="122">Median</text>
-  <rect x="74" y="112" width="190.84" height="9" fill="#6e7f91"/>
-  <text x="270.84" y="122">2.511%</text>
+  <rect x="74" y="112" width="192.74" height="9" fill="#6e7f91"/>
+  <text x="272.74" y="122">2.536%</text>
   <text x="12" y="154" font-weight="bold">0.97 pUSD threshold</text>
-  <text x="348" y="154" text-anchor="end">1 of 226 paid zero</text>
+  <text x="348" y="154" text-anchor="end">2 of 227 paid zero</text>
   <path d="M74 162v37" stroke="currentColor"/>
   <text x="12" y="177">Mean</text>
-  <rect x="74" y="167" width="86.03" height="9" fill="#168579"/>
-  <text x="166.03" y="177">1.132%</text>
+  <rect x="74" y="167" width="52.90" height="9" fill="#168579"/>
+  <text x="132.90" y="177">0.696%</text>
   <text x="12" y="197">Median</text>
   <rect x="74" y="187" width="114.61" height="9" fill="#6e7f91"/>
   <text x="194.61" y="197">1.508%</text>
   <text x="12" y="229" font-weight="bold">0.99 pUSD threshold</text>
-  <text x="348" y="229" text-anchor="end">0 of 125 paid zero</text>
+  <text x="348" y="229" text-anchor="end">0 of 123 paid zero</text>
   <path d="M74 237v37" stroke="currentColor"/>
   <text x="12" y="252">Mean</text>
-  <rect x="74" y="242" width="41.19" height="9" fill="#168579"/>
-  <text x="121.19" y="252">0.542%</text>
+  <rect x="74" y="242" width="42.26" height="9" fill="#168579"/>
+  <text x="122.26" y="252">0.556%</text>
   <text x="12" y="272">Median</text>
   <rect x="74" y="262" width="37.77" height="9" fill="#6e7f91"/>
   <text x="117.77" y="272">0.497%</text>
