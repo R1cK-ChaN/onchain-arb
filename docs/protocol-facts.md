@@ -888,6 +888,17 @@ See also PF-19.
   09:26:56 UTC.
 - **Checked:** 2026-11-30
 
+### PF-200
+
+A chain reorganization can replace a block with another at the same height.
+An `eth_call` can select the state of a specific block by passing its
+`blockHash` in the block parameter. With `requireCanonical: true`, the node
+should return an error if that hash is outside its canonical chain at the
+time of the call.
+
+- **Source:** [EIP-1898](https://eips.ethereum.org/EIPS/eip-1898#specification).
+- **Checked:** 2026-11-30
+
 ## Polymarket
 
 These entries are about Polymarket, whose order book is kept off-chain by an
