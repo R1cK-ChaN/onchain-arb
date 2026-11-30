@@ -671,6 +671,8 @@ It reports the symbol `USDT` and uses 6 decimal places.
   (`0xdaf88386ab49598c79a7f4e263658493f2223abf4d1bba7fdb5672888de859e5`),
   `symbol()` returned `USDT` and `decimals()` returned 6 in one
   Multicall3 read (PF-22).
+- **Checked:** 2026-11-30
+
 ### PF-55
 
 The Uniswap V3 factory on Ethereum is
