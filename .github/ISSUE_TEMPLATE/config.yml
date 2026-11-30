@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/R1cK-ChaN/onchain-arb/security/policy
+    about: Follow the private reporting instructions for an exposed secret or a lesson that could send a live transaction.

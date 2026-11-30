@@ -1,0 +1,21 @@
+name: Propose a lesson
+description: Suggest one mechanism a reader could measure or test on a local fork.
+body:
+  - type: textarea
+    id: mechanism
+    attributes:
+      label: One mechanism
+      description: >-
+        What should a reader learn?
+        Describe one measurement or local fork test that would show it.
+    validations:
+      required: true
+  - type: textarea
+    id: data
+    attributes:
+      label: Free public data
+      description: >-
+        Name the data and the free public source a reader can use without an account.
+        How will you pin the block or record the observation window?
+    validations:
+      required: true

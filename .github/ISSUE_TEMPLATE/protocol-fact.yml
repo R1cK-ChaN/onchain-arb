@@ -1,0 +1,32 @@
+name: A fact is wrong or out of date
+description: Correct an entry in the protocol facts used by the lessons.
+body:
+  - type: input
+    id: fact-id
+    attributes:
+      label: Protocol fact ID
+      description: Give the PF number from docs/protocol-facts.md.
+      placeholder: PF-22
+    validations:
+      required: true
+  - type: textarea
+    id: correction
+    attributes:
+      label: What needs to change?
+      description: Identify the sentence and explain what the evidence shows.
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Source
+      description: Link to the protocol documentation, contract code, or other primary evidence.
+    validations:
+      required: true
+  - type: input
+    id: checked-date
+    attributes:
+      label: Date you checked the source
+      placeholder: YYYY-MM-DD
+    validations:
+      required: true

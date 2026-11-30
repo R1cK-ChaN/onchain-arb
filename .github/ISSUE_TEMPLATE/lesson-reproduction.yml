@@ -1,0 +1,47 @@
+name: A lesson does not reproduce
+description: Report a failed command or a result that differs from the lesson's observation.
+body:
+  - type: input
+    id: lesson
+    attributes:
+      label: Lesson
+      description: Give the lesson number or directory.
+      placeholder: lessons/09-long-tail-census
+    validations:
+      required: true
+  - type: input
+    id: state
+    attributes:
+      label: Block number or time window
+      description: >-
+        Give the chain and block, or the time window with its time zone.
+        Say if the check was offline or failed before reading any data.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command you ran
+      description: >-
+        Include the options and working directory.
+        Remove credentials from commands and output before posting.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: >-
+        Paste the relevant lines, including any error message.
+        Say if the command produced no output.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: expected
+    attributes:
+      label: Expected result
+      description: Which check or observation in the lesson did you expect to reproduce?
+    validations:
+      required: true

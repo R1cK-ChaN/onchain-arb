@@ -1,0 +1,8 @@
+cff-version: 1.2.0
+message: "If you use these lessons in your work, please cite this repository."
+title: onchain-arb
+authors:
+  - family-names: Chan
+    given-names: Rick
+repository-code: "https://github.com/R1cK-ChaN/onchain-arb"
+license: MIT
