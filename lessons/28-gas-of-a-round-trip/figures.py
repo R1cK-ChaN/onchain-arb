@@ -13,7 +13,7 @@ VARIANTS = (
 
 
 def gas_saved_by_step():
-    title = "What each change saved"
+    title = "Receipt gas saved vs. prior version"
     parts = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="360" height="318" viewBox="0 0 360 318"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
   <title id="title">{title}</title>
@@ -21,7 +21,7 @@ def gas_saved_by_step():
   <style>
     :root {{ color-scheme: light dark; color: CanvasText; background-color: Canvas; }}
   </style>
-  <text x="12" y="25" font-size="21" font-weight="bold">{title}</text>
+  <text x="12" y="25" font-size="19" font-weight="bold">{title}</text>
   <text x="12" y="49">1 WETH round trip · fork of block {BLOCK:,}</text>"""]
 
     zero_x = 68

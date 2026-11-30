@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="360" height="318" viewBox="0 0 360 318"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
-  <title id="title">What each change saved</title>
+  <title id="title">Receipt gas saved vs. prior version</title>
   <desc id="desc">Each bar compares receipt gas with the preceding version. Supplying the quote saved the most. Packing it in Solidity added gas.</desc>
   <style>
     :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
   </style>
-  <text x="12" y="25" font-size="21" font-weight="bold">What each change saved</text>
+  <text x="12" y="25" font-size="19" font-weight="bold">Receipt gas saved vs. prior version</text>
   <text x="12" y="49">1 WETH round trip · fork of block 26,499,325</text>
   <text x="12" y="83">Hold WETH in the contract</text>
   <text x="348" y="83" text-anchor="end" font-weight="bold">+2,038</text>

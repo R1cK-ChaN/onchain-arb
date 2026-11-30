@@ -31,6 +31,8 @@ A made-up seller wraps ETH and sells 5 WETH into the SushiSwap pool, as in
 lesson 3. The benchmark reads both pools' reserves in one Multicall3 call
 at the resulting local block. It quotes 1 WETH into USDC on Uniswap V2,
 then USDC back into WETH on SushiSwap, rounding down at each swap.
+Each pool has already received its input when the runner calls `swap`
+with empty callback data.
 See PF-1, PF-3, PF-4, PF-7, PF-8 and PF-22 in the
 [protocol facts](../../docs/protocol-facts.md). Both pool addresses are listed
 in [PF-103](../../docs/protocol-facts.md#pf-103).
@@ -64,9 +66,10 @@ reprices the same receipt at 909,060,790 wei per gas (PF-6, PF-113).
 
 ![On the fork of block 26,499,325, supplying the ABI quote saved 5,907 gas, the largest single reduction. Packing the quote in Solidity added 166 gas, and executing it in assembly then saved 2,381 gas.](figures/gas-saved-by-step.svg)
 
-Assembly saved 6.64% against the baseline. At this block's base fee the
-gross trading gain had to clear 0.000013906266528946 WETH for the baseline
-and 0.000012982660766306 WETH for assembly. The difference was
+Assembly saved 6.64% against the baseline. At this block's base fee, the gas
+cost was equivalent to 0.000013906266528946 WETH for the baseline and
+0.000012982660766306 WETH for assembly. A gross gain equal to the fee leaves
+zero after gas. A larger gain leaves a profit. The difference in fees was
 0.000000923605762640 WETH, or 0.000009236057626400 WETH at 10×.
 
 ### Where the baseline spent its gas
@@ -161,6 +164,9 @@ FORK_CACHE_ONLY=1 python3 measure.py
 ```
 
 The fork tests check the returned profit, the beneficiary's WETH gain and
-both pools' reserves. Each runner must reject an actual losing quote on the
-untouched fork. Additional tests check adverse stale outputs, break-even
-quotes, invalid reserve bounds and malformed packed input.
+both pools' reserves. All five runners must revert on a loss or when the WETH
+returned equals the input, before gas. The three runners that accept a quote
+must reject an output equal to either pool's reported output reserve. They
+must also reject a quote if adding the input to either pool's reported
+input reserve exceeds the 112-bit limit by one. Other tests cover stale
+quotes after an adverse price move and malformed packed input.

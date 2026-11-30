@@ -39,6 +39,7 @@ contract RoundTripTest {
     }
 
     struct Quote {
+        uint112 amountIn;
         uint112 uniUsdc;
         uint112 uniWeth;
         uint112 sushiUsdc;
@@ -73,7 +74,7 @@ contract RoundTripTest {
 
     function test_AllFivePayTheQuotedProfit() public {
         _largeTrade();
-        Quote memory q = _quote();
+        Quote memory q = _quote(AMOUNT_IN);
         require(q.back > AMOUNT_IN, "setup failed to open the gap");
         uint256 expectedProfit = q.back - AMOUNT_IN;
         for (uint256 i = 0; i < runners.length; ++i) {
@@ -93,7 +94,7 @@ contract RoundTripTest {
     }
 
     function test_AllFiveRejectTheLosingQuote() public {
-        Quote memory q = _quote();
+        Quote memory q = _quote(AMOUNT_IN);
         require(q.back < AMOUNT_IN, "expected a loss on the untouched fork");
         bytes memory expected =
             abi.encodeWithSelector(TwoPoolArb.NotProfitable.selector, uint256(AMOUNT_IN), uint256(q.back));
@@ -104,32 +105,59 @@ contract RoundTripTest {
 
     function test_StaleSecondOutputRollsBackTheFirstSwap() public {
         uint256 proceeds = _largeTrade();
-        Quote memory old = _quote();
+        Quote memory old = _quote(AMOUNT_IN);
         // The seller buys WETH back. Only the second pool moves.
         uint256 wethOut = V2Math.amountOut(proceeds, old.sushiUsdc, old.sushiWeth);
         vm.prank(WHALE);
         require(USDC.transfer(address(SUSHI), proceeds), "return USDC to SushiSwap");
         SUSHI.swap(0, wethOut, WHALE, "");
-        Quote memory current = _quote();
+        Quote memory current = _quote(AMOUNT_IN);
         require(
             old.back > AMOUNT_IN && old.back > current.back && old.middle == current.middle, "quote did not go stale"
         );
         _assertQuotedRevert(old, abi.encodeWithSignature("Error(string)", "UniswapV2: K"));
     }
 
-    function test_QuotedOutputMustBeBelowTheSuppliedReserve() public {
+    function test_FirstOutputMustBeBelowItsSuppliedReserve() public {
         _largeTrade();
-        Quote memory q = _quote();
+        Quote memory q = _quote(AMOUNT_IN);
         q.uniUsdc = q.middle;
         _assertQuotedRevert(q, abi.encodeWithSelector(InvalidQuote.selector));
     }
 
-    function test_QuotedRunnersRejectBreakEven() public {
-        Quote memory q = _quote();
-        q.back = AMOUNT_IN;
+    function test_SecondOutputMustBeBelowItsSuppliedReserve() public {
+        _largeTrade();
+        Quote memory q = _quote(AMOUNT_IN);
+        q.sushiWeth = q.back;
+        _assertQuotedRevert(q, abi.encodeWithSelector(InvalidQuote.selector));
+    }
+
+    function test_FirstInputCannotOverflowItsSuppliedReserve() public {
+        _largeTrade();
+        Quote memory q = _quote(AMOUNT_IN);
+        q.uniWeth = type(uint112).max - q.amountIn + 1;
+        _assertQuotedRevert(q, abi.encodeWithSelector(InvalidQuote.selector));
+    }
+
+    function test_SecondInputCannotOverflowItsSuppliedReserve() public {
+        _largeTrade();
+        Quote memory q = _quote(AMOUNT_IN);
+        q.sushiUsdc = type(uint112).max - q.middle + 1;
+        _assertQuotedRevert(q, abi.encodeWithSelector(InvalidQuote.selector));
+    }
+
+    function test_AllFiveRejectExactBreakEven() public {
+        _largeTrade();
+        (uint112 sushiUsdc, uint112 sushiWeth,) = SUSHI.getReserves();
+        // On this fork the WETH paid for one micro-USDC buys exactly one micro-USDC on Uniswap.
+        uint112 amountIn = uint112(V2Math.amountOut(1, sushiUsdc, sushiWeth));
+        Quote memory q = _quote(amountIn);
+        require(amountIn > 0 && q.middle == 1 && q.back == amountIn, "expected an exact break-even quote");
         bytes memory expected =
-            abi.encodeWithSelector(TwoPoolArb.NotProfitable.selector, uint256(AMOUNT_IN), uint256(AMOUNT_IN));
-        _assertQuotedRevert(q, expected);
+            abi.encodeWithSelector(TwoPoolArb.NotProfitable.selector, uint256(amountIn), uint256(amountIn));
+        for (uint256 i = 0; i < runners.length; ++i) {
+            _assertRevertsUnchanged(Version(i), q, expected);
+        }
     }
 
     function test_PackedEntryRequiresExactly98Bytes() public {
@@ -156,24 +184,25 @@ contract RoundTripTest {
         SUSHI.swap(usdcOut, 0, WHALE, "");
     }
 
-    function _quote() private view returns (Quote memory q) {
+    function _quote(uint112 amountIn) private view returns (Quote memory q) {
+        q.amountIn = amountIn;
         (q.uniUsdc, q.uniWeth,) = UNI.getReserves();
         (q.sushiUsdc, q.sushiWeth,) = SUSHI.getReserves();
         // Each output is bounded by its uint112 reserve (PF-4).
-        q.middle = uint112(V2Math.amountOut(AMOUNT_IN, q.uniWeth, q.uniUsdc));
+        q.middle = uint112(V2Math.amountOut(amountIn, q.uniWeth, q.uniUsdc));
         q.back = uint112(V2Math.amountOut(q.middle, q.sushiUsdc, q.sushiWeth));
     }
 
     function _run(Version version, Quote memory q) private returns (bool, bytes memory) {
         bytes memory input;
         if (version <= Version.Prefunded) {
-            input = abi.encodeCall(TwoPoolArb.roundTrip, (UNI, SUSHI, address(WETH), AMOUNT_IN));
+            input = abi.encodeCall(TwoPoolArb.roundTrip, (UNI, SUSHI, address(WETH), q.amountIn));
         } else if (version == Version.Quoted) {
             input = abi.encodeCall(
-                QuotedArb.roundTrip, (AMOUNT_IN, q.middle, q.back, q.uniUsdc, q.uniWeth, q.sushiUsdc, q.sushiWeth)
+                QuotedArb.roundTrip, (q.amountIn, q.middle, q.back, q.uniUsdc, q.uniWeth, q.sushiUsdc, q.sushiWeth)
             );
         } else {
-            input = abi.encodePacked(AMOUNT_IN, q.middle, q.back, q.uniUsdc, q.uniWeth, q.sushiUsdc, q.sushiWeth);
+            input = abi.encodePacked(q.amountIn, q.middle, q.back, q.uniUsdc, q.uniWeth, q.sushiUsdc, q.sushiWeth);
         }
         vm.prank(TRADER);
         return runners[uint256(version)].call(input);

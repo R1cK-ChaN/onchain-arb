@@ -27,8 +27,8 @@ library V2Math {
 ///
 /// The caller's `tokenIn` goes into `first`, the other token comes out of
 /// `first` straight into `second`, and `tokenIn` comes back out of `second`
-/// to the caller. If less comes back than went in, the call reverts, which
-/// undoes both swaps.
+/// to the caller. If the output is equal to or below the input, the call
+/// reverts and undoes both swaps.
 ///
 /// This is a lesson, not something to deploy: anyone can call it, and it
 /// trusts whatever pair addresses it is given.
@@ -37,7 +37,7 @@ contract TwoPoolArb {
     error TransferFailed();
 
     function roundTrip(IPair first, IPair second, address tokenIn, uint256 amountIn) external returns (uint256 profit) {
-        // PF-7: a V2 pair expects its input to arrive before swap() is called.
+        // This runner uses empty callback data and sends the input before calling swap() (PF-7).
         if (!IERC20(tokenIn).transferFrom(msg.sender, address(first), amountIn)) revert TransferFailed();
 
         (uint256 middle, address tokenMiddle) = _swap(first, tokenIn, amountIn, address(second));
