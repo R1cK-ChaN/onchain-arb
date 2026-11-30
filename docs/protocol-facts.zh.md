@@ -473,6 +473,130 @@ Uniswap 的 Ethereum 部署清单和 Circle 的主网清单分别给出了 PF-1 
 - **Source:** [EIP-1898](https://eips.ethereum.org/EIPS/eip-1898#specification)。
 - **Checked:** 2026-11-30
 
+### PF-248
+
+Kalshi 所有开放交易的预测市场都接受以 0.01 份合约为单位的下单量。订单价格以美元计，最多有四位小数。用这样的价格乘以符合要求的数量，得到的总价一定是百万分之一美元的整数倍。
+
+- **Source:** [定点数表示](https://docs.kalshi.com/getting_started/fixed_point_migration.md#fractional-contracts)、[API 更新日志](https://docs.kalshi.com/changelog.md)。April 17, 2026 的更新记录确认，所有开放交易的预测市场都支持按非整数份合约下单。
+- **Checked:** 2026-11-30
+
+### PF-249
+
+在 2027 年 NBA 总冠军市场，如果多支球队并列夺冠，Polymarket 会按市场所列队名的字母顺序，将排在最前的并列冠军判为赢家。Kalshi 则将一美元按并列冠军数平分，每支并列冠军球队的每份 Yes 按平分后的金额向下取整到美分兑付。该队每份 No 的兑付额等于一美元减去这笔 Yes 兑付额。如果另外两支球队在规定时间内并列夺冠，波士顿队的 Yes 在两个平台的兑付额都为零。
+
+- **Source:** [Polymarket 的波士顿市场](https://gamma-api.polymarket.com/markets/2243297)、[Kalshi 冠军合约条款，第 1 页](https://assets.kalshi.com/contract_terms/TITLE.pdf#page=1)。
+- **Checked:** 2026-11-30
+
+### PF-270
+
+V3 池会发出 `Mint(address,address,int24,int24,uint128,uint256,uint256)` 事件，主题为 `0x7a53080ba414158be7ec69b987b5fb7d07dee101fe85488f0853ae16239d0bde`。索引字段依次为仓位所有者、下界 tick 和上界 tick。数据区的四个字依次记录池的调用方、增加的流动性，以及所需的 token0 和 token1 数量。调用方可以为他人的仓位添加流动性。当 `tickLower <= currentTick < tickUpper` 时，新增的流动性计入池的有效流动性。
+
+另见 PF-56、PF-58、PF-75。
+
+- **Source:** [V3 池事件](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolEvents.sol)和 [UniswapV3Pool.mint 与 _modifyPosition](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol)。第 33 课用 `cast keccak` 核对了事件签名。
+- **Checked:** 2026-11-30
+
+### PF-271
+
+`Burn(address,int24,int24,uint128,uint256,uint256)` 的事件主题为 `0x0c396cd989a39f4459b5fa1aed6a9a8dcdbc45908acfd67e028cd568da98982c`。索引字段与 PF-270 相同。数据区的三个字依次记录撤出的流动性，以及记入仓位的 token0 和 token1 本金。撤出的流动性为零时，burn 也会更新已有仓位的手续费。
+
+在每个池中，`positions(bytes32)` 的键按以下方式计算。先取 20 字节的所有者地址，依次拼接下界和上界 tick，每个 tick 都是三字节有符号整数，再对拼接结果取 Keccak-256 摘要。查询结果包括流动性、两种代币上次记录的手续费累计增长值，以及各自的待领金额。同一所有者在相同上下界多次存入流动性，共用这份余额。
+
+- **Source:** [V3 池事件](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolEvents.sol)、[UniswapV3Pool.burn](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol) 和 [Position.get 与 update](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/Position.sol)。第 33 课用 `cast keccak` 核对了事件签名和两个按上述方式拼接后算出的仓位键。
+- **Checked:** 2026-11-30
+
+### PF-272
+
+`Collect(address,address,int24,int24,uint128,uint128)` 的事件主题为 `0x70935338e69775456a85ddef226c395fb668b63fa0115f5f20610b388e6ca9c0`。索引字段包括所有者和上下界 tick。数据区记录接收方和两种代币各自的转账数量。领取每种代币时，池按请求金额和待领金额中的较小值支付，剩余的待领金额留在仓位中。
+
+添加或撤出流动性时，池按该区间内手续费累计增长值的变化，将手续费记入仓位。每种代币分别计算，用该变化量乘以变动前的仓位流动性，再除以 2^128，向下取整。领取时，池支付已记入仓位的金额，其中可能包含之前的余额和 PF-271 中的本金。如果一个仓位可以单独核算，起初为空，最后已撤出全部流动性并收回本金，那么每种代币的领取总额减去对应本金，就是实际领到的手续费。
+
+- **Source:** [V3 池事件](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolEvents.sol)、[UniswapV3Pool.collect](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol) 和 [Position.update](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/Position.sol)。第 33 课用 `cast keccak` 核对了事件签名。
+- **Checked:** 2026-11-30
+
+### PF-273
+
+`Initialize(uint160,int24)` 的事件主题为 `0x98636036cb66a9c19a37435efc1e90142190214e8abeb821bdba3f2990dd4c95`。该事件没有索引参数。数据区的两个字依次记录初始平方根价格和初始 tick。在仓位边界，`liquidityGross` 统计所有以该 tick 为边界的流动性。移除一个仓位时，只有该边界剩余的流动性总量为零，位图中的对应位才会清零。多个仓位共用一个已初始化的边界时，该边界的净流动性可以为零。
+
+调用池的 `swap` 时，要指定兑换方向、带正负号的数量和平方根价格限制。正数表示固定输入量，负数表示固定输出量。触及价格限制时，请求可能只成交一部分。PF-75 的事件记录实际成交后两种代币的数量变化。原始请求和价格限制可从池的调用数据中读取。
+
+若固定输出量的一步兑换在区间内结束，设 `q` 为仍需兑出的数量，`s` 为起始的已缩放平方根价格，`L` 为当前有效流动性，`k = L * 2^96`。兑出 token1 时，结束时的缩放平方根价格为 `s - ceil(q * 2^96 / L)`。兑出 token0 时，该价格为 `ceil(k * s / (k - q * s))`。这一步也可能先到达 tick 边界或价格限制。核心合约将这一步的输出量限制在请求尚未成交的数量以内，并将输入量和相应的手续费向上取整（PF-57）。
+
+- **Source:** [V3 池事件](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolEvents.sol)、[Tick.update](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/Tick.sol)、[UniswapV3Pool.swap](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol)、[SwapMath](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/SwapMath.sol) 和 [SqrtPriceMath](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/SqrtPriceMath.sol)。第 33 课用 `cast keccak` 核对了事件签名。
+- **Checked:** 2026-11-30
+
+### PF-274
+
+要计算 Ethereum 合并（Merge）后一个执行层区块内费用接收方的 ETH 净流入，先取该地址从父区块末到本区块末的 ETH 余额变化。减去所有交易的优先费（PF-6）和转入该地址的信标链提款（一 gwei 等于 10^9 wei），再加回该地址发起交易时支付的 gas 费用，包括 blob 费用。所得差额是整个区块内流入该地址的 ETH 净额。其他交易也可以向该地址付款，或从该地址收到 ETH。
+
+有了完整的交易调用轨迹，就可以单独计算该笔交易的流入和流出。对成功执行的调用、合约创建和合约自毁，统计转入或转出费用接收方账户的金额。若某次调用回滚，应排除该调用及其所有子调用。`DELEGATECALL` 和 `CALLCODE` 在调用方的账户上下文中执行代码。`STATICCALL` 不转移 ETH。
+
+另见 PF-82、PF-179。
+
+- **Source:** [合并后的区块与叔块奖励](https://eips.ethereum.org/EIPS/eip-3675#block-and-ommer-rewards)、[提款](https://eips.ethereum.org/EIPS/eip-4895)、[blob gas 核算](https://eips.ethereum.org/EIPS/eip-4844#gas-accounting)、[执行层系统指令](https://github.com/ethereum/execution-specs/blob/master/src/ethereum/forks/cancun/vm/instructions/system.py)和 [Geth callTracer](https://geth.ethereum.org/docs/developers/evm-tracing/built-in-tracers#calltracer)。
+- **Checked:** 2026-11-30
+
+### PF-275
+
+在 Ethereum 区块 20002047，用下表的代币地址和费率档位查询 PF-55 中的工厂，返回了表中的五个池。表中按区块 20000000 至 20002047（含首尾）内的兑换次数从多到少排列。WETH 和 USDC 的地址见 PF-1，USDT 的地址见 PF-76。在同一区块调用 `symbol()`，地址 `0x382ea807a61a418479318efd96f1efbc5c1f2c21` 返回 PEW，地址 `0x8a915282bab9985ea4c13ad35b53403644ebeace` 返回 PEPEW。两个代币合约的 `decimals()` 都返回 18。
+
+| 池地址 | token0 | token1 | 费率（百万分之一） |
+|---|---|---|---:|
+| `0x757d8d585ee1488097305bcb0fcec1ac4a55e9d6` | `0x382ea807a61a418479318efd96f1efbc5c1f2c21` | WETH | 10000 |
+| `0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640` | USDC | WETH | 500 |
+| `0x11b815efb8f581194ae79006d24e0d814b7697f6` | WETH | USDT | 500 |
+| `0x0b8383c2187d809bffcdce04c0d8f13312ffe6a9` | `0x8a915282bab9985ea4c13ad35b53403644ebeace` | WETH | 10000 |
+| `0x37ea8f1188ab0fae47cba3469a295e8da5442189` | `0x382ea807a61a418479318efd96f1efbc5c1f2c21` | WETH | 3000 |
+
+- **Source:** 第 33 课在区块 20002047 读取了各池的 `token0()`、`token1()` 和 `fee()`，随后在同一区块按 PF-22 的方法调用 `getPool(token0, token1, fee)` 核对了池地址。见 [Uniswap V3 工厂](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Factory.sol)。
+- **Checked:** 2026-11-30
+
+### PF-276
+
+PF-104 中的 Aave V3 Ethereum Core Pool 会发出 `LiquidationCall(address,address,address,uint256,uint256,address,bool)` 事件。第一个日志主题是 `0xe413a321e8681d831f4dbccbca790d2952b56f977908e45be37335533e005286`。随后的三个索引主题依次标识抵押资产、债务资产和借款人。四个数据字依次记录实际偿还的债务数量、清算人获得的抵押品数量、Pool 调用方和 `receiveAToken` 标志。两个数量都以各自标的代币的最小单位计。标志为 true 表示清算人收到 aToken，为 false 表示收到标的代币。Pool 的调用方可以是交易发送方调用的合约。
+
+- **Source:** [Aave Ethereum 地址簿（August 2024）](https://github.com/aave-dao/aave-address-book/blob/19649cad1cbf51d22a978770e03aac99721b0cfa/src/AaveV3Ethereum.sol#L8-L17)、[V3.1 Pool 事件声明](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/interfaces/IPool.sol#L167-L186)、[发出事件的代码](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/protocol/libraries/logic/LiquidationLogic.sol#L215-L241)。
+- **Checked:** 2026-11-30
+
+### PF-277
+
+在 Aave V3.1 中，Pool 先按预言机价格把偿还的债务折算为抵押品数量，再乘以该抵押资产在储备配置中的清算奖励系数。系数包含本金。例如，系数为 10,500 个基点时，扣费前清算人可额外获得 5% 的抵押品。如果抵押品属于借款人已启用的高效模式类别，清算奖励按该类别的配置计算。V3.1 也可以使用为该类别配置的价格来源。清算人获得的抵押品以借款人可用的抵押品为上限。若按上述方法算出的数量超过上限，Pool 会相应调低还债金额。
+
+按储备配置收取的清算协议费只适用于奖励部分。PF-276 的事件记录的是 Pool 扣费后的抵押品数量，Pool 将费用单独划给协议金库。因此，按预言机价格用事件中的抵押品价值减去偿债价值，就能算出扣除协议费后的奖励价值。这个数还未计入交易上链或兑换的成本。
+
+- **Source:** [Aave 版本发布日期](https://aave.com/docs/resources/changelog#aave-v31)、[V3.1 选择奖励系数和价格来源的逻辑](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/protocol/libraries/logic/LiquidationLogic.sol#L399-L432)、[债务、抵押品和费用的计算](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/protocol/libraries/logic/LiquidationLogic.sol#L467-L525)、[向协议金库划款](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/protocol/libraries/logic/LiquidationLogic.sol#L199-L218)、[基点运算](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/protocol/libraries/math/PercentageMath.sol#L7-L16)。
+- **Checked:** 2026-11-30
+
+### PF-278
+
+Ethereum Core Pool 的地址提供合约是 `0x2f39d218133AFaB8F2B819B1066c7E434Ad94E9e`。调用它的 `getPriceOracle()` 可查到指定区块上该市场使用的预言机。预言机的 `getAssetPrice(asset)` 返回一个完整代币的价格，以该预言机的计价货币表示，并按 `BASE_CURRENCY_UNIT()` 放大。`BASE_CURRENCY()` 返回零地址表示以 USD 计价，每美元对应 100,000,000 个价格单位。普通的 `eth_call` 指定区块后，读取的是该区块内所有交易执行完毕时的状态。同一区块内，若预言机在清算后更新价格，按区块结束时的价格算出的估值就可能与清算时不同。
+
+- **Source:** [Aave 的 Ethereum 地址清单](https://github.com/aave-dao/aave-address-book/blob/19649cad1cbf51d22a978770e03aac99721b0cfa/src/AaveV3Ethereum.sol#L8-L27)、[地址提供合约](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/interfaces/IPoolAddressesProvider.sol#L168-L172)、[Aave 预言机文档](https://aave.com/docs/aave-v3/smart-contracts/oracles#getassetprice)、[计价货币和单位的接口](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/interfaces/IPriceOracleGetter.sol#L9-L29)、[Geth 选择区块的方法](https://geth.ethereum.org/docs/interacting-with-geth/rpc/ns-eth#eth_call)、[Ethereum 区块的状态根](https://ethereum.org/developers/docs/blocks/)。
+- **Checked:** 2026-11-30
+
+### PF-279
+
+Pool 的 `getUserAccountData(user)` 返回的第六项是健康因子。它将账户的抵押品价值按各自的清算阈值加权，再与债务价值相比。Aave V3.1 要求健康因子严格小于 `10**18` 才允许清算。借款人必须已将选定资产启用为抵押品，并且在所选债务资产上仍有欠款。Pool 还会检查储备状态、清算宽限期，以及已配置的预言机哨兵。PF-276 的事件记录一次成功的清算。事件字段没有记录最早在哪个区块满足了这些条件。
+
+- **Source:** [Aave V3.1 账户数据](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/interfaces/IPool.sol#L477-L497)、[健康因子的计算](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/protocol/libraries/logic/GenericLogic.sol#L163-L176)、[健康因子阈值](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/protocol/libraries/logic/ValidationLogic.sol#L43-L51)、[清算条件检查](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/protocol/libraries/logic/ValidationLogic.sol#L519-L557)。
+- **Checked:** 2026-11-30
+
+### PF-280
+
+Aave V3 Pool 的 `FlashLoan` 事件包含利率模式和闪电贷费用。模式为零表示借款在同一笔交易内还清。PF-105 中的 Balancer V2 Vault 发出的 `FlashLoan` 事件记录接收方、代币、数量和费用。Ethereum 上的 Morpho Blue 位于 `0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb`，它发出的 `FlashLoan` 事件记录调用方、代币和数量。Uniswap V3 池发出的 `Flash` 事件记录两种代币各自的借出数量和偿还数量。其他合约也能发出签名相同的事件。要确认事件来自某个 V3 部署，需要核对发出事件的合约地址。
+
+- **Source:** [Aave V3.1 Pool 事件](https://github.com/aave-dao/aave-v3-origin/blob/e627c7428cbb358b9c84b601a009a86b4b871c08/src/core/contracts/interfaces/IPool.sol#L147-L165)、[Balancer V2 Vault 事件](https://github.com/balancer/balancer-v2-monorepo/blob/e91a2b643a49856f51a648d175667c1b48cf3377/pkg/interfaces/contracts/vault/IVault.sol#L668-L676)、[Morpho 在 Ethereum 上的部署和事件](https://github.com/morpho-org/blue-points-subgraph/blob/main/subgraph.yaml)、[Morpho Blue 事件声明](https://github.com/morpho-org/morpho-blue/blob/main/src/libraries/EventsLib.sol)、[Uniswap V3 池事件](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolEvents.sol#L80-L96)。
+- **Checked:** 2026-11-30
+
+### PF-281
+
+PF-105 中的 Balancer V2 Vault 发出的 `Swap` 事件用池 ID、输入代币和输出代币作索引，随后是两种代币各自的数量。PF-74 和 PF-75 分别列出 V2 和 V3 的兑换事件。V2 闪电兑换完成回调后，可以发出与普通兑换相同的 `Swap` 事件（PF-9）。
+
+在 Uniswap V3 兑换中，如果需要支付输出代币，池子会先把输出代币发给指定接收方，再调用兑换发起方的 `uniswapV3SwapCallback`。随后，池子检查自己的输入代币余额是否至少增加了应收数量，再发出 `Swap`。因此，兑换发起方可以在回调期间先使用输出代币，例如用它执行清算，再结清应付的输入代币。
+
+- **Source:** [Balancer V2 Vault 兑换事件](https://github.com/balancer/balancer-v2-monorepo/blob/e91a2b643a49856f51a648d175667c1b48cf3377/pkg/interfaces/contracts/vault/IVault.sol#L594-L604)、[Uniswap V3 兑换结算](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L767-L787)。
+- **Checked:** 2026-11-30
+
 ## Binance
 
 本节记录 Binance 交易所的公开现货行情。读取这些链下数据无需账户。
@@ -491,6 +615,41 @@ PF-19 中的现货 REST K 线按列从零编号，时间戳默认以毫秒计。
 
 另见 PF-19。
 - **Source:** [Binance 现货市场数据](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#market-data-endpoints)、[Binance 公开数据归档](https://github.com/binance/binance-public-data#spot)。第 22 课核查了 ETHUSDC 和 ETHUSDT 的开盘、收盘时间戳。每个交易对各取连续 3,599 根一秒 K 线，开盘时间从 2026-11-30 08:26:58 到 09:26:56 UTC。
+- **Checked:** 2026-11-30
+
+### PF-290
+
+在费率大于零的 Uniswap V3 池中，把输入量指定为代币的一个最小单位，就能用报价找出沿兑换方向最先遇到流动性的价格。扣费后可用的输入量向下取整为零（PF-57）。兑换可以越过当前价格所在的 tick，也可以穿过没有流动性的区间，这两个过程都不消耗输入（PF-58）。一旦到达首个宽度大于零且有流动性的区间，这一步就将全部输入收作手续费，价格停在区间起点。QuoterV2 返回的输出量为零，同时给出结束时的平方根价格。如果达到指定的价格限制时仍未遇到流动性，报价合约会拒绝两种代币数量变化均为零的回调。
+
+- **Source:** [SwapMath.computeSwapStep](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/SwapMath.sol)、[UniswapV3Pool.swap](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L640-L730) 和 [QuoterV2 回调](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/lens/QuoterV2.sol#L40-L83)。
+- **Checked:** 2026-11-30
+
+### PF-236
+
+自 EIP-4844 生效以来，区块头的 `blobGasUsed` 等于区块内所有交易消耗的 blob gas 之和。执行层 RPC 在每笔 blob 交易回执的 `blobGasUsed` 字段中给出该笔交易的用量。按 PF-6 用回执计算销毁量前，可以先核对回执用量之和与区块头记录的总量是否一致。
+
+- **Source:** [EIP-4844 执行层验证规则](https://eips.ethereum.org/EIPS/eip-4844#execution-layer-validation)、[Ethereum 执行层 API 的回执字段](https://ethereum.github.io/execution-apis/api/methods/eth_getTransactionReceipt/)。
+- **Checked:** 2026-11-30
+
+### PF-237
+
+未配置额外数据时，Geth v1.17.3 会将打包后的客户端版本号、字符串 `geth`、Go 运行时版本和操作系统依次组成列表，再用 RLP 编码。如果额外数据超过大小限制，Geth 就将其丢弃。
+
+- **Source:** [Geth v1.17.3 的 `makeExtraData`](https://github.com/ethereum/go-ethereum/blob/v1.17.3/eth/backend.go#L375-L389)。
+- **Checked:** 2026-11-30
+
+### PF-296
+
+标准 V3 池只能初始化一次。初始化会解锁池子。只有池子已解锁，才能执行 mint、burn 和 collect。因此，池子发出 `Initialize` 事件（PF-273）时，每个仓位的流动性和待领代币数量都为零。在本次观测的 mint 发生前，池内后续事件仍可能改变仓位余额。
+
+- **Source:** [池锁](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L91-L99)、[initialize](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L248-L265)、[mint、collect 和 burn](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L419-L497)。
+- **Checked:** 2026-11-30
+
+### PF-297
+
+在 Ethereum 区块 20002247，PF-55 中的工厂合约确认了 PF-275 所列的三个池，即 WETH/USDT 500、USDC/WETH 500 和 PEW/WETH 3000。它还确认 WETH/USDT 100 的池地址为 `0xc7bbec68d12a0d1830360f8ec58fa599ba1b0e9b`，TURBO/WETH 3000 的池地址为 `0x8107fca5494375fc743a9fc4d4844353a1af3d94`。费率档位以百万分之一为单位。在该区块，后一个池的 token0 合约（`0xa35923162c49cf95e6bf26623385eb431ad920d3`）的 `symbol()` 返回 `TURBO`，`decimals()` 返回 18。
+
+- **Source:** 第 33 课在[区块 20002247](https://etherscan.io/block/20002247) 通过 PF-22 读取了池合约的字段、工厂 `getPool` 的返回值和代币元数据。
 - **Checked:** 2026-11-30
 
 ## Polymarket
@@ -685,20 +844,6 @@ November 30, 2026 当天，纽约和达拉斯的最高气温市场都预计在 D
 - **Source:** [查询市场](https://docs.kalshi.com/api-reference/market/get-markets.md)、[市场生命周期](https://docs.kalshi.com/getting_started/market_lifecycle.md)、[纽约市场](https://external-api.kalshi.com/trade-api/v2/markets/KXHIGHNY-26NOV30-B61.5)、[达拉斯市场](https://external-api.kalshi.com/trade-api/v2/markets/KXHIGHTDAL-26NOV30-B60.5)。
 - **Checked:** 2026-11-30
 
-### PF-248
-
-Kalshi 所有开放交易的预测市场都接受以 0.01 份合约为单位的下单量。订单价格以美元计，最多有四位小数。用这样的价格乘以符合要求的数量，得到的总价一定是百万分之一美元的整数倍。
-
-- **Source:** [定点数表示](https://docs.kalshi.com/getting_started/fixed_point_migration.md#fractional-contracts)、[API 更新日志](https://docs.kalshi.com/changelog.md)。April 17, 2026 的更新记录确认，所有开放交易的预测市场都支持按非整数份合约下单。
-- **Checked:** 2026-11-30
-
-### PF-249
-
-在 2027 年 NBA 总冠军市场，如果多支球队并列夺冠，Polymarket 会按市场所列队名的字母顺序，将排在最前的并列冠军判为赢家。Kalshi 则将一美元按并列冠军数平分，每支并列冠军球队的每份 Yes 按平分后的金额向下取整到美分兑付。该队每份 No 的兑付额等于一美元减去这笔 Yes 兑付额。如果另外两支球队在规定时间内并列夺冠，波士顿队的 Yes 在两个平台的兑付额都为零。
-
-- **Source:** [Polymarket 的波士顿市场](https://gamma-api.polymarket.com/markets/2243297)、[Kalshi 冠军合约条款，第 1 页](https://assets.kalshi.com/contract_terms/TITLE.pdf#page=1)。
-- **Checked:** 2026-11-30
-
 ## Base
 
 ### PF-63
@@ -732,10 +877,10 @@ Base 主网于 December 4, 2025 将 L2 基础费下限设为每单位 gas 200,00
 
 ### PF-66
 
-Base 于 July 2025 在主网引入 Flashblocks。当时每个区块用时两秒，构建者在此期间每隔 200 毫秒推送一次预确认。Denim 于 November 5, 2026 取代 Flashblocks。此后，每个 200 毫秒的时段对应一个 L2 规范链上的区块，拥有自己的哈希、回执和状态根。常规区块时间戳精确到整秒，可选字段 `timestampMs` 给出毫秒值。Denim 启用后的区块中，前两笔交易分别携带 L1 信息和 BaseTime 更新。两笔都是协议存入交易。
+Base 于 July 2025 在主网引入 Flashblocks。当时每个区块用时两秒，构建者在此期间每隔 200 毫秒推送一次预确认。Denim 于 November 5, 2026 的 18:00 UTC 取代 Flashblocks。此后，每个 200 毫秒的时段对应一个 L2 规范链上的区块，拥有自己的哈希、回执和状态根。常规区块时间戳精确到整秒，可选字段 `timestampMs` 给出以毫秒计的完整时间戳。查询历史区块时，如果缺少区块体或 BaseTime 元数据，RPC 响应就会省略这个字段。Denim 启用后，仅凭整秒字段无法还原时间戳的毫秒部分。此后每个区块的前两笔交易分别携带 L1 信息和 BaseTime 更新。两笔都是协议存入交易。
 
 - **Source:** [Base 对 Flashblocks 上线的回顾](https://www.base.org/blog/flashblocks-deep-dive)、[Denim 主网启用说明](https://docs.base.org/upgrades/denim/overview)、[Denim 区块格式与 RPC 时间戳](https://docs.base.org/upgrades/denim/200ms-blocks)。
-- **Checked:** 2026-11-30
+- **Checked:** 2026-11-30。核实了 Denim 的启用时间，以及历史区块的 RPC 响应在什么情况下省略 `timestampMs`。
 
 ### PF-67
 
@@ -797,10 +942,10 @@ Uniswap 公布的 Base 部署地址中，WETH 为 `0x420000000000000000000000000
 
 ### PF-189
 
-Base 上的 GasPriceOracle 地址为 `0x420000000000000000000000000000000000000F`。它提供两个查询函数，用于取得 PF-64 计算总费用所需的两项数据。`getL1FeeUpperBound` 接受未签名交易序列化后的字节数，返回 L1 费用的估算上限，单位为 wei。`getOperatorFee` 接受执行消耗的 gas 量，返回该区块状态下的运营方费用，单位为 wei。
+Base 上的 GasPriceOracle 地址为 `0x420000000000000000000000000000000000000F`，它提供 PF-64 计算费用所需的数据。Fjord 在主网时间戳 1720627201（July 10, 2024, 16:00:01 UTC）引入了 `getL1FeeUpperBound`。该函数接受未签名交易序列化后的字节数，返回 L1 费用的估算上限，单位为 wei。Isthmus 在主网时间戳 1746806401（May 9, 2025, 16:00:01 UTC）引入了运营方费用和 `getOperatorFee`。该函数接受交易执行消耗的 gas 量，返回以 wei 计的运营方费用。
 
-- **Source:** [Base 网络费用](https://docs.base.org/specifications/transactions/network-fees#querying-the-l1-fee)、[GasPriceOracle 合约实现](https://github.com/ethereum-optimism/optimism/blob/develop/packages/contracts-bedrock/src/L2/GasPriceOracle.sol)。在 Base 区块 64122122，对于序列化后长 300 字节的未签名交易，预言机返回的费用估算上限为 1,092,508,114 wei。对于 150,000 gas，返回的运营方费用为零。
-- **Checked:** 2026-11-30
+- **Source:** Base 的 [Fjord 启用说明](https://docs.base.org/upgrades/fjord/overview)、[Fjord 对预言机的改动](https://docs.base.org/upgrades/fjord/predeploys)、[Isthmus 启用说明](https://docs.base.org/upgrades/isthmus/overview)和 [Isthmus 对预言机的改动](https://docs.base.org/upgrades/isthmus/predeploys)。对于序列化后长 300 字节的未签名交易，Base 区块 20000000 的 L1 费用估算上限为 427,331,056,379 wei。在区块 64122122，同一字节数的估算上限为 1,092,508,114 wei，消耗 150,000 gas 的运营方费用为零。
+- **Checked:** 2026-11-30（补充了两次升级的启用时间，并核实了 Isthmus 启用前的费用估算）。
 
 ## Arbitrum
 
