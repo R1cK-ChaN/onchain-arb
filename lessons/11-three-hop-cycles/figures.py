@@ -1,9 +1,9 @@
 from pathlib import Path
 
 
-# README.md, "Observed at block 26527283", three-pool rate ranking and fork outcomes.
-BLOCK = 26_527_283
-RANKED_CYCLES = 3_109
+# README.md, "Observed at block 26527920", three-pool rate ranking and fork outcomes.
+BLOCK = 26_527_920
+RANKED_CYCLES = 3_088
 BEST_PROFIT_RATE_RANK = 422
 PREDICTED_GAINERS = 20
 LOWER_MEDIAN_RATE_RANK = 727
@@ -16,11 +16,12 @@ def rank_position(rank):
 def rate_ranks():
     best = rank_position(BEST_PROFIT_RATE_RANK)
     median = rank_position(LOWER_MEDIAN_RATE_RANK)
-    title = "Where predicted gains rank"
+    title = "Cycle ranks by zero-size rate"
+    fork_result = f"None of the {PREDICTED_GAINERS} gained WETH on the fork."
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="360" height="272" viewBox="0 0 360 272"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
   <title id="title">{title}</title>
-  <desc id="desc">Of {RANKED_CYCLES:,} cycles with a zero-size rate above one, the largest tested gain ranked {BEST_PROFIT_RATE_RANK} by rate. The lower median rank among the {PREDICTED_GAINERS} quotes above the gas allowance was {LOWER_MEDIAN_RATE_RANK:,}.</desc>
+  <desc id="desc">At block {BLOCK:,}, {RANKED_CYCLES:,} cycles had a zero-size rate above one. The largest tested gross quote ranked {BEST_PROFIT_RATE_RANK} by rate. The lower median rank among the {PREDICTED_GAINERS} quotes above the gas allowance was {LOWER_MEDIAN_RATE_RANK:,}. {fork_result}</desc>
   <style>
     :root {{ color-scheme: light dark; color: CanvasText; background-color: Canvas; }}
   </style>
@@ -40,7 +41,7 @@ def rate_ranks():
     <text x="{median:.2f}" y="210">Lower median for the</text>
     <text x="{median:.2f}" y="228">{PREDICTED_GAINERS} screened candidates</text>
   </g>
-  <text x="12" y="261">None of the {PREDICTED_GAINERS} gained WETH on the fork.</text>
+  <text x="12" y="261">{fork_result}</text>
 </svg>
 """
 

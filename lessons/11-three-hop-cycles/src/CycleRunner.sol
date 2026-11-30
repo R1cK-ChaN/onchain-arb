@@ -41,7 +41,7 @@ contract CycleRunner {
     /// caller. Every output is the formula's (PF-4) for the input the formula
     /// expects, as in lesson 3. The return value uses the final quote.
     function run(IPair[] calldata pairs, address tokenIn, uint256 amountIn) external returns (uint256 profit) {
-        // PF-7: a V2 pair expects its input to arrive before swap() is called.
+        // This route uses empty callback data and pays each pair before its swap (PF-7).
         require(IERC20(tokenIn).transferFrom(msg.sender, address(pairs[0]), amountIn), "transfer failed");
         uint256 amount = amountIn;
         address token = tokenIn;
@@ -56,11 +56,11 @@ contract CycleRunner {
         return amount - amountIn;
     }
 
-    /// One swap: `pair` trades whatever `tokenIn` it holds above its reserve
-    /// for the other token, sent to `to`.
+    /// Requests one swap from `tokenIn` to the other token, payable to `to`.
     ///
-    /// `counted` is the input the pair will see (PF-7), `sent` the output it
-    /// was asked to pay, `arrived` how much the balance of `to` grew.
+    /// `counted` is the input balance above the reserve just before the swap.
+    /// The pair checks balances after sending the output (PF-7). `sent` is the
+    /// requested output and `arrived` is how much the balance of `to` grew.
     function hop(IPair pair, address tokenIn, address to)
         external
         returns (uint256 counted, uint256 sent, uint256 arrived)

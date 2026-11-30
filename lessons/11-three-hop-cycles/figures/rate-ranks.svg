@@ -1,25 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="360" height="272" viewBox="0 0 360 272"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
-  <title id="title">Where predicted gains rank</title>
-  <desc id="desc">Of 3,109 cycles with a zero-size rate above one, the largest tested gain ranked 422 by rate. The lower median rank among the 20 quotes above the gas allowance was 727.</desc>
+  <title id="title">Cycle ranks by zero-size rate</title>
+  <desc id="desc">At block 26,527,920, 3,088 cycles had a zero-size rate above one. The largest tested gross quote ranked 422 by rate. The lower median rank among the 20 quotes above the gas allowance was 727. None of the 20 gained WETH on the fork.</desc>
   <style>
     :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
   </style>
-  <text x="12" y="26" font-size="21" font-weight="bold">Where predicted gains rank</text>
-  <text x="12" y="49">Three-pool cycles at block 26,527,283</text>
+  <text x="12" y="26" font-size="21" font-weight="bold">Cycle ranks by zero-size rate</text>
+  <text x="12" y="49">Three-pool cycles at block 26,527,920</text>
   <text x="12" y="78" font-weight="bold">Rank by zero-size rate (rates above 1)</text>
   <text x="12" y="107">Largest tested gross quote</text>
-  <text x="66.26" y="127" text-anchor="middle" font-weight="bold">422</text>
+  <text x="66.55" y="127" text-anchor="middle" font-weight="bold">422</text>
   <path d="M24 147H336 M24 142v10 M336 142v10" fill="none" stroke="currentColor"/>
-  <path d="M66.26 132V147 M96.88 147v26" fill="none" stroke="currentColor"/>
-  <circle cx="66.26" cy="147" r="5" fill="#168579"/>
-  <rect x="92.38" y="142.5" width="9" height="9" fill="#6e7f91"/>
+  <path d="M66.55 132V147 M97.38 147v26" fill="none" stroke="currentColor"/>
+  <circle cx="66.55" cy="147" r="5" fill="#168579"/>
+  <rect x="92.88" y="142.5" width="9" height="9" fill="#6e7f91"/>
   <text x="24" y="171">1 (highest)</text>
-  <text x="336" y="171" text-anchor="end">3,109</text>
+  <text x="336" y="171" text-anchor="end">3,088</text>
   <g text-anchor="middle">
-    <text x="96.88" y="190" font-weight="bold">727</text>
-    <text x="96.88" y="210">Lower median for the</text>
-    <text x="96.88" y="228">20 screened candidates</text>
+    <text x="97.38" y="190" font-weight="bold">727</text>
+    <text x="97.38" y="210">Lower median for the</text>
+    <text x="97.38" y="228">20 screened candidates</text>
   </g>
   <text x="12" y="261">None of the 20 gained WETH on the fork.</text>
 </svg>

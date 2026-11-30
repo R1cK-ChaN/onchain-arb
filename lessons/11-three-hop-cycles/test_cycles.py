@@ -13,7 +13,6 @@ import cycles
 from cycles import (
     FEE,
     WETH,
-    amount_out,
     best_input,
     candidates,
     enumerate_cycles,
@@ -117,7 +116,11 @@ class BestInputTest(unittest.TestCase):
 
     def test_simulate_uses_the_contract_rounding_at_every_hop(self):
         hops = [(1000, 3000), (5000, 900)]
-        self.assertEqual(simulate(hops, 100), amount_out(amount_out(100, 1000, 3000), 5000, 900))
+        # Input 102 gives 276 whole units at the first hop, then 46.
+        # Carrying the fractional first output into the second hop gives 47.
+        e0, e1 = fold(hops)
+        self.assertEqual(int(FEE * e1 * 102 / (e0 + FEE * 102)), 47)
+        self.assertEqual(simulate(hops, 102), 46)
 
 
 class EnumerateTest(unittest.TestCase):
@@ -161,6 +164,13 @@ class EnumerateTest(unittest.TestCase):
 
 
 class MeasureTest(unittest.TestCase):
+    def test_oldest_write_across_uint32_wrap(self):
+        now = 2**32 + 2
+        for timestamps, expected_age in (([1, 0], 2), ([0, 2**32 - 1], 3)):
+            with self.subTest(timestamps=timestamps):
+                cycle = {"hops": [(10, 20), (20, 10)], "pools": [{"ts": ts} for ts in timestamps]}
+                self.assertEqual(measure_cycle(cycle, now, 0)["quiet"], expected_age)
+
     def test_a_dust_pool_gives_a_huge_rate_and_almost_no_profit(self):
         deep = [(1_000 * ETH, 2_000_000 * ETH), (2_000_000 * ETH, 1_020 * ETH)]
         # A pool holding a millionth of a millionth of a WETH, priced 1000x off.
@@ -199,6 +209,41 @@ class MulticallCacheTest(unittest.TestCase):
 
 class ReserveReadTest(unittest.TestCase):
     HEADER = {"timestamp": "0x2", "baseFeePerGas": "0x1", "hash": "0x" + "12" * 32}
+
+    def test_incomplete_discovery_cannot_report_a_complete_census(self):
+        one = "0x" + cycles.word(1)
+        zero = "0x" + cycles.word(0)
+        sides = ["0x" + cycles.word(A), "0x" + cycles.word(WETH)]
+        stages = [
+            ("allPairsLength", 0, [None]),
+            ("allPairs", 1, [None]),
+            ("allPairs", 1, [zero]),
+            ("token0", 2, [None, sides[1]]),
+            ("token1", 2, [sides[0], None]),
+            ("token1", 2, [sides[0], zero]),
+            ("identical token0 and token1", 2, [sides[0], sides[0]]),
+            ("token1", 2, [sides[0], "0x01"]),
+            ("getPair", 3, [None]),
+            ("getPair", 3, ["0x" + cycles.word(2**160)]),
+        ]
+        rpc = cycles.Rpc("unused")
+        for getter, batch, replacement in stages:
+            with self.subTest(getter=getter, replacement=replacement):
+                replies = [[one], [one], sides, [zero], [None]]
+                replies[batch] = replacement
+                with (
+                    patch.object(rpc, "eth_calls", side_effect=replies),
+                    self.assertRaisesRegex(RuntimeError, getter),
+                ):
+                    cycles.read_pools(rpc, self.HEADER["hash"])
+
+        # The Uniswap call succeeded and returned the zero address. The one
+        # SushiSwap pool remains in the census despite its failed reserve read.
+        with patch.object(rpc, "eth_calls", side_effect=[[one], [one], sides, [zero], [None]]):
+            count, listed = cycles.read_pools(rpc, self.HEADER["hash"])
+        self.assertEqual(count, 1)
+        self.assertEqual([p["address"] for p in listed], [cycles.decode_address(one)])
+        self.assertIsNone(listed[0]["r0"])
 
     def test_failed_price_read_preserves_other_routes(self):
         # Four Sushi pairs: a profitable triangle and an empty USDC/WETH pool.

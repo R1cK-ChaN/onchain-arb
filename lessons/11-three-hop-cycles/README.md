@@ -16,8 +16,8 @@ three-pool candidates with Foundry.
 ```bash
 L=lessons/11-three-hop-cycles
 export RPC_URL=https://eth.drpc.org
-python3 "$L/cycles.py" --block 26527283 --save "$L/data/candidates.json"
-~/.foundry/bin/forge test --root "$L" -vv
+python3 "$L/cycles.py" --block 26527920 --save "$L/data/candidates.json" &&
+    ~/.foundry/bin/forge test --root "$L" -vv
 ```
 
 With no `--block`, the search selects the latest block once. It batches
@@ -32,10 +32,12 @@ saved file. Its `first`, `second` and `third` arrays contain pool addresses,
 ## What it does
 
 1. **Build the graph.** List SushiSwap pairs (PF-21). Look up the same pairs
-   on Uniswap V2, plus a Uniswap V2 WETH pair for each token (PF-2). Read
-   all reserves at the selected block. Report failed reserve reads separately
-   from pools with a zero reserve. If the USDC/WETH reference is unavailable,
-   report quotes in WETH.
+   on Uniswap V2, plus a Uniswap V2 WETH pair for each token (PF-2).
+   A successful zero-address lookup means Uniswap V2 has no pair for those
+   tokens. If a factory or token lookup fails, the search stops before saving
+   candidates. Once discovery succeeds, read the reserves at the selected
+   block. Count failed reserve reads separately from pools with a zero
+   reserve. If the USDC/WETH reference is unavailable, report quotes in WETH.
 2. **Enumerate cycles.** Each ordered pair of distinct WETH pools for the
    same token gives a two-pool cycle. For a pool between A and B, choose one
    WETH pool for A and another for B. Walk both directions around the triangle.
@@ -63,45 +65,49 @@ saved file. Its `first`, `second` and `third` arrays contain pool addresses,
    · [Refunds](https://github.com/R1cK-ChaN/onchain-arb/blob/1aa30e2287d5277d0c2386a601b9a69db9c5fcda/docs/protocol-facts.md#pf-115)
 6. **Walk the candidates.** Save each three-pool quote above its allowance.
    On the fork, check the reserve quote at the saved input, then call `hop`
-   on each pool. It sizes the swap from the input token's balance above the
-   reserve and measures the recipient's balance change (PF-7). Record the
-   first revert or the final WETH receipt, then restore the starting state.
+   on each pool. It sizes the swap from the input balance above the reserve
+   just before the call. After the call, it records how much the recipient's
+   output balance grew (PF-7). Record the first revert or the final WETH
+   receipt, then restore the starting state.
    The plain-token control also calls `run`, which carries each requested
    output into the next quote and checks the last quote against the input.
+   An empty candidate list gives a fork summary of zero walks.
    [CycleRunner.sol](src/CycleRunner.sol)
 
-## Observed at block 26527283
+## Observed at block 26527920
 
-The block at 2026-11-30 09:45:59 UTC had a base fee of 191,953,695 wei
-per gas. The Uniswap V2 reserve ratio valued 1 WETH at 1,654.05 USDC.
-Starting from 4,843 SushiSwap pairs, the search identified 6,778 pools.
+The block at 2026-11-30 11:53:59 UTC had a base fee of 200,752,491 wei
+per gas. The Uniswap V2 reserve ratio valued 1 WETH at 1,660.76 USDC.
+The search started from 4,843 SushiSwap pairs. All discovery reads succeeded.
+Of 5,520 Uniswap V2 lookups, 3,585 returned the zero address.
+That gave 6,778 pools across the two exchanges.
 Of these, 6,632 had two positive reserves, 146 had a zero reserve, and
 zero reserve reads failed.
 
-| At block 26527283 | Two pools | Three pools |
+| At block 26527920 | Two pools | Three pools |
 |---|---:|---:|
 | Directed cycles through WETH | 2,528 | 7,056 |
-| Zero-size rate above 1 | 936 | 3,109 |
-| Positive gross quote at a tested input | 761 | 2,501 |
+| Zero-size rate above 1 | 937 | 3,088 |
+| Positive gross quote at a tested input | 762 | 2,483 |
 | Gross quote above the gas allowance | 29 | 20 |
-| Allowance at the pinned base fee | 0.04857 USDC | 0.06687 USDC |
+| Allowance at the pinned base fee | 0.05100 USDC | 0.07022 USDC |
 
-Among the 3,109 three-pool cycles with a rate above 1, the highest rate
-was 2.30 × 10²². Its gross quote of 5.28 USDC ranked eighth by gross gain.
+Among the 3,088 three-pool cycles with a rate above 1, the highest rate
+was 2.30 × 10²². Its gross quote of 5.30 USDC ranked eighth by gross gain.
 Seven of the next nine had positive gross quotes. All nine rounded to
-0.00 USDC and fell below the allowance. Of the top 31 by rate, one cleared
+0.00 USDC and fell below the allowance. Of the top 30 by rate, one cleared
 the allowance and the median gross quote was zero wei.
 
-The largest gross quote was 201.83 USDC, at a rate of 712.25 and a rate
+The largest gross quote was 202.67 USDC, at a rate of 714.13 and a rate
 rank of 422. The two largest quotes shared two pools. The 20 candidates'
 middle two rate ranks were 727 and 806. Their gross quotes totaled
-0.285877872034240407 WETH. Subtracting 20 allowances of 40,426,024,028,085
-wei gives 0.285069351553678707 WETH, or 471.52 USDC, with each cycle
+0.285900572182085687 WETH. Subtracting 20 allowances of 42,279,076,862,073
+wei gives 0.285054990644844227 WETH, or 473.41 USDC, with each cycle
 quoted on the same untouched state. In 14 of the 20, at least one pool's
 last reserve write was 30 days old or more. In none of the 20 had every
 pool been written within a day (PF-20).
 
-![At block 26527283, the largest tested three-pool gain ranked 422 of 3,109 by zero-size rate. The lower median rank among the 20 candidates was 727.](figures/rate-ranks.svg)
+![At block 26527920, the largest tested three-pool gross quote ranked 422 of 3,088 by zero-size rate. The lower median rank among the 20 candidates was 727. None of the 20 gained WETH on the fork.](figures/rate-ranks.svg)
 
 ### Fork at the search block
 
@@ -109,7 +115,7 @@ All 20 saved quotes matched the fork reserves at their saved inputs. The
 plain-token control first sold 50 WETH into the WETH/DAI pool on the fork,
 then sent 1 WETH through WETH → USDC → DAI → WETH (PF-25). The quote,
 `run`'s return and the gain measured by `hop` agreed at
-0.039475850823255590 WETH.
+0.039773301468464858 WETH.
 
 | Outcome of the 20 candidate walks | Cycles |
 |---|---:|
@@ -123,7 +129,7 @@ The 16 reverts reported `UniswapV2: TRANSFER_FAILED` on 12 walks and
 `UniswapV2: OVERFLOW` on 4 (PF-23). On all four completed walks, the
 third pool's input token balance grew by more than ten times the amount
 requested from the second pool. The four final WETH shortfalls totaled
-0.000134794063359621 WETH, about 0.22 USDC before gas.
+0.000134584084818031 WETH, about 0.22 USDC before gas.
 
 ### Three-pool control receipt
 
@@ -143,16 +149,17 @@ reproduce a receipt. Reproduce the receipt with
 - **Rate and depth answer different questions.** For a rate above 1 the
   smooth maximum profit is `D·(√rate − 1)²`. At fixed depth the factor is
   1 at rate 4 and 4 at rate 9. Its dependence on `rate − 1` is approximately
-  quadratic near 1. Scaling all reserves by the same factor leaves the rate
-  unchanged and scales the smooth profit by that factor. A high rate alone
-  cannot identify a shallow pool.
+  quadratic near 1. Scaling all reserves by the same positive factor leaves
+  the rate unchanged and scales the smooth profit by that factor. A high
+  rate alone cannot identify a shallow pool.
 - **Rounding changed the count.** Replaying the old block 26503367 with the
   original gas allowances isolates the sizing fix. Positive gross quotes
   rose from 701 to 738 for two pools and from 2,355 to 2,464 for three.
   The counts above the old allowances stayed at 36 and 41. Using the two
   receipt allowances at that same block raised those counts to 37 and 44.
-  At the new block 26527283 the counts above the allowances were 29 and 20.
-- **The fork measured one input per candidate.** At block 26527283, none of
+  At blocks 26527283 and 26527920 the counts above the allowances were
+  29 and 20 at each block.
+- **The fork measured one input per candidate.** At block 26527920, none of
   the 20 candidate walks returned more WETH than it spent, even before gas.
   Eight of the 20 shared at least one intermediate token address with the
   28 saved lesson 10 candidates from block 26499575. In the original
@@ -166,10 +173,14 @@ The graph covers two exchanges, two or three distinct pools, and unsplit
 routes through WETH. Each cycle starts from the same pinned reserves.
 Shared pools prevent treating the sum of the quotes as a sequence of trades.
 
-The integer search tests a finite set of inputs. The candidate fork walks
-only the saved input with `hop`. Candidate outcomes under `run`, other
-inputs and other blocks were not tested. Gas, tips and ordering payments
-were not measured for the candidates.
+For the age screen, the search computes the seconds since each pool's last
+reserve write modulo `2^32`, then takes the largest age. A gap of a full
+period or longer needs more history to date the write (PF-20).
+
+The integer search tests a finite set of inputs. For the 20 candidates
+reported here, the fork ran `hop` at the saved input and block. The walks
+did not test `run`, vary that input or follow those routes across blocks.
+Gas, tips and ordering payments were not measured for the candidates.
 
 ## Offline checks
 
@@ -182,7 +193,8 @@ python3 -m unittest discover -s "$L"
 ~/.foundry/bin/forge test --offline --root "$L" --match-test test_Offline
 ```
 
-The Python suite checks integer boundaries, the smooth profit identity,
-missing reserves and exact reproduction of the SVG. The local Solidity
-fixtures check a reduced receipt, break-even, a second-hop revert and an
-empty candidates file.
+The Python suite checks discovery failures, missing reserves, timestamp
+wraparound, per-hop rounding, the smooth profit identity and byte-for-byte
+reproduction of the SVG. It also runs the local Solidity fixtures for a
+reduced receipt, break-even, a second-hop revert, zero candidates and
+mismatched array lengths.

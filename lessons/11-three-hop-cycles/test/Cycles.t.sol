@@ -146,7 +146,6 @@ contract CyclesTest {
 
         {
             uint256 n = first.length;
-            require(n > 0, "no saved cycles");
             require(
                 second.length == n && third.length == n && tokenA.length == n && tokenB.length == n
                     && inputs.length == n && predicted.length == n,
@@ -238,9 +237,13 @@ contract CyclesTest {
         require(r.arrived[0] == 10 && r.sent[2] == 0, "walk must stop at the second pool");
     }
 
-    function test_Offline_RejectsEmptyCandidates() public {
-        vm.expectRevert(bytes("no saved cycles"));
+    function test_Offline_ReportsZeroCandidates() public {
         this.walkCandidates('{"first":[],"second":[],"third":[],"tokenA":[],"tokenB":[],"inputs":[],"predicted":[]}');
+    }
+
+    function test_Offline_RejectsMismatchedCandidateArrays() public {
+        vm.expectRevert(bytes("candidate array lengths differ"));
+        this.walkCandidates('{"first":[],"second":[],"third":[],"tokenA":[],"tokenB":[],"inputs":["1"],"predicted":[]}');
     }
 
     // ---- Helpers -----------------------------------------------------------

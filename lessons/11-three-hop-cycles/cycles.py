@@ -71,6 +71,11 @@ PAUSE = 0.25  # seconds between requests; the public endpoint limits the rate
 MULTICALL_CACHE = Path(__file__).resolve().parent / "data" / "multicall"
 
 
+def cache_filename(block_hash, calldata):
+    key = hashlib.sha256((block_hash + calldata).encode("ascii")).hexdigest()
+    return f"{key}.hex"
+
+
 class Rpc:
     def __init__(self, url, cache_dir=MULTICALL_CACHE):
         self.url = url
@@ -106,8 +111,7 @@ class Rpc:
         for start in range(0, len(calls), CALLS_PER_REQUEST):
             chunk = calls[start : start + CALLS_PER_REQUEST]
             calldata = encode_aggregate3(chunk)
-            key = hashlib.sha256((block_hash + calldata).encode("ascii")).hexdigest()
-            path = self.cache_dir / f"{key}.hex"
+            path = self.cache_dir / cache_filename(block_hash, calldata)
             cached = path.is_file()
             if cached:
                 reply = path.read_text(encoding="ascii")
@@ -324,8 +328,8 @@ def measure_cycle(cycle, now, gas_cost):
         "input": dx,
         "profit": profit,
         "net": profit - gas_cost,
-        # Age of the oldest last reserve write among the route's pools (PF-20).
-        "quiet": now - min(pool["ts"] for pool in cycle["pools"]),
+        # PF-20: take each elapsed time modulo 2^32 before comparing ages.
+        "quiet": max((now - pool["ts"]) % 2**32 for pool in cycle["pools"]),
     }
 
 
@@ -352,24 +356,51 @@ def read_pools(rpc, block_hash):
     a Uniswap V2 pair against WETH for every token met, with reserves at
     `block_hash`. Pairs are listed from the factory (PF-21) and looked up with
     `getPair` (PF-2). In a pair, token0 is the lower address (PF-24)."""
-    count = int(rpc.eth_calls([(SUSHISWAP_FACTORY, ALL_PAIRS_LENGTH)], block_hash)[0], 16)
+    getters = {
+        ALL_PAIRS_LENGTH: "SushiSwap allPairsLength",
+        ALL_PAIRS: "SushiSwap allPairs",
+        TOKEN0: "SushiSwap token0",
+        TOKEN1: "SushiSwap token1",
+        GET_PAIR: "Uniswap V2 getPair",
+    }
+
+    def discover(calls):
+        results = rpc.eth_calls(calls, block_hash)
+        for index, ((target, data), result) in enumerate(zip(calls, results)):
+            selector = data[:10]
+            if result and len(result) == 66:
+                if selector == ALL_PAIRS_LENGTH:
+                    continue
+                # An ABI address has twelve leading zero bytes. Only getPair
+                # may return the zero address to indicate that no pair exists.
+                if result[2:26] == "0" * 24 and (selector == GET_PAIR or decode_address(result) != ZERO_ADDRESS):
+                    continue
+            start = index // CALLS_PER_REQUEST * CALLS_PER_REQUEST
+            calldata = encode_aggregate3(calls[start : start + CALLS_PER_REQUEST])
+            filename = cache_filename(block_hash, calldata)
+            raise RuntimeError(
+                f"Incomplete pool discovery: {getters[selector]} at {target} failed or returned an invalid word "
+                f"(read {index + 1} of {len(calls)}). To retry, remove {filename} from the Multicall cache."
+            )
+        return results
+
+    count = int(discover([(SUSHISWAP_FACTORY, ALL_PAIRS_LENGTH)])[0], 16)
     sushi = [
         decode_address(result)
-        for result in rpc.eth_calls(
-            [(SUSHISWAP_FACTORY, ALL_PAIRS + word(index)) for index in range(count)], block_hash
-        )
+        for result in discover([(SUSHISWAP_FACTORY, ALL_PAIRS + word(index)) for index in range(count)])
     ]
-    sides = rpc.eth_calls([(pair, selector) for pair in sushi for selector in (TOKEN0, TOKEN1)], block_hash)
+    sides = discover([(pair, selector) for pair in sushi for selector in (TOKEN0, TOKEN1)])
     pools = {}
     for index, pair in enumerate(sushi):
         token0, token1 = sides[2 * index], sides[2 * index + 1]
-        if token0 and token1 and token0 != token1:
-            pools[pair] = {
-                "address": pair,
-                "venue": "SushiSwap",
-                "token0": decode_address(token0),
-                "token1": decode_address(token1),
-            }
+        if token0 == token1:
+            raise RuntimeError(f"Incomplete pool discovery: SushiSwap pair {pair} returned identical token0 and token1")
+        pools[pair] = {
+            "address": pair,
+            "venue": "SushiSwap",
+            "token0": decode_address(token0),
+            "token1": decode_address(token1),
+        }
 
     wanted = {(pool["token0"], pool["token1"]) for pool in pools.values()}
     for pool in list(pools.values()):
@@ -377,12 +408,10 @@ def read_pools(rpc, block_hash):
             if token != WETH:
                 wanted.add(tuple(sorted((token, WETH), key=lambda address: int(address, 16))))
     wanted = sorted(wanted)
-    found = rpc.eth_calls(
-        [(UNISWAP_FACTORY, GET_PAIR + word(token0) + word(token1)) for token0, token1 in wanted], block_hash
-    )
+    found = discover([(UNISWAP_FACTORY, GET_PAIR + word(token0) + word(token1)) for token0, token1 in wanted])
     for (token0, token1), result in zip(wanted, found):
-        if result and decode_address(result) != ZERO_ADDRESS:
-            pair = decode_address(result)
+        pair = decode_address(result)
+        if pair != ZERO_ADDRESS:
             pools[pair] = {"address": pair, "venue": "Uniswap V2", "token0": token0, "token1": token1}
 
     listed = list(pools.values())
