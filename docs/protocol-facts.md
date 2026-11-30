@@ -293,6 +293,8 @@ lock and contributed 2,800 gas to the applied refund.
   (restoring the original value), [EIP-2929](https://eips.ethereum.org/EIPS/eip-2929)
   (write and warm-read gas), [EIP-3529](https://eips.ethereum.org/EIPS/eip-3529)
   (refund limit). The two lock writes were checked in the local baseline trace.
+- **Checked:** 2026-11-30
+
 ### PF-135
 
 A type-2 transaction calling a contract pays intrinsic gas for its base
