@@ -1,0 +1,41 @@
+name: Offline checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.10.0
+          cache: false
+      # Forge's offline mode requires the pinned compiler even on the first build.
+      - name: Check out the pinned Solidity compiler
+        uses: actions/checkout@v4
+        with:
+          repository: argotorg/solc-bin
+          ref: gh-pages
+          path: tools/.solc-bin
+          sparse-checkout: /linux-amd64/solc-linux-amd64-v0.8.30+commit.73712a01
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Install solc 0.8.30
+        working-directory: tools/.solc-bin/linux-amd64
+        run: |
+          compiler=solc-linux-amd64-v0.8.30+commit.73712a01
+          echo "f3e987dc6ecebd4bd350c48edcbc320b46cf9e3109bd3fc3d88f1acaf4c428f7  $compiler" | sha256sum --check
+          install -Dm755 "$compiler" "$HOME/.local/share/svm/0.8.30/solc-0.8.30"
+      - name: Run checks without network access
+        run: |
+          sudo unshare --net -- sudo -Hu "$(id -un)" \
+            env "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" make check
