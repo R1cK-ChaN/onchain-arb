@@ -886,47 +886,30 @@ time of the call.
 - **Source:** [EIP-1898](https://eips.ethereum.org/EIPS/eip-1898#specification).
 - **Checked:** 2026-11-30
 
-## Binance
+### PF-248
 
-These entries are about Binance's public spot market data, which needs no
-account. They are not about a chain.
+Active Kalshi prediction markets accept quantities in increments of 0.01
+contract. Order prices in dollars have at most four decimal places.
+Multiplying such a price by a valid quantity gives a gross cost in whole
+millionths of a dollar.
 
-### PF-19
-
-Binance serves spot candlesticks without an account at
-`GET /api/v3/klines`, with `symbol`, `interval` (the shortest is `1s`),
-`startTime`, `endTime` (both in milliseconds) and `limit`. Klines are identified by their open
-time. The host `data-api.binance.vision` serves public market data only. In
-each returned row, element 0 is the open time in milliseconds, element 4
-is the close price as a decimal string and element 6 is the close time in
-milliseconds. A second without trades still has a row.
-
-See also PF-84.
-- **Source:** [Binance spot REST API](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#klinecandlestick-data)
-  for the endpoint, parameters, host and row layout. The ETHUSDC sample on
-  2026-11-26 covered 1,000 consecutive seconds with no gaps and included
-  495 rows with zero volume.
-- **Checked:** 2026-11-30 (added the end-time parameter and the close-time field).
-
-### PF-84
-
-For the spot REST klines in PF-19, column 6 is the inclusive close time and
-column 8 is the number of trades (zero-based columns, default timestamps
-in milliseconds). The one-second candle opening at Unix second `s` closes
-at `1000*s + 999` milliseconds. Its close can first be used at the next
-whole second. The spot `bookTicker` request takes symbols and returns the
-current best bid and ask. It has no historical-time parameter. Binance's
-documented public spot archive lists trades, aggregate trades and klines.
-
-See also PF-19.
-- **Source:** [Binance spot market data](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#market-data-endpoints),
-  [Binance public archive](https://github.com/binance/binance-public-data#spot).
-  Lesson 22 checked both timestamps on 3,599 consecutive one-second candles
-  per symbol for ETHUSDC and ETHUSDT, opening 2026-11-30 08:26:58 through
-  09:26:56 UTC.
+- **Source:** [Fixed-point representation](https://docs.kalshi.com/getting_started/fixed_point_migration.md#fractional-contracts),
+  [API changelog](https://docs.kalshi.com/changelog.md). The April 17, 2026
+  entry confirms fractional sizes for all active prediction markets.
 - **Checked:** 2026-11-30
 
-## Ethereum mainnet
+### PF-249
+
+For the 2027 NBA title, Polymarket gives a shared title to the declared
+winner whose listed team name comes first alphabetically. Kalshi pays
+each declared co-champion's Yes holders an equal share of one dollar,
+rounded down to cents. Its No holders receive one dollar minus that Yes
+payout. On both venues a Boston Yes pays zero if two other teams share
+the title on time.
+
+- **Source:** [Polymarket's Boston market](https://gamma-api.polymarket.com/markets/2243297),
+  [Kalshi title terms, page 1](https://assets.kalshi.com/contract_terms/TITLE.pdf#page=1).
+- **Checked:** 2026-11-30
 
 ### PF-276
 
@@ -1040,6 +1023,46 @@ callback, including for a liquidation, before settling the input.
 
 - **Source:** [Balancer V2 Vault swap event](https://github.com/balancer/balancer-v2-monorepo/blob/e91a2b643a49856f51a648d175667c1b48cf3377/pkg/interfaces/contracts/vault/IVault.sol#L594-L604)
   and [Uniswap V3 swap settlement](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L767-L787).
+- **Checked:** 2026-11-30
+
+## Binance
+
+These entries are about Binance's public spot market data, which needs no
+account. They are not about a chain.
+
+### PF-19
+
+Binance serves spot candlesticks without an account at
+`GET /api/v3/klines`, with `symbol`, `interval` (the shortest is `1s`),
+`startTime`, `endTime` (both in milliseconds) and `limit`. Klines are identified by their open
+time. The host `data-api.binance.vision` serves public market data only. In
+each returned row, element 0 is the open time in milliseconds, element 4
+is the close price as a decimal string and element 6 is the close time in
+milliseconds. A second without trades still has a row.
+
+See also PF-84.
+- **Source:** [Binance spot REST API](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#klinecandlestick-data)
+  for the endpoint, parameters, host and row layout. The ETHUSDC sample on
+  2026-11-26 covered 1,000 consecutive seconds with no gaps and included
+  495 rows with zero volume.
+- **Checked:** 2026-11-30 (added the end-time parameter and the close-time field).
+
+### PF-84
+
+For the spot REST klines in PF-19, column 6 is the inclusive close time and
+column 8 is the number of trades (zero-based columns, default timestamps
+in milliseconds). The one-second candle opening at Unix second `s` closes
+at `1000*s + 999` milliseconds. Its close can first be used at the next
+whole second. The spot `bookTicker` request takes symbols and returns the
+current best bid and ask. It has no historical-time parameter. Binance's
+documented public spot archive lists trades, aggregate trades and klines.
+
+See also PF-19.
+- **Source:** [Binance spot market data](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#market-data-endpoints),
+  [Binance public archive](https://github.com/binance/binance-public-data#spot).
+  Lesson 22 checked both timestamps on 3,599 consecutive one-second candles
+  per symbol for ETHUSDC and ETHUSDT, opening 2026-11-30 08:26:58 through
+  09:26:56 UTC.
 - **Checked:** 2026-11-30
 
 ## Polymarket
@@ -1473,31 +1496,6 @@ records the terms and estimate, with no observed determination or payment.
   [Market Lifecycle](https://docs.kalshi.com/getting_started/market_lifecycle.md),
   [New York market](https://external-api.kalshi.com/trade-api/v2/markets/KXHIGHNY-26NOV30-B61.5),
   [Dallas market](https://external-api.kalshi.com/trade-api/v2/markets/KXHIGHTDAL-26NOV30-B60.5).
-- **Checked:** 2026-11-30
-
-### PF-248
-
-Active Kalshi prediction markets accept quantities in increments of 0.01
-contract. Order prices in dollars have at most four decimal places.
-Multiplying such a price by a valid quantity gives a gross cost in whole
-millionths of a dollar.
-
-- **Source:** [Fixed-point representation](https://docs.kalshi.com/getting_started/fixed_point_migration.md#fractional-contracts),
-  [API changelog](https://docs.kalshi.com/changelog.md). The April 17, 2026
-  entry confirms fractional sizes for all active prediction markets.
-- **Checked:** 2026-11-30
-
-### PF-249
-
-For the 2027 NBA title, Polymarket gives a shared title to the declared
-winner whose listed team name comes first alphabetically. Kalshi pays
-each declared co-champion's Yes holders an equal share of one dollar,
-rounded down to cents. Its No holders receive one dollar minus that Yes
-payout. On both venues a Boston Yes pays zero if two other teams share
-the title on time.
-
-- **Source:** [Polymarket's Boston market](https://gamma-api.polymarket.com/markets/2243297),
-  [Kalshi title terms, page 1](https://assets.kalshi.com/contract_terms/TITLE.pdf#page=1).
 - **Checked:** 2026-11-30
 
 ## Base
