@@ -19,8 +19,10 @@ On 2026-11-30 dRPC served this block without an account. The PublicNode
 endpoint used in lesson 3 required a token for the same archive read.
 The program batches the two pool reserve reads with Multicall3 (PF-22). Foundry also
 needs account code and storage to execute the swaps. Those pinned reads are
-cached under `data/`, with backoff on rate limits. If the endpoint returns
-a missing block header (`null`), the next online request asks for it again.
+cached under `data/`. On HTTP 429, retries honor `Retry-After` in seconds or
+as an HTTP date. The cache accepts results with the requested RPC ID and
+checks each block header against the pinned height and hash. A missing or
+mismatched header is fetched again on the next online request.
 The program runs the Forge tests, then mines the transactions through a
 private socket on its own Anvil fork. It saves the three orderings in
 `data/local-blocks.json` and the two floor checks in `data/floor-blocks.json`.
@@ -32,7 +34,8 @@ Git ignores `data/`.
 A local trader wraps 5 ETH (PF-8) and sells the 5 WETH into the SushiSwap
 USDC/WETH pair. Alice and Bob both see the resulting gap. Each plans to
 send 4.4 WETH through Uniswap V2 and back through SushiSwap, as in
-lesson 3 (PF-1, PF-3, PF-4, PF-7). They differ only in the share they offer.
+lesson 3 (PF-1, PF-3, PF-4, PF-7). [PF-103](../../docs/protocol-facts.md#pf-103)
+lists both pair addresses. The searchers differ only in the share they offer.
 
 `roundTrip(amountIn, shareBps, floor)` measures the WETH that arrived from
 the second swap. It subtracts the input to get gross profit. WETH already
@@ -165,5 +168,10 @@ offline.
 ```bash
 python3 lessons/27-paying-the-builder-from-profit/measure.py --offline
 ```
+
+Both saved headers for block 26499325 matched the pinned height and hash.
+Replaying the cached reads reproduced the three bid rows and both floor
+outcomes. The cache stores RPC result values only. It cannot show whether
+the endpoint returned HTTP 429 or a reply with a different ID during the run.
 
 Regenerate the figure with `python3 lessons/27-paying-the-builder-from-profit/figures.py`.

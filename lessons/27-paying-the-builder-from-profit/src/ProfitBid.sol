@@ -16,6 +16,7 @@ interface IPair {
 }
 
 IWeth constant WETH = IWeth(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2);
+// PF-103 identifies the two USDC/WETH pairs.
 IPair constant UNI = IPair(0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc);
 IPair constant SUSHI = IPair(0x397FF1542f962076d0BFE58eA045FfA2d347ACa0);
 

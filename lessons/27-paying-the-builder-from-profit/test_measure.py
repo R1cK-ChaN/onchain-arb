@@ -8,7 +8,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from fork_cache import BLOCK, BLOCK_HASH, DATA, cached_endpoint, fetch, pinned_read
-from measure import ALICE, BOB, RECIPIENT, account_block, main
+from measure import ALICE, BOB, RECIPIENT, SUSHI, UNI, account_block, main
 
 
 class BlockAccountingTest(unittest.TestCase):
@@ -72,11 +72,24 @@ class ForkCacheTest(unittest.TestCase):
         self.assertFalse(pinned_read("eth_sendTransaction", [{"from": ALICE}]))
 
     def test_rate_limit_backs_off(self):
-        limited = HTTPError("example", 429, "rate limit", {}, None)
-        success = io.BytesIO(b'{"result":"0x1"}')
-        with patch("fork_cache.urlopen", side_effect=[limited, success]), patch("fork_cache.time.sleep") as sleep:
-            self.assertEqual(fetch("eth_chainId", [])["result"], "0x1")
-            sleep.assert_called_once_with(1)
+        for header, wait in ((None, 1), ("invalid", 1), ("0", 1), ("120", 120),
+                             ("Thu, 01 Jan 1970 00:02:00 GMT", 120)):
+            with self.subTest(header=header):
+                headers = {"Retry-After": header} if header is not None else {}
+                limited = HTTPError("example", 429, "rate limit", headers, None)
+                success = io.BytesIO(b'{"jsonrpc":"2.0","id":1,"result":"0x1"}')
+                with patch("fork_cache.urlopen", side_effect=[limited, success]), \
+                     patch("fork_cache.time.time", return_value=0), patch("fork_cache.time.sleep") as sleep:
+                    self.assertEqual(fetch("eth_chainId", [])["result"], "0x1")
+                    sleep.assert_called_once_with(wait)
+
+    def test_rejects_foreign_response_id(self):
+        for reply_id in (999, None, True, "1"):
+            with self.subTest(reply_id=reply_id):
+                reply = {"jsonrpc": "2.0", "id": reply_id, "result": "0x1"}
+                with patch("fork_cache.urlopen", return_value=io.BytesIO(json.dumps(reply).encode())):
+                    with self.assertRaisesRegex(RuntimeError, "ID"):
+                        fetch("eth_chainId", [])
 
     def test_fresh_directory_then_offline_replay(self):
         call = {"id": 7, "jsonrpc": "2.0", "method": "eth_getBalance", "params": [ALICE, hex(BLOCK)]}
@@ -94,6 +107,20 @@ class ForkCacheTest(unittest.TestCase):
             with patch("fork_cache.fetch", side_effect=AssertionError("offline contacted upstream")):
                 with cached_endpoint(True) as endpoint:
                     self.assertEqual(balance(endpoint), "0x9")
+
+
+class PairSourceTest(unittest.TestCase):
+    def test_pair_addresses_match_the_cited_fact(self):
+        lesson = Path(__file__).resolve().parent
+        facts = (lesson.parents[1] / "docs/protocol-facts.md").read_text()
+        entry = facts.split("### PF-103\n", 1)[1].split("\n### ", 1)[0]
+        contract = (lesson / "src/ProfitBid.sol").read_text()
+        for address in (UNI, SUSHI):
+            self.assertIn(address, entry)
+            self.assertIn(address, contract)
+        for name in ("measure.py", "src/ProfitBid.sol", "README.md", "README.zh.md"):
+            with self.subTest(source=name):
+                self.assertTrue("PF-103" in (lesson / name).read_text(), f"{name} should cite the pair addresses")
 
 
 if __name__ == "__main__":

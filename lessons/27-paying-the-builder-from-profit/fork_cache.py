@@ -4,6 +4,7 @@ import json
 import threading
 import time
 from contextlib import contextmanager, suppress
+from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
@@ -13,6 +14,7 @@ BLOCK = 26_499_325
 BLOCK_HASH = "0xbdc29cf366b22cd48c0105e3629156505b684a2af4f0bb6dad6a009fee34a0f0"
 PUBLIC_RPC = "https://eth.drpc.org"
 DATA = Path(__file__).resolve().parent / "data"
+HEADER_READS = {"eth_getBlockByNumber", "eth_getBlockByHash"}
 STATE_READS = {
     "eth_getBalance", "eth_getCode", "eth_getTransactionCount", "eth_getStorageAt",
     "eth_getProof", "eth_call",
@@ -22,7 +24,7 @@ STATE_READS = {
 def pinned_read(method, params):
     if method in ("eth_chainId", "net_version"):
         return not params
-    if method in ("eth_getBlockByNumber", "eth_getBlockByHash"):
+    if method in HEADER_READS:
         return params[0] in (hex(BLOCK), BLOCK_HASH)
     if method in STATE_READS:
         tag = params[-1]
@@ -32,21 +34,44 @@ def pinned_read(method, params):
     return False
 
 
+def retry_delay(header, backoff):
+    if header:
+        if header.isdecimal():
+            return max(backoff, int(header))
+        try:
+            return max(backoff, parsedate_to_datetime(header).timestamp() - time.time())
+        except (ValueError, TypeError, OverflowError):
+            pass
+    return backoff
+
+
 def fetch(method, params):
-    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+    request_id = 1
+    body = json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}).encode()
     request = Request(PUBLIC_RPC, body, {"Content-Type": "application/json", "User-Agent": "onchain-arb-lesson-27"})
-    for delay in (1, 2, 4, 8):
+    for attempt in range(4):
+        delay = 2 ** attempt
         try:
             with urlopen(request, timeout=30) as response:
                 reply = json.load(response)
+            if not isinstance(reply, dict):
+                raise RuntimeError(f"{method} expected one JSON-RPC response")
             error = reply.get("error", {})
             if error.get("code") not in (429, -32005) and "rate limit" not in str(error).lower():
+                if type(reply.get("id")) is not int or reply["id"] != request_id:
+                    raise RuntimeError(f"{method} response ID does not match request ID {request_id}")
                 return reply
         except HTTPError as error:
             if error.code != 429:
                 raise
-        time.sleep(delay)
+            delay = retry_delay(error.headers.get("Retry-After"), delay)
+        if attempt < 3:
+            time.sleep(delay)
     raise RuntimeError(f"{method} still rate-limited after four attempts")
+
+
+def matches_pinned_header(header):
+    return isinstance(header, dict) and header.get("number") == hex(BLOCK) and header.get("hash") == BLOCK_HASH
 
 
 @contextmanager
@@ -65,15 +90,20 @@ def cached_endpoint(offline):
         if not pinned_read(method, params):
             return dict(reply, error={"code": -32601, "message": f"Only pinned reads are served: {method}"})
         key = json.dumps([method, params], sort_keys=True)
+        if method in HEADER_READS and key in saved and not matches_pinned_header(saved[key]):
+            del saved[key]
         if saved.get(key) is None:
             if offline:
                 raise RuntimeError(f"Missing cached {method} at block {BLOCK}")
             result = fetch(method, params)
             if "error" in result:
                 return dict(reply, error=result["error"])
-            if result["result"] is None:
+            value = result["result"]
+            if value is None:
                 return dict(reply, result=None)
-            saved[key] = result["result"]
+            if method in HEADER_READS and not matches_pinned_header(value):
+                raise RuntimeError(f"Header does not match pinned block {BLOCK}")
+            saved[key] = value
         return dict(reply, result=saved[key])
 
     class Handler(BaseHTTPRequestHandler):

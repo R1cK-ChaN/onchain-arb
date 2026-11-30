@@ -12,11 +12,11 @@
 python3 lessons/27-paying-the-builder-from-profit/measure.py
 ```
 
-首次运行时，程序从免费的 dRPC 节点读取 Ethereum 区块 **26499325**。2026-11-30，通过 dRPC 读取这个区块无需账户。第 3 课用过的 PublicNode 节点在读取同一份历史状态时要求提供访问令牌。程序用 Multicall3 批量读取两个池子的储备（PF-22）。Foundry 还需要账户的代码和存储才能执行兑换。这些数据都从指定区块读取，结果缓存在 `data/` 下。遇到限流时，程序会退避重试。如果节点返回 `null`，表示没有取到区块头，下次在线读取时会重新请求。程序先运行 Forge 测试，再通过私有套接字在自己启动的 Anvil 本地 fork 上挖出区块。三种排序的结果写入 `data/local-blocks.json`，两次收益下限测试的结果写入 `data/floor-blocks.json`。两个文件都保存了相应的本地区块、交易回执和费用接收方的余额。Git 会忽略整个 `data/` 目录。
+首次运行时，程序从免费的 dRPC 节点读取 Ethereum 区块 **26499325**。2026-11-30，通过 dRPC 读取这个区块无需账户。第 3 课用过的 PublicNode 节点在读取同一份历史状态时要求提供访问令牌。程序用 Multicall3 批量读取两个池子的储备（PF-22）。Foundry 还需要账户的代码和存储才能执行兑换。这些数据都从指定区块读取，结果缓存在 `data/` 下。遇到 HTTP 429 时，程序会按 `Retry-After` 指定的秒数或日期等待，再发起重试。缓存只接受 ID 与请求相符的 RPC 结果，还会核对区块头的高度和哈希。如果区块头缺失或与指定区块不符，下次在线读取时会重新请求。程序先运行 Forge 测试，再通过私有套接字在自己启动的 Anvil 本地 fork 上挖出区块。三种排序的结果写入 `data/local-blocks.json`，两次收益下限测试的结果写入 `data/floor-blocks.json`。两个文件都保存了相应的本地区块、交易回执和费用接收方的余额。Git 会忽略整个 `data/` 目录。
 
 ## 实验步骤
 
-一名本地交易者把 5 ETH 封装成 5 WETH（PF-8），再到 SushiSwap 的 USDC/WETH 池卖出这 5 WETH。Alice 和 Bob 都看到了由此产生的价差。和第 3 课一样，两人都打算拿 4.4 WETH 在 Uniswap V2 兑换，再到 SushiSwap 换回 WETH（PF-1、PF-3、PF-4、PF-7）。两人的交易方案相同，只有愿意付出的利润比例不同。
+一名本地交易者把 5 ETH 封装成 5 WETH（PF-8），再到 SushiSwap 的 USDC/WETH 池卖出这 5 WETH。Alice 和 Bob 都看到了由此产生的价差。和第 3 课一样，两人都打算拿 4.4 WETH 在 Uniswap V2 兑换，再到 SushiSwap 换回 WETH（PF-1、PF-3、PF-4、PF-7）。两个池子的地址见 [PF-103](../../docs/protocol-facts.md#pf-103)。两人的交易方案相同，只有愿意付出的利润比例不同。
 
 `roundTrip(amountIn, shareBps, floor)` 先测出第二次兑换实际收到的 WETH，再减去投入的 WETH，得到毛利润。合约原有的 WETH 不计入。盈利时，合约以 wei 为单位，用整数运算分配利润。
 
@@ -83,5 +83,7 @@ python3 -m unittest discover -s lessons/27-paying-the-builder-from-profit -v
 ```bash
 python3 lessons/27-paying-the-builder-from-profit/measure.py --offline
 ```
+
+缓存中两份区块头的高度都是 26499325，哈希也都与指定值一致。用这些缓存数据离线回放，复现了表中的三组出价结果和两次收益下限测试的结果。缓存只保存 RPC 的返回值，无法查证当时节点是否返回过 HTTP 429，或回复过与请求不符的 ID。
 
 运行 `python3 lessons/27-paying-the-builder-from-profit/figures.py` 可重新生成图表。
