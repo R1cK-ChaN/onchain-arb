@@ -1065,6 +1065,142 @@ See also PF-19.
   09:26:56 UTC.
 - **Checked:** 2026-11-30
 
+## Ethereum mainnet (continued)
+
+### PF-270
+
+A V3 pool emits `Mint(address,address,int24,int24,uint128,uint256,uint256)`
+with topic `0x7a53080ba414158be7ec69b987b5fb7d07dee101fe85488f0853ae16239d0bde`.
+The indexed fields are the position owner, lower tick and upper tick. The
+four data words give the pool caller, the liquidity added and the token0 and
+token1 amounts required. The caller can mint for a different owner.
+The new liquidity is active when `tickLower <= currentTick < tickUpper`.
+
+See also PF-56, PF-58, PF-75.
+
+- **Source:** [V3 pool events](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolEvents.sol)
+  and [UniswapV3Pool.mint and _modifyPosition](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol).
+  Lesson 33 checked the event signature with `cast keccak`.
+- **Checked:** 2026-11-30
+
+### PF-271
+
+`Burn(address,int24,int24,uint128,uint256,uint256)` has topic
+`0x0c396cd989a39f4459b5fa1aed6a9a8dcdbc45908acfd67e028cd568da98982c`.
+Its indexed fields match PF-270. Its three data words give the liquidity
+removed and the token0 and token1 principal credited to the position. A
+zero-liquidity burn updates fees on an existing position.
+
+Within each pool, `positions(bytes32)` uses the Keccak-256 digest of the
+20-byte owner followed by the two signed three-byte ticks, lower then upper.
+It returns liquidity, the last two fee-growth readings, and the two amounts
+owed. Several deposits by one owner at the same ticks share this balance.
+
+- **Source:** [V3 pool events](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolEvents.sol),
+  [UniswapV3Pool.burn](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol)
+  and [Position.get and update](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/Position.sol).
+  Lesson 33 checked the event signature and two packed position keys with `cast keccak`.
+- **Checked:** 2026-11-30
+
+### PF-272
+
+`Collect(address,address,int24,int24,uint128,uint128)` has topic
+`0x70935338e69775456a85ddef226c395fb668b63fa0115f5f20610b388e6ca9c0`.
+It indexes the owner and both ticks. Its data gives the recipient and the two
+token amounts transferred. For each token, collection pays the smaller of
+the amount requested and the amount owed. The rest stays in the position.
+
+A mint or burn credits fees from the change in fee growth inside the range.
+For each token it multiplies this change by the position's previous
+liquidity, divides by 2^128 and rounds down. A collection pays amounts
+already credited. These can include old balances and the principal from
+PF-271. For an isolated, fully burned position that started empty and
+recovered its principal, total collections less that principal give the
+fees collected in each token.
+
+- **Source:** [V3 pool events](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolEvents.sol),
+  [UniswapV3Pool.collect](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol)
+  and [Position.update](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/Position.sol).
+  Lesson 33 checked the event signature with `cast keccak`.
+- **Checked:** 2026-11-30
+
+### PF-273
+
+`Initialize(uint160,int24)` has topic
+`0x98636036cb66a9c19a37435efc1e90142190214e8abeb821bdba3f2990dd4c95`.
+It has no indexed arguments. Its two data words give the initial square
+root price and tick. At a position boundary, `liquidityGross` counts all
+liquidity referencing the tick. Removing one position clears the bitmap bit
+only if the remaining gross liquidity is zero. Net liquidity can be zero at
+a shared, initialized boundary.
+
+The pool's `swap` call specifies direction, signed amount and square root
+price limit. A positive amount fixes input and a negative amount fixes
+output. Reaching the price limit can leave the request partly filled. The
+PF-75 event gives the resulting deltas. The original request and limit are
+available in the pool call data.
+
+For an exact-output step ending inside a range, let `q` be output still
+required, `s` the starting scaled price, `L` active liquidity and
+`k = L * 2^96`. Token1 out gives `s - ceil(q * 2^96 / L)`. Token0 out
+gives `ceil(k * s / (k - q * s))`. A step can reach a tick boundary or the
+price limit first. Core caps its output at the request remaining and rounds
+the input and its fee up (PF-57).
+
+- **Source:** [V3 pool events](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/interfaces/pool/IUniswapV3PoolEvents.sol),
+  [Tick.update](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/Tick.sol),
+  [UniswapV3Pool.swap](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol),
+  [SwapMath](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/SwapMath.sol)
+  and [SqrtPriceMath](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/SqrtPriceMath.sol).
+  Lesson 33 checked the event signature with `cast keccak`.
+- **Checked:** 2026-11-30
+
+### PF-274
+
+In a post-Merge execution block, start with the fee recipient's ETH balance
+change from parent to block end. Subtract all transaction priority fees
+(PF-6) and any beacon withdrawals to that address (one gwei is 10^9 wei).
+Add back the gas charged to transactions it sent, including any blob fees.
+The residual measures net ETH flow across the whole block. Other transactions
+can pay the same address or receive ETH from it.
+
+A full transaction trace can isolate inflows and outflows for that
+transaction. Count value transferred across the fee recipient's account
+boundary by successful calls, contract creations and self-destructs. Discard
+frames under a revert. `DELEGATECALL` and `CALLCODE` execute code in the
+caller's account context. `STATICCALL` transfers no ETH.
+
+See also PF-82, PF-179.
+
+- **Source:** [Block and ommer rewards after the Merge](https://eips.ethereum.org/EIPS/eip-3675#block-and-ommer-rewards),
+  [withdrawals](https://eips.ethereum.org/EIPS/eip-4895), [blob gas accounting](https://eips.ethereum.org/EIPS/eip-4844#gas-accounting),
+  [execution-layer system instructions](https://github.com/ethereum/execution-specs/blob/master/src/ethereum/forks/cancun/vm/instructions/system.py)
+  and [Geth callTracer](https://geth.ethereum.org/docs/developers/evm-tracing/built-in-tracers#calltracer).
+- **Checked:** 2026-11-30
+
+### PF-275
+
+At Ethereum block 20002047, the PF-55 factory returned the five pools
+below for these token addresses and fee tiers. Their order is by swap count
+in blocks 20000000 through 20002047 inclusive. WETH and USDC use the
+addresses in PF-1 and USDT uses the address in PF-76. In the same block,
+`symbol()` returned PEW at `0x382ea807a61a418479318efd96f1efbc5c1f2c21`
+and PEPEW at `0x8a915282bab9985ea4c13ad35b53403644ebeace`. Both tokens
+returned 18 from `decimals()`.
+
+| Pool | token0 | token1 | Fee (millionths) |
+|---|---|---|---:|
+| `0x757d8d585ee1488097305bcb0fcec1ac4a55e9d6` | `0x382ea807a61a418479318efd96f1efbc5c1f2c21` | WETH | 10000 |
+| `0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640` | USDC | WETH | 500 |
+| `0x11b815efb8f581194ae79006d24e0d814b7697f6` | WETH | USDT | 500 |
+| `0x0b8383c2187d809bffcdce04c0d8f13312ffe6a9` | `0x8a915282bab9985ea4c13ad35b53403644ebeace` | WETH | 10000 |
+| `0x37ea8f1188ab0fae47cba3469a295e8da5442189` | `0x382ea807a61a418479318efd96f1efbc5c1f2c21` | WETH | 3000 |
+
+- **Source:** Lesson 33 read each pool's `token0()`, `token1()` and `fee()`
+  at block 20002047, then checked `getPool(token0, token1, fee)` at that same
+  block through PF-22. [Uniswap V3 factory](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Factory.sol).
+- **Checked:** 2026-11-30
+
 ## Polymarket
 
 These entries are about Polymarket, whose order book is kept off-chain by an
