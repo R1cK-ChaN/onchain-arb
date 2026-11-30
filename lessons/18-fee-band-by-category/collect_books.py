@@ -28,10 +28,14 @@ def now_ms():
 
 
 def to_micro(value):
-    number = Decimal(str(value)) * MICRO
-    if not number.is_finite() or number != number.to_integral_value():
+    number = Decimal(str(value))
+    if not number.is_finite():
         raise ValueError(f"Not an exact number of millionths: {value!r}")
-    return int(number)
+    numerator, denominator = number.as_integer_ratio()
+    units, remainder = divmod(numerator * MICRO, denominator)
+    if remainder:
+        raise ValueError(f"Not an exact number of millionths: {value!r}")
+    return units
 
 
 def fetch_json(url, payload=None):
@@ -119,7 +123,13 @@ def fee_rate(market):
 
 
 def yes_token(market):
-    key = "positionIds" if market.get("version") == "v2" else "clobTokenIds"
+    version = market.get("version")
+    if version == "v1":
+        key = "clobTokenIds"
+    elif version == "v2":
+        key = "positionIds"
+    else:
+        return None
     ids = as_list(market.get(key))
     return str(ids[0]) if len(ids) == 2 and ids[0] else None
 

@@ -34,6 +34,7 @@ def market(yes, rate="0.01", **fields):
         "outcomes": '["Yes","No"]',
         "negRisk": True,
         "negRiskMarketID": "group",
+        "version": "v1",
         "clobTokenIds": json.dumps([str(yes), str(yes + 1)]),
         "feesEnabled": rate != "0",
         "feeSchedule": {"rate": rate, "exponent": 1},
@@ -67,10 +68,24 @@ class DiscoveryTest(unittest.TestCase):
         self.assertIsNone(collect_books.event_spec(event([market(21, "0.02"), market(23, "0.02")]), 50))
 
     def test_fee_free_and_both_yes_identifier_formats(self):
-        legacy = market(11, "0")
-        newer = market(13, "0", version="v2", positionIds=["13", "14"], clobTokenIds=None)
+        legacy = market(11, "0", positionIds=["91", "92"])
+        newer = market(93, "0", version="v2", positionIds=["13", "14"])
         spec = collect_books.event_spec(event([legacy, newer]), 50)
         self.assertEqual((spec["rate"], spec["tokens"], spec["discovery_ms"]), (0, ["11", "13"], 50))
+
+    def test_missing_or_unsupported_version_excludes_the_event(self):
+        unknown = market(11, version="v3", positionIds=["21", "22"])
+        missing = dict(unknown)
+        del missing["version"]
+        for row in (unknown, missing):
+            with self.subTest(version=row.get("version")):
+                self.assertIsNone(collect_books.event_spec(event([row, market(13)]), 50))
+
+    def test_rate_finer_than_one_millionth_cannot_round_into_a_class(self):
+        rate = "0.049999999999999999999999999999999999"
+        self.assertIsNone(collect_books.event_spec(event([market(11, rate), market(13, rate)]), 50))
+        with self.assertRaises(ValueError):
+            collect_books.to_micro(rate)
 
     def test_a_foreign_market_or_reversed_outcomes_cannot_enter_a_sum(self):
         for fields in ({"negRiskMarketID": "other"}, {"outcomes": '["No","Yes"]'}):
@@ -101,15 +116,15 @@ class DiscoveryTest(unittest.TestCase):
         d, e, f = [candidate(i, "0.01") for i in (4, 5, 6)]
         g, h = [candidate(i, "0.05") for i in (7, 8)]
         pages = [
-            {"discovery_ms": 1, "events": [a, b, c, d, e]},
-            {"discovery_ms": 2, "events": [e, f, g, h]},
+            {"discovery_ms": 1, "events": [a, b, c, d, g]},
+            {"discovery_ms": 2, "events": [d, e, f, h]},
         ]
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(collect_books, "PAGE_SIZE", 5), \
                 patch.object(collect_books, "listed_page", side_effect=pages), \
                 patch.object(collect_books.time, "sleep"):
             picked = collect_books.discover(6, directory)
-        self.assertCountEqual([spec["id"] for spec in picked], ["1", "2", "4", "5", "7", "8"])
+        self.assertEqual([spec["id"] for spec in picked], ["1", "4", "7", "2", "5", "8"])
 
     def test_short_class_redistributes_its_slot_in_volume_order(self):
         rates = ["0", "0.01", "0.01", "0.01", "0.05", "0.05", "0.05"]
@@ -188,6 +203,19 @@ class MeasurementsTest(unittest.TestCase):
         self.assertEqual(group.depths, [1_250_000])
         self.assertEqual(group.spans_ms, [0])
 
+    def test_report_counts_both_edge_endpoints(self):
+        poll = self.polls[0]
+        poll["books"]["21"]["bid"][0] = 500_000
+        # With these bids each two-leg set costs 4,990 micro-USDC in fees.
+        for gap, expected in ((3_991, 0), (3_992, 1), (5_988, 1), (5_989, 0)):
+            with self.subTest(gap=gap):
+                poll["books"]["22"]["bid"][0] = 500_000 + gap
+                result = analyze(self.header, [poll])
+                self.assertEqual(result.by_rate[10_000, "bid"].ratios, [Fraction(gap, 4_990)])
+                rows = (line.split() for line in format_report(result).splitlines())
+                row = next(cells for cells in rows if cells[:2] == ["0.01", "bid"])
+                self.assertEqual(int(row[6]), expected)
+
     def test_asks_use_one_minus_the_sum_and_require_every_offer(self):
         group = self.result.by_rate[50_000, "ask"]
         self.assertEqual(group.gaps, [50_000] * 3)
@@ -254,6 +282,28 @@ class MeasurementsTest(unittest.TestCase):
 
 
 class RecordingTest(unittest.TestCase):
+    def test_capture_only_polls_on_full_intervals(self):
+        header, _ = recording()
+        for duration, expected in ((59, [0]), (60, [0, 60]), (61, [0, 60])):
+            with self.subTest(duration=duration), tempfile.TemporaryDirectory() as directory:
+                now = 0
+                starts = []
+
+                def sleep(seconds):
+                    nonlocal now
+                    now += seconds
+
+                def read(events, seq):
+                    starts.append(now)
+                    return {"type": "poll", "seq": seq, "started_ms": now * 1000,
+                            "ended_ms": now * 1000, "books": {}}
+
+                with patch.object(collect_books, "read_poll", side_effect=read), \
+                        patch.object(fee_band.time, "monotonic", side_effect=lambda: now), \
+                        patch.object(fee_band.time, "sleep", side_effect=sleep), redirect_stderr(io.StringIO()):
+                    fee_band.capture(Path(directory) / "test.jsonl", header["events"], duration, 60)
+                self.assertEqual(starts, expected)
+
     def test_replay_from_cli_needs_no_endpoint(self):
         header, polls = recording()
         output = io.StringIO()

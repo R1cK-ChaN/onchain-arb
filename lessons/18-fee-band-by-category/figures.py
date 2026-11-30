@@ -3,27 +3,27 @@ from pathlib import Path
 
 # README.md, "Observed on 2026-11-30", rate/side table.
 # Each pair of ratios is the 90th percentile and maximum for that row.
-WINDOW = "2026-11-30 · 10:04:16.857–10:14:23.856 UTC"
+WINDOW = "2026-11-30 · 11:51:14.883–11:53:26.346 UTC"
 RATIOS = (
-    ("0.01 bid", -1.90, -0.27),
-    ("0.01 ask", -1.68, 1.22),
-    ("0.05 bid", -0.15, 0.35),
-    ("0.05 ask", -0.13, 0.65),
+    ("0.01 bid", -1.25, 0.88),
+    ("0.01 ask", -2.17, 1.22),
+    ("0.05 bid", -0.07, 0.63),
+    ("0.05 ask", -0.32, 2.92),
 )
-CROSSING_READS = 18
+CROSSING_READS = 10
 
 
 def ratio_position(ratio):
-    return 235 + 72 * ratio
+    return 237 + 45 * ratio
 
 
 def gap_to_fee():
-    title = "Gaps relative to fees"
+    title = "Gap/fee ratios, p90 and maximum"
     boundary = ratio_position(1)
-    parts = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="360" height="384" viewBox="0 0 360 384"
+    parts = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="448" height="384" viewBox="0 0 448 384"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
   <title id="title">{title}</title>
-  <desc id="desc">All four 90th percentiles were negative. Only asks in the 0.01 fee class crossed break-even.</desc>
+  <desc id="desc">{WINDOW}. All four 90th percentiles were negative. Asks crossed break-even in both paid fee classes.</desc>
   <style>
     :root {{ color-scheme: light dark; color: CanvasText; background-color: Canvas; }}
     .range {{ stroke: #168579; stroke-width: 3; }}
@@ -53,14 +53,14 @@ def gap_to_fee():
             f'  <text x="{right:.2f}" y="{y + 18}" text-anchor="{anchor}">{maximum:.2f}</text>',
         ])
 
-    parts.append('  <path d="M91 282H345" stroke="currentColor"/>')
-    for tick in (-2, -1, 0, 1):
+    parts.append('  <path d="M102 282H417" stroke="currentColor"/>')
+    for tick in range(-3, 5):
         x = ratio_position(tick)
         parts.append(f'  <path d="M{x} 282v5" stroke="currentColor"/>')
         parts.append(f'  <text x="{x}" y="305" text-anchor="middle">{tick}</text>')
     parts.extend([
-        '  <text x="218" y="327" text-anchor="middle">Gap / one-set fee (×)</text>',
-        f'  <text x="12" y="354">All {CROSSING_READS} crossings were asks on two events.</text>',
+        '  <text x="260" y="327" text-anchor="middle">Gap / one-set fee (×)</text>',
+        f'  <text x="12" y="354">All {CROSSING_READS} crossing reads were asks on two events.</text>',
         '  <text x="12" y="375">Fee-free events had no positive gap.</text>',
         '</svg>',
     ])

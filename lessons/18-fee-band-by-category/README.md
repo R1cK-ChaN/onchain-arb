@@ -15,12 +15,14 @@ python3 lessons/18-fee-band-by-category/fee_band.py --record run.jsonl
 python3 lessons/18-fee-band-by-category/fee_band.py --replay run.jsonl
 ```
 
-The first command aims for 102 events, reads the books every 30 seconds and
-makes its last read at least 30 minutes after the first round finishes.
-`--events`, `--interval` and `--duration` change those settings (times are
-in seconds). A bare filename goes in this lesson's ignored `data/` directory.
+The first command aims for 102 events. After the first poll finishes, it
+schedules a poll every 30 seconds for 30 minutes. It skips missed polls.
+If the duration ends between scheduled polls, the earlier poll is the last
+one. `--events`, `--interval` and `--duration` change those settings
+(times are in seconds). A bare filename goes in this lesson's ignored
+`data/` directory.
 With no arguments the script picks a timestamped filename.
-The observation below used `--events 102 --interval 60 --duration 600`.
+The observation below used `--events 102 --interval 30 --duration 120`.
 
 Replay reads only the file. The first JSON line fixes the event list, YES
 tokens, fee classes, eligibility for the ask comparison and discovery times.
@@ -31,9 +33,12 @@ timestamps and local read times. Each finished poll is saved immediately.
 
 1. Read pages of open events from Gamma in descending order of 24-hour
    volume. Keep negative-risk events with at least two tradable outcomes
-   and one known target fee rate across those outcomes. Take turns picking
-   from the three classes. If a class runs short within the search limit,
-   use the remaining slots in the others. Hold that roster fixed for the run.
+   and one known target fee rate across those outcomes. Each tradable
+   outcome must have a YES identifier for a supported market version (PF-14).
+   A rate must be exact in millionths to enter a class. Take turns picking
+   distinct events from the three classes. If a class runs short within the
+   search limit, use the remaining slots in the others. Hold that roster
+   fixed for the run.
 2. Fetch the YES books in batches. Keep every leg of an event in the same
    response. Select the highest bid and lowest ask by price, along with
    the size at each price. A returned book with an empty bid contributes
@@ -43,8 +48,8 @@ timestamps and local read times. Each finished poll is saved immediately.
    only if every outcome that can still win is tradable, the event cannot
    gain outcomes and each leg has an ask. This is the completeness test
    from lesson 8.
-4. Apply PF-16 to one share on each quoted leg. Following lesson 8, truncate
-   each leg's fee to the fee step before adding. The comparison values
+4. Apply PF-16 to one share on each quoted leg. The model rounds each leg's
+   fee down to a multiple of 0.00001 USDC before adding. The comparison values
    1 USDC of fees at 1 pUSD and uses integer millionths for both. Divide
    the signed gap by the summed fee as an exact fraction.
    A ratio of 1 is break-even. Count a crossing only when the gap strictly
@@ -68,34 +73,32 @@ The order books, fees, set construction and event listing are described in
 
 ## Observed on 2026-11-30
 
-From 10:04:16.857 to 10:14:23.856 UTC, 11 polls each returned 1,449 of
-1,450 YES books across 102 events. We could price 1,111 of 1,122 bid
-observations. Of the 69 complete events, 60 had an ask on every leg at least
-once. We could price 653 of their 759 possible ask observations.
+From 11:51:14.883 to 11:53:26.346 UTC, all 5 polls returned all 1,510 YES
+books for the 102 events. All 510 bid observations could be priced. Of the
+68 complete events, 59 had an ask on every leg in every poll. That gave
+295 priced ask observations out of 340 eligible.
 
-Gamma returned 15 discovery pages from 10:03:15.684 to 10:03:46.442 UTC.
-Among 1,492 distinct events, 18 eligible events were fee-free. We took all
-18 and 42 in each paid class. At 10:14:33.389–10:14:39.328 UTC, Gamma
-confirmed the group, rate, tradable tokens and completeness for 101 of the
-102 events. “PGL Major Singapore 2026: Winner” now had 21 tradable outcomes.
-The dropped outcome was the same one whose book was missing in every poll.
-The tables use the roster fixed at discovery.
+Gamma returned 15 discovery pages from 11:50:36.617 to 11:51:14.481 UTC.
+They listed 1,497 distinct events. Of those, 17 qualified at rate 0, 337 at
+0.01 and 349 at 0.05. We took all 17 fee-free events, 43 at 0.01 and 42 at
+0.05. Running the old and corrected selection rules on these same pages
+gave the same roster in the same order.
 
 | Rate | Side | Priced / eligible reads | Defined ratios | Ratio p10 / median / p90 / max | Near edge | Positive gap | Gap > fee |
 |---:|---|---:|---:|---|---:|---:|---:|
-| 0 | Bid | 198 / 198 | 0 | — | — | 0 | 0 |
-| 0 | Ask | 154 / 165 | 0 | — | — | 0 | 0 |
-| 0.01 | Bid | 462 / 462 | 413 | −100.00 / −15.17 / −1.90 / −0.27 | 0 | 0 | 0 |
-| 0.01 | Ask | 246 / 330 | 246 | −275.00 / −12.73 / −1.68 / 1.22 | 7 | 18 | 18 |
-| 0.05 | Bid | 451 / 462 | 407 | −16.31 / −1.86 / −0.15 / 0.35 | 0 | 11 | 0 |
-| 0.05 | Ask | 253 / 264 | 253 | −32.22 / −7.49 / −0.13 / 0.65 | 0 | 5 | 0 |
+| 0 | Bid | 85 / 85 | 0 | — | — | 0 | 0 |
+| 0 | Ask | 70 / 70 | 0 | — | — | 0 | 0 |
+| 0.01 | Bid | 215 / 215 | 185 | −100.00 / −12.58 / −1.25 / 0.88 | 4 | 4 | 0 |
+| 0.01 | Ask | 115 / 155 | 115 | −89.29 / −15.41 / −2.17 / 1.22 | 0 | 6 | 5 |
+| 0.05 | Bid | 210 / 210 | 200 | −15.79 / −2.02 / −0.07 / 0.63 | 0 | 15 | 0 |
+| 0.05 | Ask | 110 / 115 | 110 | −29.85 / −2.05 / −0.32 / 2.92 | 0 | 5 | 5 |
 
-![From 10:04 to 10:14 UTC on 2026-11-30, the 90th percentile gap-to-fee ratio was negative on both sides in both paid classes. The 18 crossings were all asks in the 0.01 class. The maximum ratio was 1.22.](figures/gap-to-fee.svg)
+![From 11:51 to 11:53 UTC on 2026-11-30, all four paid-class p90 ratios were negative. The maximum ask ratios were 1.22 at rate 0.01 and 2.92 at rate 0.05. Both bid maxima were below break-even.](figures/gap-to-fee.svg)
 
-In this window, fee-free bids had a median gap of −0.021 pUSD per set and
-a maximum of −0.001. Fee-free asks had a median of −0.040 and a maximum
-of −0.003. Some paid-class bid reads also had zero fees under the one-set
-model. They count in the gap and crossing columns.
+In this window, fee-free bids had a median gap of −0.020 pUSD per set and
+a maximum of −0.004. Fee-free asks had a median of −0.049 and a maximum
+of −0.008. In the paid classes, 40 bid reads had zero modeled fees for one
+set. They count in the gap and crossing columns.
 
 The next table splits each paid class by the number of tradable outcomes.
 Each cell gives the median and p90 ratio, with the number of defined ratios
@@ -103,53 +106,60 @@ in parentheses. Replay also prints each exact outcome count.
 
 | Outcomes | 0.01 bid | 0.01 ask | 0.05 bid | 0.05 ask |
 |---|---:|---:|---:|---:|
-| 2–4 | −73.91 / −11.85 (22) | −3.43 / −3.43 (11) | −1.89 / −0.33 (187) | −1.57 / 0.00 (154) |
-| 5–9 | −6.48 / −1.25 (99) | −5.61 / 1.22 (88) | −7.69 / −0.15 (77) | −0.26 / −0.07 (33) |
-| 10–19 | −34.78 / −1.90 (204) | −18.06 / −8.63 (114) | −2.30 / −0.59 (22) | — (0) |
-| 20+ | −26.47 / −1.56 (88) | −19.40 / −1.79 (33) | −0.99 / −0.03 (121) | −32.22 / −30.54 (66) |
+| 2–4 | −72.73 / −11.85 (10) | −2.17 / −2.17 (5) | −2.25 / −0.31 (85) | −0.93 / −0.31 (70) |
+| 5–9 | −8.31 / −0.44 (45) | −9.33 / 1.22 (40) | −4.01 / 0.42 (40) | −1.73 / −0.86 (20) |
+| 10–19 | −16.67 / −0.67 (90) | −20.51 / −3.95 (55) | −12.90 / −1.21 (10) | — (0) |
+| 20+ | −26.83 / −1.97 (40) | −22.25 / −2.24 (15) | −0.99 / 0.21 (65) | −30.99 / −29.74 (20) |
 
-Two events crossed on asks in this window.
+Two events crossed on asks in all 5 polls. In each event at least one book
+version changed between every pair of adjacent reads.
 
-- **Bank of England decision in December?** All 11 reads had a gap of
-  0.004 pUSD and a modeled fee of 0.00328 USDC per set. The ratio was
-  50/41, above 1.2. From the first crossing at 10:04:19.136 UTC to the
-  last at 10:14:22.657 UTC was 603.521 seconds. Quoted depth ranged from
-  138.50 to 183.00 sets, with a median of 138.50.
-- **Fed Decision in January?** In the first 7 reads the gap was 0.006 pUSD
-  and the fee was 0.00535 USDC per set. The ratio was 120/107, so all 7
-  reads counted as both near-edge and strict crossings. They spanned
-  363.482 seconds, from 10:04:19.136 to 10:10:22.618 UTC, each with 5.92
-  sets displayed. In the last 4 reads the gap was −0.004 pUSD.
+- **Bank of England decision in December?** The gap was 0.004 pUSD and
+  the modeled fee was 0.00328 USDC per set in all 5 reads. The ratio was
+  50/41. The first and last crossings were 127.434 seconds apart. Depth
+  ranged from 33.50 to 83.50 sets, with a median of 83.50.
+- **FC Dunav Ruse vs. PFC CSKA Sofia** had a gap of 0.005 pUSD against a
+  fee of 0.00171 USDC in 3 reads, a ratio of 500/171. The other 2 had a
+  gap of 0.004 and a fee of 0.00176, a ratio of 25/11. The first and last
+  crossings were 127.416 seconds apart. Depth ranged from 8.25 to 9.90
+  sets, with a median of 9.90.
 
-At least one book version changed between each pair of adjacent crossing
-reads for each event. At discovery, Gamma listed a 5-share minimum on
-all 5 legs of both events. At the crossing prices, applying the same
-per-leg floor to 5 sets gave fees of 0.01656 USDC for the Bank and
-0.02688 USDC for the Fed. Both quotes still crossed at that size.
+At discovery, Gamma listed a 5-share minimum on every leg of both events.
+Recalculating each leg's fee for 5 sets left a modeled surplus of 0.00344
+pUSD on the Bank and 0.01115 to 0.01640 pUSD on the match. Each quoted
+depth covered that size.
 
-The local recording is `data/audit-fix-20261130.jsonl`. Its SHA-256 is
-`946d8705215b4bf73e3e1dec0697c64e4f816689692b09e9e0c6fd0183740850`.
+The local book recording is `data/audit2-short-20261130.jsonl`. Its SHA-256
+is `e666fd40d68976cd31d7009b7b7f41262eda55f289a3ba3cdf45358cd92f6948`.
+The group IDs and order minima come from separate Gamma replies saved in
+`data/audit2-short-20261130-gamma/`. Between 11:53:37.169 and
+11:53:45.697 UTC, Gamma returned the same group, tradable YES tokens,
+rates, completeness and order minima for all 102 events as at discovery.
 
 ## Reading the result
 
-In the 10:04–10:14 UTC window, none of the 820 defined bid ratios reached
-0.8. There were 11 bid sums above 1 pUSD. Fees absorbed the gap every time.
-All four outcome-count ranges in the table had negative median bid ratios
-in both paid classes. For exactly 22 outcomes there were 22 priced bid
-reads, all with zero fees, so there was no median ratio.
+In the 11:51–11:53 UTC window, 19 bid sums exceeded 1 pUSD. The modeled
+fees absorbed the gap in every case. Of the 385 defined bid ratios, 4
+reached 0.8. All 4 came from **Elon Musk # tweets November 28 - November 30,
+2026?** Its gap of 0.002 pUSD covered 50/57 of the 0.00228 USDC fee.
+Of the 225 defined ask ratios, 10 exceeded break-even. All 10 were above
+1.2, outside the near-edge interval.
 
-The earlier 09:09–09:39 UTC window on the same date shows why the grouping
-matters. The audit replay found 183 priced bid reads for exactly 22
-outcomes. All 61 defined ratios were positive, with a median of 500/1409
-(about +0.355), even though the broader ranges had negative bid medians.
-That recording kept only the selected levels. The original reply order
-cannot be recovered from it.
+Grouping by outcome count changes what the p90 shows. The Bank accounted
+for 5 of the 40 defined ask ratios in the 5–9 outcome group at rate 0.01.
+That group's p90 was 1.22. Across all 115 defined ask ratios at the same
+rate, the p90 was −2.17.
 
-The earlier replay found a crossing only for the Bank. Both events crossed
-in the new window. During the 7 Fed crossings, its gross discount was
-larger, yet the modeled surplus per set was smaller than the Bank's
-(0.00065 versus 0.00072 pUSD). The events had the same fee rate. Their
-individual leg prices gave them different total fees.
+The match had the larger ask ratio despite its higher fee rate. On the
+first read its three asks were 0.011, 0.980 and 0.004 pUSD. At those
+prices the total one-set fee was 0.00171 USDC at rate 0.05, compared with
+0.00328 USDC on the Bank's five legs at rate 0.01.
+
+The earlier 10:04–10:14 UTC window on the same date reported 18 ask
+crossings, all at rate 0.01, and no bids near the edge. In this window
+both paid classes had ask crossings and one event's bids approached the
+edge. The two windows sampled different times and rosters. The historical
+book recording and Gamma replies were unavailable for a fresh replay.
 
 ## What this lesson cannot tell
 

@@ -86,7 +86,7 @@ def check_poll(poll, tokens, last_seq, last_end):
 
 
 def capture(path, events, duration, interval):
-    """Write each read immediately. The last poll starts after the full window."""
+    """Save the first read and poll at full intervals after it finishes."""
     header = {"type": "header", "version": 1, "interval_ms": interval * 1000, "events": events}
     tokens = roster_tokens(header)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -102,14 +102,14 @@ def capture(path, events, duration, interval):
             _, last_end = check_poll(poll, tokens, seq - 1, last_end)
             write(poll)
             print(f"poll {seq}: {len(poll['books'])}/{len(tokens)} books", file=sys.stderr)
-            if seq * interval >= duration:
-                break
             if seq == 0:
                 anchor = time.monotonic()
             # Skip missed slots after slow requests. Never replay a missed read.
             elapsed = time.monotonic() - anchor
             seq = max(seq + 1, int(elapsed // interval) + 1)
-            deadline = anchor + min(seq * interval, duration)
+            if seq * interval > duration:
+                break
+            deadline = anchor + seq * interval
             time.sleep(max(0, deadline - time.monotonic()))
 
 
