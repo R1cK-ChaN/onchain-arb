@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="305" viewBox="0 0 360 305"
+    role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
+  <title id="title">Arbitrage matches by chain</title>
+  <desc id="desc">In these two windows Base had more matches per minute and Ethereum had more per block.</desc>
+  <style>
+    :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
+  </style>
+  <text x="12" y="26" font-size="21" font-weight="bold">Arbitrage matches by chain</text>
+  <text x="12" y="50">30 Nov 2026 · UTC</text>
+  <text x="12" y="74">Base</text>
+  <text x="92" y="74">11:14:10–11:15:10 · 4 matches</text>
+  <text x="12" y="94">Ethereum</text>
+  <text x="92" y="94">10:14:23–10:24:23 · 12 matches</text>
+  <text x="12" y="132" font-weight="bold">Matches per minute</text>
+  <path d="M92 142v47" stroke="currentColor"/>
+  <text x="12" y="158">Base</text>
+  <rect x="92" y="147" width="190.00" height="12" fill="#168579"/>
+  <text x="289.00" y="158">4.00</text>
+  <text x="12" y="182">Ethereum</text>
+  <rect x="92" y="171" width="57.00" height="12" fill="#168579"/>
+  <text x="156.00" y="182">1.20</text>
+  <text x="92" y="201" text-anchor="middle">0</text>
+  <text x="12" y="233" font-weight="bold">Matches per block</text>
+  <path d="M92 243v47" stroke="currentColor"/>
+  <text x="12" y="259">Base</text>
+  <rect x="92" y="248" width="10.55" height="12" fill="#168579"/>
+  <text x="109.55" y="259">0.01333</text>
+  <text x="12" y="283">Ethereum</text>
+  <rect x="92" y="272" width="190.00" height="12" fill="#168579"/>
+  <text x="289.00" y="283">0.24</text>
+  <text x="92" y="302" text-anchor="middle">0</text>
+</svg>

@@ -81,6 +81,8 @@ Across all four matches, L2 execution cost 6,150,751,219,278 wei and L1
 data cost 17,425,243,347 wei. Each operator fee was zero. In block
 64,234,473 the WETH surplus exceeded the full fee by just 43,075,357,840 wei.
 
+![In Base blocks 64,234,373–64,234,672, three loops gained USDC. The one WETH loop spent 97.87% of its gross gain on fees.](figures/base-loops.svg)
+
 | Base block | Sender | Top-level target |
 | ---: | --- | --- |
 | 64,234,472 | [0x207c2407…](https://basescan.org/address/0x207c2407d487548738d69fb56e22f66e898f398b) | [0xecd4ccce…](https://basescan.org/address/0xecd4ccce64c13499895a61cf9f16bcf3280167cd) |
@@ -114,6 +116,8 @@ use lesson 21's published transactions. [Ethereum rows](../21-atomic-arbitrage-c
 | Median fee in ETH, all matches | 0.0000015670645368255 | 0.000072633013425010 |
 | Total fees / total gross gain, WETH routes only | 97.87% | 33.34% |
 | Median of each WETH route's fee / gain | 97.87% | 54.96% |
+
+![In the November 30 windows, Base had more matches per minute than Ethereum (4.00 versus 1.20) and fewer per block (0.01333 versus 0.24).](figures/match-rates.svg)
 
 The median fee uses the mean of the middle two fees for an even count. The
 fee on Base includes the L1 data charge. Ethereum uses lesson 21's execution
@@ -154,3 +158,5 @@ the individual matches.
 python3 -m unittest discover -s lessons/30-arbitrage-census-on-base -v
 python3 lessons/30-arbitrage-census-on-base/census.py --blocks 64234373 64234672 --offline
 ```
+
+Regenerate both figures with `python3 lessons/30-arbitrage-census-on-base/figures.py`.
