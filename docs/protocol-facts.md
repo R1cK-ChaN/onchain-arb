@@ -306,6 +306,8 @@ therefore cannot give the transaction total on its own.
 - **Source:** [EIP-1559, specification](https://eips.ethereum.org/EIPS/eip-1559#specification),
   [EIP-2929, storage read changes](https://eips.ethereum.org/EIPS/eip-2929#storage-read-changes),
   [EIP-3529, backwards compatibility](https://eips.ethereum.org/EIPS/eip-3529#backwards-compatibility).
+- **Checked:** 2026-11-30
+
 ### PF-103
 
 For the tokens in PF-1, the USDC/WETH pair is

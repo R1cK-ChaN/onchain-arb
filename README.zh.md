@@ -27,6 +27,7 @@
 | 20 | [YES 和 NO 的订单簿什么时候对不上](lessons/20-mirror-exceptions/) | Python 3 | 可运行 |
 | 24 | [买入接近确定的 Polymarket 结果](lessons/24-near-certain-prices/) | Python 3 | 可运行 |
 | 25 | [同一事件在两个平台上](lessons/25-same-event-two-venues/) | Python 3 | 可运行 |
+| 26 | [同一笔往返的四种资金来源](lessons/26-flash-loan-providers/) | Foundry | 可运行 |
 | 27 | [从利润里付钱给区块构建者](lessons/27-paying-the-builder-from-profit/) | Python 3, Foundry | 可运行 |
 | 28 | [一次往返的 gas 花在哪里](lessons/28-gas-of-a-round-trip/) | Python 3, Foundry | 可运行 |
 
