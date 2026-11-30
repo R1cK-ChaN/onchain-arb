@@ -8,8 +8,8 @@
     .range { fill: none; stroke: #168579; stroke-width: 3; }
   </style>
   <text x="12" y="26" font-size="22" font-weight="bold">Modeled WETH/USDC after gas</text>
-  <text x="12" y="50">0.1 WETH per leg, better direction · 31 targets</text>
-  <text x="12" y="73" font-size="15">2026-11-30 11:15–12:15 UTC</text>
+  <text x="12" y="50">0.1 WETH per leg, better direction · 73 targets</text>
+  <text x="12" y="73" font-size="15">2026-11-30 05:00–11:00 UTC</text>
   <path d="M14 96h24 M14 91v10 M38 91v10" class="range"/>
   <text x="47" y="101">Worst to best</text>
   <circle cx="179" cy="96" r="5"/>
@@ -17,19 +17,19 @@
   <path d="M32 267H332" fill="none" stroke="currentColor"/>
   <text x="12" y="134" font-weight="bold">Ethereum / Base</text>
   <path d="M332.00 142v14" stroke="currentColor"/>
-  <path d="M91.93 149H182.76 M91.93 144v10 M182.76 144v10" class="range"/>
-  <circle cx="127.82" cy="149" r="5"/>
-  <text x="348" y="134" text-anchor="end">best −0.149240</text>
+  <path d="M107.30 149H194.23 M107.30 144v10 M194.23 144v10" class="range"/>
+  <circle cx="134.29" cy="149" r="5"/>
+  <text x="348" y="134" text-anchor="end">best −0.137768</text>
   <text x="12" y="184" font-weight="bold">Ethereum / Arbitrum</text>
   <path d="M332.00 192v14" stroke="currentColor"/>
-  <path d="M88.75 199H190.39 M88.75 194v10 M190.39 194v10" class="range"/>
-  <circle cx="123.80" cy="199" r="5"/>
-  <text x="348" y="184" text-anchor="end">best −0.141610</text>
+  <path d="M104.84 199H203.05 M104.84 194v10 M203.05 194v10" class="range"/>
+  <circle cx="129.98" cy="199" r="5"/>
+  <text x="348" y="184" text-anchor="end">best −0.128951</text>
   <text x="12" y="234" font-weight="bold">Base / Arbitrum</text>
   <path d="M332.00 242v14" stroke="currentColor"/>
-  <path d="M160.31 249H183.20 M160.31 244v10 M183.20 244v10" class="range"/>
-  <circle cx="165.73" cy="249" r="5"/>
-  <text x="348" y="234" text-anchor="end">best −0.148802</text>
+  <path d="M155.90 249H202.26 M155.90 244v10 M202.26 244v10" class="range"/>
+  <circle cx="165.44" cy="249" r="5"/>
+  <text x="348" y="234" text-anchor="end">best −0.129740</text>
   <path d="M32.00 267v5" stroke="currentColor"/>
   <text x="32.00" y="290" text-anchor="middle" font-size="15">−0.3</text>
   <path d="M132.00 267v5" stroke="currentColor"/>

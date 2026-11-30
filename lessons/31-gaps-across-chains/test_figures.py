@@ -44,7 +44,7 @@ class FiguresTest(unittest.TestCase):
         }
         chains = dict.fromkeys(("ethereum", "base", "arbitrum"), pool)
         samples = [{"target": time, "chains": chains} for time in (0, 300)]
-        cache = self.lesson / "data" / "samples-1796037300-1796040900-120.json"
+        cache = self.lesson / "data" / "samples-1796014800-1796036400-300.json"
         cache.parent.mkdir()
         cache.write_text(json.dumps(samples), encoding="utf-8")
 
