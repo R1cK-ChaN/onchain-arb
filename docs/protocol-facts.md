@@ -603,6 +603,30 @@ reduces existing LPs' share of the pool. Allocating the pool's trading fees
   (`_mintFee`, `mint`, `burn`).
 - **Checked:** 2026-11-30
 
+### PF-149
+
+For Ethereum mainnet USDC and WETH (PF-1), the Uniswap V2 factory in PF-2
+returned `0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc` from `getPair(USDC,WETH)`
+at block 26527347. At that block the pair returned USDC from `token0()`
+and WETH from `token1()`.
+
+- **Source:** The three contract reads above in one pinned Multicall3
+  `eth_call` (PF-22) through MEV Blocker at block 26527347.
+- **Checked:** 2026-11-30
+
+### PF-150
+
+A Uniswap V2 pair emits `Sync` immediately before `Swap` during a swap.
+The four data words of `Swap` are `amount0In`, `amount1In`, `amount0Out`
+and `amount1Out`, in that order. The fee check uses each token's gross
+input. When output and repayment use the same token (PF-9), the opposite
+reserve can stay unchanged.
+
+- **Source:** [UniswapV2Pair events](https://github.com/Uniswap/v2-core/blob/816075049f811f1b061bca81d5d040b96f4c07eb/contracts/UniswapV2Pair.sol#L44-L54),
+  [reserve update](https://github.com/Uniswap/v2-core/blob/816075049f811f1b061bca81d5d040b96f4c07eb/contracts/UniswapV2Pair.sol#L73-L79)
+  and [swap accounting and event order](https://github.com/Uniswap/v2-core/blob/816075049f811f1b061bca81d5d040b96f4c07eb/contracts/UniswapV2Pair.sol#L159-L170).
+- **Checked:** 2026-11-30
+
 ## Polymarket
 
 These entries are about Polymarket, whose order book is kept off-chain by an
