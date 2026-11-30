@@ -1,13 +1,34 @@
 """Historical accounting and model checks on small, offline examples."""
 
+import io
 import unittest
+from contextlib import redirect_stdout
 from decimal import Decimal
+from unittest.mock import patch
 
 from band import WETH_UNIT, band_edge_trade
-from lvr import GAMMA, USDC_UNIT, Markout, block_volatility, compare, model_share
+from lvr import GAMMA, USDC_UNIT, Markout, block_volatility, compare, main, model_share
 
 
 class BlockAccountingTest(unittest.TestCase):
+    def test_cli_lesson6_counts_first_swap_at_completed_block_close(self):
+        u, w = USDC_UNIT, WETH_UNIT
+        initial = (320_000 * u, 100 * w)
+        syncs = [
+            (1, 2, 317_000 * u, 101 * w, (0, w, 3_000 * u, 0)),
+            (1, 4, 311_010 * u, 103 * w, (0, 2 * w, 5_990 * u, 0)),
+        ]
+        prices = {9: 2_900 * u, 21: 3_000 * u, 22: 3_100 * u}
+        window = (initial, {0: 10, 1: 22}, syncs, prices)
+        output = io.StringIO()
+        with patch("lvr.load_window", return_value=window), redirect_stdout(output):
+            with patch("sys.argv", ["lvr.py", "--to-block", "1", "--blocks", "1"]):
+                main()
+        comparison, = (line for line in output.getvalue().splitlines() if "lesson 6" in line.lower())
+        # At the completed close, fees are 9 + 18 USDC and pool net is 0 + 10.
+        self.assertIn("2 swaps", comparison)
+        self.assertIn("62.96%", comparison)  # (27 - 10) / 27
+
     def test_block_uses_last_completed_candle(self):
         # The close of the block's own candle puts the pool outside the band.
         t = 1_795_591_247
@@ -48,7 +69,6 @@ class BlockAccountingTest(unittest.TestCase):
         self.assertEqual((at.arb_blocks, at.arb_without_sync), (3, 2))
         self.assertEqual(at.full, Markout(swaps=2, other=1, fees=13_800_000, pool_net=500 * u))
         self.assertEqual(at.full.before_fees, -486_200_000)
-        self.assertEqual(at.lesson6, Markout(swaps=1, other=1, fees=7_200_000, pool_net=300 * u))
 
         # Block 102 follows a 24-second gap. Its parent mark is at 1012.
         parent = readings["parent"]
@@ -68,7 +88,6 @@ class BlockAccountingTest(unittest.TestCase):
         at = compare((90, 9), {0: 10, 1: 22}, changes,
                      {9: WETH_UNIT, 21: WETH_UNIT, 22: WETH_UNIT})["block"]
         self.assertEqual(at.full, Markout(other=2))
-        self.assertEqual(at.lesson6, Markout(other=1))
 
     def test_same_token_flash_swap_counts_gross_repayment(self):
         initial = (10 * USDC_UNIT, WETH_UNIT)
@@ -86,6 +105,16 @@ class BlockAccountingTest(unittest.TestCase):
         self.assertEqual((ledger.fees, ledger.pool_net), (3, 999))
         ledger.record((0, WETH_UNIT - 1, 5, 0), 1000)
         self.assertEqual((ledger.fees, ledger.pool_net), (5, 1993))
+
+    def test_fee_rounds_once_after_valuing_gross_inputs(self):
+        price = 3_000 * USDC_UNIT
+        # The WETH fee alone is 1.000000000008 micro-USDC.
+        # In the second case both fee components are below one micro-USDC.
+        for usdc_in, weth_in in ((0, 111_111_111_112), (200, 50_000_000_000)):
+            with self.subTest(usdc_in=usdc_in, weth_in=weth_in):
+                ledger = Markout()
+                ledger.record((usdc_in, weth_in, 0, 0), price)
+                self.assertEqual(ledger.fees, 1)
 
 
 class ModelTest(unittest.TestCase):

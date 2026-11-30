@@ -3,62 +3,76 @@
 from pathlib import Path
 
 
-# README.md, "Observed on blocks 26524348–26527347". Both columns are
+# README.md, "Observed on blocks 26527348–26527847". Both columns are
 # hundredths of a percent of actual fees: fee-band profit and swap give-away.
-FIRST_BLOCK, LAST_BLOCK = 26_524_348, 26_527_347
+FIRST_BLOCK, LAST_BLOCK = 26_527_348, 26_527_847
 READINGS = (
-    ("Last close by parent timestamp", 121, 3_956),
-    ("Last close by block timestamp", 806, 5_513),
-    ("Last close by block timestamp + 1s", 799, 5_563),
+    ("parent timestamp", 61, 7_855),
+    ("block timestamp", 698, 10_207),
+    ("block timestamp + 1s", 933, 10_567),
 )
 
 
+def percent(hundredths):
+    return f"{hundredths / 100:.2f}%"
+
+
 def render():
-    left, width = 16, 230
+    left, width = 16, 325
     rows = []
+    descriptions = []
     for index, (when, profit, giveaway) in enumerate(READINGS):
-        top = 140 + index * 62
-        rows.append(f'  <text x="{left}" y="{top}" font-weight="bold">{when}</text>')
+        top = 180 + index * 62
+        rows.append(f'  <text x="{left}" y="{top}" font-weight="bold">Last close by {when}</text>')
+        descriptions.append(f"At the {when}, the shares were {percent(profit)} and {percent(giveaway)}.")
         for value, offset, style in ((profit, 16, "profit"), (giveaway, 35, "giveaway")):
-            end = left + width * value / 10_000
+            end = left + width * value / 12_500
             level = top + offset
-            percent = f"{value // 100}.{value % 100:02d}%"
             rows.append(f'  <path class="{style}" d="M{left} {level}H{end:.2f}"/>')
             if style == "profit":
                 rows.append(f'  <circle cx="{end:.2f}" cy="{level}" r="3.5" fill="#307da2"/>')
-            rows.append(f'  <text x="{end + 8:.2f}" y="{level + 5}">{percent}</text>')
+            rows.append(f'  <text x="{end + 8:.2f}" y="{level + 5}">{percent(value)}</text>')
 
     ticks = []
-    for percent in (0, 50, 100):
-        position = left + width * percent // 100
-        ticks.append(f'  <path d="M{position} 318v5" stroke="currentColor"/>')
-        ticks.append(f'  <text x="{position}" y="339" text-anchor="middle">{percent}</text>')
+    for tick in range(0, 126, 25):
+        position = left + width * tick // 125
+        ticks.append(f'  <path d="M{position} 358v5" stroke="currentColor"/>')
+        ticks.append(f'  <text x="{position}" y="379" text-anchor="middle">{tick}</text>')
 
     row_marks = "\n".join(rows)
     tick_marks = "\n".join(ticks)
-    title = "Two measures of stale prices"
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="400" height="460" viewBox="0 0 320 368"
+    parent, block, later = (percent(giveaway) for _, _, giveaway in READINGS)
+    title_lines = (
+        f"Swap give-away rose from {parent}",
+        f"of actual fees at the parent to {block}",
+        f"at block time and {later} a second later",
+    )
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="410" height="414" viewBox="0 0 410 414"
      role="img" aria-labelledby="title desc" font-family="system-ui, sans-serif" font-size="14"
      color="#1e2c23" fill="currentColor">
-  <title id="title">{title}</title>
-  <desc id="desc">Each row uses the last completed one-second Binance candle at the indicated time. At the block timestamp, hypothetical fee-band profit after fees was 8.06% of actual fees. The before-fee give-away on actual swaps was 55.13%. The last row uses the close of the block's own second, observed one second later.</desc>
+  <title id="title">{' '.join(title_lines)}</title>
+  <desc id="desc">Blocks {FIRST_BLOCK}–{LAST_BLOCK}. Each row uses the last completed one-second Binance candle. After-fee band profit and the before-fee give-away on actual swaps are shares of actual pool fees. {' '.join(descriptions)}</desc>
   <style>
     @media (prefers-color-scheme: dark) {{ svg {{ color: #f0f1e6; }} .paper {{ fill: #161d19; }} }}
     .profit {{ stroke: #307da2; stroke-width: 3; }}
     .giveaway {{ stroke: #ae702d; stroke-width: 8; }}
   </style>
-  <rect class="paper" width="320" height="368" fill="#f8f7f1"/>
-  <text x="16" y="26" font-size="19" font-weight="bold">{title}</text>
-  <text x="16" y="48">Uniswap V2 WETH/USDC vs. Binance close</text>
-  <text x="16" y="68">Blocks {FIRST_BLOCK}–{LAST_BLOCK}</text>
-  <path class="profit" d="M16 89h16"/><circle cx="32" cy="89" r="3.5" fill="#307da2"/>
-  <text x="42" y="94">Fee-band profit after fees</text>
-  <path class="giveaway" d="M16 109h19"/>
-  <text x="42" y="114">Actual swaps, before-fee give-away</text>
+  <rect class="paper" width="410" height="414" fill="#f8f7f1"/>
+  <text font-size="16" font-weight="bold">
+    <tspan x="16" y="26">{title_lines[0]}</tspan>
+    <tspan x="16" y="46">{title_lines[1]}</tspan>
+    <tspan x="16" y="66">{title_lines[2]}</tspan>
+  </text>
+  <text x="16" y="88">Uniswap V2 WETH/USDC vs. Binance close</text>
+  <text x="16" y="108">Blocks {FIRST_BLOCK}–{LAST_BLOCK}</text>
+  <path class="profit" d="M16 129h16"/><circle cx="32" cy="129" r="3.5" fill="#307da2"/>
+  <text x="42" y="134">Fee-band profit after fees</text>
+  <path class="giveaway" d="M16 149h19"/>
+  <text x="42" y="154">Actual swaps, before-fee give-away</text>
 {row_marks}
-  <path d="M{left} 318h{width}" stroke="currentColor"/>
+  <path d="M{left} 358h{width}" stroke="currentColor"/>
 {tick_marks}
-  <text x="16" y="360">Share of actual pool fees (%)</text>
+  <text x="16" y="403">Share of actual pool fees (%)</text>
 </svg>
 '''
 

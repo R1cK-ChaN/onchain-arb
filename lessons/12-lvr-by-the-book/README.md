@@ -16,7 +16,7 @@ Run from the repository root with Python 3 and its standard library.
 python3 lessons/12-lvr-by-the-book/lvr.py
 ```
 
-The default window is pinned to blocks 26524348–26527347, inclusive. The
+The default window is pinned to blocks 26527348–26527847, inclusive. The
 first run reads the opening reserves through MEV Blocker, fetches headers
 and pool logs together from the SQD Ethereum archive, and downloads Binance
 ETHUSDC one-second candles. The inputs are cached under the lesson's ignored
@@ -32,7 +32,7 @@ ETHUSDC one-second candles. The inputs are cached under the lesson's ignored
    which the pool did nothing.
 2. Before applying any of a block's logs, compare the opening reserve price
    with the last completed Binance one-second candle. At block timestamp
-   `t`, that candle opened at `t - 1` (PF-19).
+   `t`, that candle opened at `t - 1` (PF-19, PF-84).
    With exchange price `p` and fee factor `f = 0.997`, the fee band in
    USDC per WETH runs from `f × p` to `p / f`. Below it, the trader buys
    WETH from the pool. Above it, the trader sells WETH to the pool.
@@ -46,54 +46,56 @@ ETHUSDC one-second candles. The inputs are cached under the lesson's ignored
    swaps by the accompanying `Swap` event (PF-150), even when one reserve
    stays unchanged. For each token, subtract the gross output from the
    gross input. The pool's net at the exchange price is
-   `ΔUSDC + p × ΔWETH`, with the changes in whole tokens. Compute fees on
-   gross inputs using lesson 6's per-swap integer rounding. Fees minus
-   this net give the amount the pool gave away before fees.
+   `ΔUSDC + p × ΔWETH`, with the changes expressed in whole-token units.
+   As in lesson 6, value both gross inputs at the same price, apply the
+   fee to their combined value, and round down once per swap to micro-USDC.
+   Fees minus pool net give the amount the pool gave away before fees.
 5. Repeat both calculations with the last completed candle at the actual
    parent timestamp and at `t + 1`. Only the exchange price changes.
-   The `t + 1` reading uses the close of the block's own second, as in
-   lesson 6. That close can include trades from after the block timestamp.
+   Lesson 6 uses the block-time price for its main result and counts every
+   `Swap`, including the first. At `t + 1`, the close of the block's own
+   second can include trades from after the block timestamp.
 
 The token units, pool reads, fee formula and event definitions are in the
 [protocol facts](../../docs/protocol-facts.md).
 
-## Observed on blocks 26524348–26527347
+## Observed on blocks 26527348–26527847
 
-The 3,000 blocks ran from 2026-11-29 23:57:59 to 2026-11-30 09:58:47 UTC.
-Starting from the reserves at block 26524347, the pool recorded 284
-`Sync` events. An independent RPC read matched all 284 reserve updates
-and all 278 `Swap` events, including their gross amounts. The other six
-updates accompanied three mints and three burns. The final logged reserves
-matched `getReserves()` at block 26527347.
+The 500 blocks ran from 09:58:59 to 11:39:11 UTC on 2026-11-30.
+Starting from the reserves at block 26527347, the pool recorded 38
+`Sync` events, each followed by a `Swap`. An independent RPC read matched
+all 38 reserve updates and all four gross amounts on every swap. The final
+logged reserves matched `getReserves()` at block 26527847.
 
 Each row uses the last Binance candle that had closed by the indicated
 time. Amounts are in USDC. Profits and give-aways are also shown as shares
-of that row's fees. Block percentages use all 3,000 blocks.
+of that row's fees. Block percentages use all 500 blocks.
 
 | Price as of | Actual fees | Fee-band profit | Profitable blocks | Actual swaps, before-fee give-away | Pool net |
 |---|---:|---:|---:|---:|---:|
-| Parent timestamp | 1,387.27 | 16.74 (1.21%) | 94 (3.13%) | 548.84 (39.56%) | +838.43 |
-| Block timestamp | **1,387.16** | **111.79 (8.06%)** | **154 (5.13%)** | **764.73 (55.13%)** | **+622.43** |
-| One second later | 1,387.13 | 110.82 (7.99%) | 158 (5.27%) | 771.62 (55.63%) | +615.52 |
+| Parent timestamp | 81.41 | 0.50 (0.61%) | 18 (3.60%) | 63.95 (78.55%) | +17.46 |
+| Block timestamp | **81.41** | **5.68 (6.98%)** | **27 (5.40%)** | **83.09 (102.07%)** | **-1.68** |
+| One second later | 81.41 | 7.60 (9.33%) | 30 (6.00%) | 86.03 (105.67%) | -4.62 |
 
-![For blocks 26524348–26527347, at the last close before each block timestamp, fee-band profit was 8.06% of actual fees. The before-fee give-away on recorded swaps was 55.13% of fees.](figures/fee-measures.svg)
+![Blocks 26527348–26527847. Fee-band profit and the before-fee give-away on actual swaps were 0.61% and 78.55% of fees at the parent timestamp, 6.98% and 102.07% at the block timestamp, and 9.33% and 105.67% one second later.](figures/fee-measures.svg)
 
-Amounts are rounded separately. In the last row, give-away plus pool net
-was `771.616385 + 615.515742 = 1,387.132127` USDC before display rounding.
-Lesson 6 starts at the first `Sync`. Dropping that swap and using lesson
-6's price (last row) leaves 277 swaps and a give-away of 55.52% of fees
-in this window.
+Lesson 6's calculation on these 38 swaps reproduced the fees and pool net
+in the block-time row. Before display rounding, fees minus pool net were
+`81.409465 − (−1.683977) = 83.093442` USDC. The give-away exceeded fees
+because the pool's net was negative.
 
 ## Reading the result
 
-In these 3,000 blocks, the recorded swaps left the pool ahead by 622.43
-USDC when valued at the close before each block timestamp. Subtract that
-net from 1,387.16 USDC in fees and the pool gave away 764.73 USDC before
-fees, or 55.13%. This includes swaps in both directions and every size.
+At block-time prices, the pool lost 1.68 USDC on the 38 recorded swaps in
+blocks 26527348–26527847. It gained 622.43 USDC on all 278 swaps in the
+preceding 3,000 blocks (26524348–26527347). In that earlier window, the
+before-fee give-away was 55.13% of fees under lesson 6's current method.
+The previously reported 55.52% omitted the first swap and used the close
+of each block's own second.
 
 The hypothetical trade to the band edge showed a positive after-fee
-profit at 154 openings, including 49 blocks with no pool `Sync`. At the
-other 2,846 openings it yielded no positive profit. The 111.79 USDC
+profit at 27 of the 500 openings, including 11 blocks with no pool `Sync`.
+At the other 473 openings it yielded no positive profit. The 5.68 USDC
 total values each opening separately against observed reserves. A price
 gap can persist and enter this sum in successive blocks.
 
@@ -101,9 +103,9 @@ The choice of second matters even with identical reserves. Replaying
 blocks 26490414–26499413 with the close of each block's own second gave
 903.55 USDC across 508 blocks. At the last completed close before each
 timestamp, the same calculation gave 780.19 USDC across
-503 blocks. In the new window the one-second timing change was smaller
-and went the other way, from 111.79 USDC at the block timestamp to
-110.82 USDC one second later.
+503 blocks. Moving the price forward by one second raised the estimate
+from 5.68 to 7.60 USDC in blocks 26527348–26527847. In the preceding
+3,000 blocks it lowered the estimate from 111.79 to 110.82 USDC.
 
 Ahlroos and Eloranta report **22.3% of fees** and **6.6% of blocks** for
 this V2 USDC/WETH pool over blocks 17162286–18473542 (April–October 2023).
@@ -111,18 +113,23 @@ They also compare the previous block's observed pool state with the next
 block's Binance price. They use edges of `p / 1.003` and `1.003 × p` and
 deduct fees from a continuous price move. Here the trade uses integer
 output and leaves the input fee in the reserves. In blocks
-26524348–26527347 the corresponding estimates were 8.06% and 5.13%.
+26527348–26527847 the corresponding estimates were 6.98% and 5.40%.
 [Ahlroos and Eloranta, §§3.1–3.2 and Table 1](https://hackmd.io/@anteroe/BkIbSfwmJx#table-1)
 
-**How often should the pool cross the band?** From the parent of the first
-block through the last block, take the last close before each timestamp.
+**How many blocks opened outside the band?** At block-time prices, 27 of
+the 500 openings (5.40%) were outside the band and gave a positive trade.
+Of those, 16 followed an opening inside the band. The other 11 followed
+an opening already outside on the same side.
+
+From the parent of the first block through the last block, take the last
+close before each timestamp.
 For each adjacent pair, set `r = ln(p_new / p_old)`. The realized volatility
-`sigma = sqrt(sum(r²) / elapsed_seconds)` was 0.00009638 per square root
-of a second. The 3,000 intervals included 2,994 of 12 seconds and 6 of
-24 seconds. Their mean `dt` was 12.0240 seconds. With log half-width
-`gamma = -ln(0.997)`, the model predicts
-`P = 1 / (1 + gamma / (sigma × sqrt(dt / 2)))` = **7.29%**. The measured
-share was **5.13%**. The formula assumes a driftless Brownian log price,
+`sigma = sqrt(sum(r²) / elapsed_seconds)` was 0.00007658 per square root
+of a second. The 500 intervals included 498 of 12 seconds and 2 of
+24 seconds. Their mean `dt` was 12.0480 seconds. With log half-width
+`gamma = -ln(0.997)`, the model gives a stationary probability of opening
+outside the band of `P = 1 / (1 + gamma / (sigma × sqrt(dt / 2)))`
+= **5.89%**. The formula assumes a driftless Brownian log price,
 Poisson block arrivals and a trade at every profitable opening.
 [Milionis, Moallemi and Roughgarden, Theorem 1](https://arxiv.org/pdf/2305.14604#page=13)
 
@@ -133,6 +140,10 @@ do not show when a trader received that price or whether the whole hedge
 could fill there. The calculation uses the first integer input to cross
 the edge. Other sizes can give different profits. Gas, ordering, the
 exchange spread, depth and trading fees were not measured.
+
+Pool net values the swap flows of the whole pool. An individual liquidity
+provider's share can change when LP tokens are minted (PF-126). This
+lesson did not track LP ownership or measure any provider's return.
 
 Fritsch and Canidio carry a simulated arbitrage-only position forward
 and read the **open** of each block's one-second candle. Here every block

@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-FIRST_BLOCK, LAST_BLOCK = 26_524_348, 26_527_347
+FIRST_BLOCK, LAST_BLOCK = 26_527_348, 26_527_847
 DATA = Path(__file__).resolve().parent / "data"
 
 RPC = "https://rpc.mevblocker.io"
@@ -19,7 +19,7 @@ POOL = "0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc"  # PF-149
 USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
 WETH = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
 SYNC = "0x1c411e9a96e071241c2f21f7726b17ae89e3cab4c78be50e062b03a9fffbbad1"  # PF-5
-SWAP = "0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822"  # PF-150
+SWAP = "0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822"  # PF-125
 MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11"  # PF-22
 
 
@@ -158,7 +158,7 @@ def chain_rows(first, last):
 
 
 def price_page(first, last):
-    """Get consecutive ETHUSDC one-second closes in micro-USDC per ETH (PF-19)."""
+    """Get consecutive ETHUSDC one-second closes in micro-USDC per ETH (PF-19, PF-84)."""
     url = (
         f"{BINANCE}?symbol=ETHUSDC&interval=1s&startTime={first * 1000}"
         f"&endTime={last * 1000 + 999}&limit=1000"

@@ -1,45 +1,55 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="400" height="460" viewBox="0 0 320 368"
+<svg xmlns="http://www.w3.org/2000/svg" width="410" height="414" viewBox="0 0 410 414"
      role="img" aria-labelledby="title desc" font-family="system-ui, sans-serif" font-size="14"
      color="#1e2c23" fill="currentColor">
-  <title id="title">Two measures of stale prices</title>
-  <desc id="desc">Each row uses the last completed one-second Binance candle at the indicated time. At the block timestamp, hypothetical fee-band profit after fees was 8.06% of actual fees. The before-fee give-away on actual swaps was 55.13%. The last row uses the close of the block's own second, observed one second later.</desc>
+  <title id="title">Swap give-away rose from 78.55% of actual fees at the parent to 102.07% at block time and 105.67% a second later</title>
+  <desc id="desc">Blocks 26527348–26527847. Each row uses the last completed one-second Binance candle. After-fee band profit and the before-fee give-away on actual swaps are shares of actual pool fees. At the parent timestamp, the shares were 0.61% and 78.55%. At the block timestamp, the shares were 6.98% and 102.07%. At the block timestamp + 1s, the shares were 9.33% and 105.67%.</desc>
   <style>
     @media (prefers-color-scheme: dark) { svg { color: #f0f1e6; } .paper { fill: #161d19; } }
     .profit { stroke: #307da2; stroke-width: 3; }
     .giveaway { stroke: #ae702d; stroke-width: 8; }
   </style>
-  <rect class="paper" width="320" height="368" fill="#f8f7f1"/>
-  <text x="16" y="26" font-size="19" font-weight="bold">Two measures of stale prices</text>
-  <text x="16" y="48">Uniswap V2 WETH/USDC vs. Binance close</text>
-  <text x="16" y="68">Blocks 26524348–26527347</text>
-  <path class="profit" d="M16 89h16"/><circle cx="32" cy="89" r="3.5" fill="#307da2"/>
-  <text x="42" y="94">Fee-band profit after fees</text>
-  <path class="giveaway" d="M16 109h19"/>
-  <text x="42" y="114">Actual swaps, before-fee give-away</text>
-  <text x="16" y="140" font-weight="bold">Last close by parent timestamp</text>
-  <path class="profit" d="M16 156H18.78"/>
-  <circle cx="18.78" cy="156" r="3.5" fill="#307da2"/>
-  <text x="26.78" y="161">1.21%</text>
-  <path class="giveaway" d="M16 175H106.99"/>
-  <text x="114.99" y="180">39.56%</text>
-  <text x="16" y="202" font-weight="bold">Last close by block timestamp</text>
-  <path class="profit" d="M16 218H34.54"/>
-  <circle cx="34.54" cy="218" r="3.5" fill="#307da2"/>
-  <text x="42.54" y="223">8.06%</text>
-  <path class="giveaway" d="M16 237H142.80"/>
-  <text x="150.80" y="242">55.13%</text>
-  <text x="16" y="264" font-weight="bold">Last close by block timestamp + 1s</text>
-  <path class="profit" d="M16 280H34.38"/>
-  <circle cx="34.38" cy="280" r="3.5" fill="#307da2"/>
-  <text x="42.38" y="285">7.99%</text>
-  <path class="giveaway" d="M16 299H143.95"/>
-  <text x="151.95" y="304">55.63%</text>
-  <path d="M16 318h230" stroke="currentColor"/>
-  <path d="M16 318v5" stroke="currentColor"/>
-  <text x="16" y="339" text-anchor="middle">0</text>
-  <path d="M131 318v5" stroke="currentColor"/>
-  <text x="131" y="339" text-anchor="middle">50</text>
-  <path d="M246 318v5" stroke="currentColor"/>
-  <text x="246" y="339" text-anchor="middle">100</text>
-  <text x="16" y="360">Share of actual pool fees (%)</text>
+  <rect class="paper" width="410" height="414" fill="#f8f7f1"/>
+  <text font-size="16" font-weight="bold">
+    <tspan x="16" y="26">Swap give-away rose from 78.55%</tspan>
+    <tspan x="16" y="46">of actual fees at the parent to 102.07%</tspan>
+    <tspan x="16" y="66">at block time and 105.67% a second later</tspan>
+  </text>
+  <text x="16" y="88">Uniswap V2 WETH/USDC vs. Binance close</text>
+  <text x="16" y="108">Blocks 26527348–26527847</text>
+  <path class="profit" d="M16 129h16"/><circle cx="32" cy="129" r="3.5" fill="#307da2"/>
+  <text x="42" y="134">Fee-band profit after fees</text>
+  <path class="giveaway" d="M16 149h19"/>
+  <text x="42" y="154">Actual swaps, before-fee give-away</text>
+  <text x="16" y="180" font-weight="bold">Last close by parent timestamp</text>
+  <path class="profit" d="M16 196H17.59"/>
+  <circle cx="17.59" cy="196" r="3.5" fill="#307da2"/>
+  <text x="25.59" y="201">0.61%</text>
+  <path class="giveaway" d="M16 215H220.23"/>
+  <text x="228.23" y="220">78.55%</text>
+  <text x="16" y="242" font-weight="bold">Last close by block timestamp</text>
+  <path class="profit" d="M16 258H34.15"/>
+  <circle cx="34.15" cy="258" r="3.5" fill="#307da2"/>
+  <text x="42.15" y="263">6.98%</text>
+  <path class="giveaway" d="M16 277H281.38"/>
+  <text x="289.38" y="282">102.07%</text>
+  <text x="16" y="304" font-weight="bold">Last close by block timestamp + 1s</text>
+  <path class="profit" d="M16 320H40.26"/>
+  <circle cx="40.26" cy="320" r="3.5" fill="#307da2"/>
+  <text x="48.26" y="325">9.33%</text>
+  <path class="giveaway" d="M16 339H290.74"/>
+  <text x="298.74" y="344">105.67%</text>
+  <path d="M16 358h325" stroke="currentColor"/>
+  <path d="M16 358v5" stroke="currentColor"/>
+  <text x="16" y="379" text-anchor="middle">0</text>
+  <path d="M81 358v5" stroke="currentColor"/>
+  <text x="81" y="379" text-anchor="middle">25</text>
+  <path d="M146 358v5" stroke="currentColor"/>
+  <text x="146" y="379" text-anchor="middle">50</text>
+  <path d="M211 358v5" stroke="currentColor"/>
+  <text x="211" y="379" text-anchor="middle">75</text>
+  <path d="M276 358v5" stroke="currentColor"/>
+  <text x="276" y="379" text-anchor="middle">100</text>
+  <path d="M341 358v5" stroke="currentColor"/>
+  <text x="341" y="379" text-anchor="middle">125</text>
+  <text x="16" y="403">Share of actual pool fees (%)</text>
 </svg>
