@@ -27,7 +27,7 @@ texts side by side, both books' best bids and asks, both purchase costs, and
 the hold times. This command replays the published window from its original cache.
 
 ```bash
-python3 compare.py data/20261130T100826297389Z --summary
+python3 compare.py data/20261130T120021602843Z --summary
 ```
 
 Each run gets a separate directory under `data/`, ignored by Git. Only a
@@ -52,11 +52,11 @@ of the listed markets still trade. Closed or missing pairs are reported.
    Polymarket outcome timestamps must also agree. These are off-chain reads.
 4. Prices two purchases for **100 shares on each venue**. **A** buys
    Polymarket Yes and Kalshi No. **B** buys Polymarket No and Kalshi Yes.
-   At the best asks it takes the quantity available on both venues, up to
-   100 units. It shows that quantity and the average cost after fees for
-   that size, provided it meets the order minimum. Separately, it walks
-   both books for 100 units. Each cost is in dollars per matched unit.
-   A missing ask or insufficient depth leaves that direction unpriced.
+   At the best asks it caps the smaller displayed size at 100 units, then
+   rounds down to Kalshi's contract increment (PF-248). If that quantity
+   meets the order minimum, it reports the size and its average cost after fees.
+   Separately, it walks both books for 100 units. Each cost is in dollars
+   per matched unit. The 100-unit quote requires enough depth on both venues.
 5. Uses integer millionths for prices, sizes and money. It charges each
    venue's taker fee on the prices paid. The model rounds the Polymarket
    fee down and applies Kalshi's direct-member balance rounding (PF-16, PF-99).
@@ -72,58 +72,67 @@ Protocol sources and check dates are in
 
 ## Observed on November 30, 2026 (UTC)
 
-All seven pairs were open in the metadata read from 10:08:14.294 to
-10:08:26.297. Gamma returned zero clarifications for the market IDs and
-their event IDs in separate reads from 10:08:26.306 to 10:08:27.763.
+All seven pairs were open in the metadata read from 12:00:08.565 to
+12:00:21.602. Gamma returned zero clarifications for the market IDs and
+their event IDs in separate reads from 12:00:21.611 to 12:00:25.174.
 
-The first book read ran from 10:08:27.763 to 10:08:29.040. All quotes
-below are dollars per share. A slash separates bid and ask. Every Polymarket
-book reported a five-share minimum. The last two columns include depth and
-fees for the full 100 units.
+The first book read ran from 12:00:25.174 to 12:00:26.548. A slash
+separates a venue's bid and ask in dollars per share or contract. Every
+Polymarket book reported a five-share minimum. The last two columns show
+dollars per matched unit when buying 100 on each venue, including depth and fees.
 
 | Question | Poly Yes | Poly No | Kalshi Yes | Kalshi No | A cost | B cost |
 |---|---:|---:|---:|---:|---:|---:|
-| Espanyol wins | .46/.47 | .53/.54 | .46/.47 | .53/.54 | 1.048101 | 1.039857 |
+| Espanyol wins | .46/.47 | .53/.54 | .46/.47 | .53/.54 | 1.039843 | 1.039857 |
 | Tampa Bay wins | .63/.64 | .36/.37 | .63/.64 | .36/.37 | 1.037837 | 1.037783 |
-| NYC high near 61°F | .62/.66 | .34/.38 | .14/.15 | .85/.86 | 1.5597976 | .6845172 |
-| Dallas high 60–61°F | .38/.41 | .59/.62 | .32/.33 | .67/.68 | 1.1126709 | .988606 |
+| NYC high near 61°F | .58/.64 | .36/.42 | .13/.14 | .86/.87 | 1.5402047 | .581047 |
+| Dallas high 60–61°F | .42/.47 | .53/.58 | .38/.40 | .60/.62 | 1.1310122 | 1.028594 |
 | Fed cuts 25 bp | .001/.002 | .998/.999 | —/.01 | .99/— | — | 1.0097029 |
 | Boston wins the NBA title | .08/.09 | .91/.92 | .07/.08 | .92/.93 | 1.028652 | 1.008832 |
 | Vance wins the presidency | .092/.093 | .907/.908 | .096/.098 | .902/.904 | 1.0072925 | 1.0163648 |
 
-**Movement over the window.** The five paired reads ran from 10:08:27.763
-to 10:10:34.581 UTC. Each took between 1.257 and 1.524 seconds. The Fed's
+**Movement over the window.** The five paired reads ran from 12:00:25.174
+to 12:02:32.414 UTC. Each took between 1.230 and 1.621 seconds. The Fed's
 Kalshi No had no ask on any read, so 13 of 14 directions could be priced
-each time. Of the 65 quotes for 100 units, nine cost less than $1 per unit.
-New York B accounted for five and Dallas B for four.
+each time. Five of the 65 quotes for 100 units cost less than $1 per unit.
+All five were New York B.
 
 | Question whose cost moved | A minimum–maximum | B minimum–maximum | B first → last |
 |---|---:|---:|---:|
-| NYC high | 1.5597976–1.5597976 | .5623328–.6845172 | .6845172 → .5708023 |
-| Dallas high | 1.1126709–1.1176794 | .988606–1.0044948 | .988606 → 1.0044948 |
+| NYC high | 1.5396864–1.5565789 | .581047–.6002562 | .581047 → .599114 |
+| Dallas high | 1.127039–1.1310122 | 1.02819–1.028594 | 1.028594 → 1.02819 |
 
-![Over five reads, New York B cost less than $1 per unit five times and Dallas B four times. Dallas B would pay zero if Love Field reported 60°F and Dallas/Fort Worth reported 62°F.](figures/weather-costs.svg)
+![On the first read, buying 100 matched units in direction B across both books cost $0.581047 per unit in NYC and $1.028594 in Dallas, including fees. Dallas B would pay zero if Love Field reported 60°F and Dallas/Fort Worth reported 62°F.](figures/weather-costs.svg)
 
 The priced directions for Espanyol, Tampa Bay, the Fed, Boston and Vance
 stayed at their first-read costs.
 
 **Capital held until resolution.** The table uses the end of the first read,
-10:08:29.040 UTC on November 30, as the purchase time. Polymarket's column
+12:00:26.548 UTC on November 30, as the purchase time. Polymarket's column
 assumes a prompt, undisputed proposal at the reference time in `pairs.json`
 and adds the challenge period (PF-101). For Kalshi it uses expected expiry
 plus the published settlement timer (PF-100). The later column is how long
 it would take to receive both payouts under those assumptions. Durations are
 rounded down to minutes.
 
-| Question | Polymarket | Kalshi | Later payout |
+| Question | Polymarket | Kalshi (expected expiry) | Later payout |
 |---|---:|---:|---:|
-| Espanyol | 12h 6m | 12h 51m | 12h 51m |
-| Tampa Bay | 18h 21m | 18h 7m | 18h 21m |
-| NYC high | 20h 51m | 1d 9h 56m | 1d 9h 56m |
-| Dallas high | 20h 6m | 1d 9h 56m | 1d 9h 56m |
-| December Fed | 9d 10h 51m | 9d 9h 1m | 9d 10h 51m |
-| Boston | 212d 19h 50m | 243d 3h 56m | 243d 3h 56m |
-| Vance | 708d 20h 50m | 783d 4h 56m | 783d 4h 56m |
+| Espanyol | 10h 14m | 10h 59m | 10h 59m |
+| Tampa Bay | 16h 29m | 16h 15m | 16h 29m |
+| NYC high | 18h 59m | 1d 8h 4m | 1d 8h 4m |
+| Dallas high | 18h 14m | 1d 8h 4m | 1d 8h 4m |
+| December Fed | 9d 8h 59m | 9d 7h 9m | 9d 8h 59m |
+| Boston | 212d 17h 58m | 243d 2h 4m | 243d 2h 4m |
+| Vance | 708d 18h 58m | 783d 3h 4m | 783d 3h 4m |
+
+Both Kalshi weather markets showed the same timing conflict (PF-100).
+The table uses their expected expiry of December 1 at 20:00 UTC (3 pm ET).
+Their written rule uses the first 7 or 8 am ET after the data release, or
+one week after November 30, whichever comes first. If the report qualifies
+the next morning and the result is determined then without dispute, the
+300-second timer gives a payout at 12:05 or 13:05 UTC on December 1.
+The corresponding holds are 1d 0h 4m or 1d 1h 4m for either city. The
+capture did not observe the report release or either payout.
 
 For Boston the reference is Polymarket's declaration deadline. An early
 elimination can release that leg sooner. For Vance the scenario uses a
@@ -133,31 +142,33 @@ expiry. Both venues have rules that can change those dates.
 ## Reading the result
 
 At the first read, Vance A cost $0.997 per unit before fees and $1.0072925
-after fees. In Dallas, the best asks of $0.62 and $0.33 had seven matched
-units. Those seven cost $6.77489 including fees, about $0.96784143 per unit.
-Buying 100 across price levels cost $98.86060. If Love Field reports 60°F and
-Dallas/Fort Worth reports 62°F, both legs pay zero and the full $98.86060
-is lost.
+after fees. For Dallas B, the $0.58 Polymarket ask and the $0.40 Kalshi
+ask summed to $0.98. Kalshi showed only one unit at that price, below
+Polymarket's five-share minimum for a matched purchase. Walking the books
+for 100 units gave $100.9014 before fees. Adding $0.2436 on Polymarket
+and $1.7144 on Kalshi brought the total to $102.8594. If Love Field
+reports 60°F and Dallas/Fort Worth reports 62°F, both legs pay zero and
+the full $102.8594 is lost.
 
-The earlier November 30 run (09:42:06.134–09:50:53.250 UTC) reported Dallas B
-below $1 on all 11 accepted reads for 100 units. Its first read showed ten
-units at best asks of $0.63 and $0.32. Applying the fee model to those ten
-gives $9.675710 in total, or $0.967571 per unit. The earlier raw books were
-unavailable for replay. In the new window, the 100-unit cost rose from
-$0.988606 to $1.0044948 per unit. The gap had closed by the last read.
+Earlier November 30 windows reported Dallas B below $1 per unit for a
+100-unit purchase on 11 of 11 reads (09:42:06.134–09:50:53.250 UTC) and
+four of five (10:08:27.763–10:10:34.581 UTC). Their raw books were
+unavailable for replay. In the 12:00–12:02 UTC window, Dallas B was
+above $1 on all five reads. The change was in the displayed markets.
+The size correction applies only to the best-ask quote.
 
-The following are the conditions someone calling each pair a hedge would
-have to accept. The full market descriptions and the date and time cutoffs
-print together on replay.
+When both venues give Yes the same payout, either direction pays $1 per
+matched unit. The examples below show where the rules agree or diverge.
+The full descriptions and deadlines print together on replay.
 
-| Pair | What would have to hold |
+| Pair | How the settlement rules compare |
 |---|---|
 | Espanyol | The league result must stand within both deadlines. A regulation draw loses for Espanyol on both. A kickoff after 3 pm but before 11:59 pm ET on Dec 2 can still count on Polymarket. Kalshi's 48-hour window has ended and it can pay fair value. [Kalshi soccer terms](https://assets.kalshi.com/contract_terms/SOCCERGAMEWIN.pdf) |
 | Tampa Bay | Both must have the ordinary NFL result, including overtime. A tie pays half on each. For a cancellation before kickoff, Polymarket splits in half. Kalshi uses fair value once 48 hours pass. [Kalshi football terms](https://assets.kalshi.com/contract_terms/FOOTBALLGAMEWIN.pdf) |
 | NYC high | This is a deliberately loose match. Polymarket takes LaGuardia at 60–61°F and Kalshi takes Central Park at 61–62°F. Even with 60°F at both places, B pays zero. Their missing-data rules also differ. [Kalshi temperature terms](https://assets.kalshi.com/contract_terms/GLOBALTEMPERATURE.pdf) |
 | Dallas high | Both say 60–61°F. Love Field's routine observations and The Weather Company's official `CLIDFW` value must land on the same side of the bracket. With missing data Polymarket can settle in its lowest bracket. Kalshi can assign a fair price. [Dallas/Fort Worth daily climate report](https://www.weather.gov/fwd/dfwclimo) |
 | December Fed | Both need the same scheduled meeting and rate increment. A 12.5 bp cut rounds up into Polymarket's 25 bp bracket. Kalshi asks for a 25 bp cut on Dec 9. It treats a cancelled meeting as a hold, while Polymarket can wait until the next meeting for a statement. [Kalshi Fed terms](https://assets.kalshi.com/contract_terms/FEDDECISION.pdf) |
-| Boston | The NBA must name one champion by June 30, 2027, 11:59 pm ET. A shared Boston/New York title gives Boston the full payout on Polymarket and half on Kalshi. A late title can count on Kalshi after Polymarket has resolved to Other. [Kalshi title terms](https://assets.kalshi.com/contract_terms/TITLE.pdf) |
+| Boston | A single champion by June 30, 2027, 11:59 pm ET gives the same Boston Yes payout on both venues. If two other teams share the title on time, both Boston Yes claims pay zero and either direction pays $1. If Boston and New York share it, Boston Yes pays $1 on Polymarket and $0.50 on Kalshi. A then pays $1.50 and B pays $0.50 (PF-249). A late title can count on Kalshi after Polymarket has resolved to Other. [Kalshi title terms](https://assets.kalshi.com/contract_terms/TITLE.pdf) |
 | Vance | The media call and the first non-acting inauguration must agree. Polymarket accepts AP, Fox and NBC together. Kalshi can accelerate with four of eight named outlets and no contrary call. If the candidate dies, Kalshi's contract allows a price-based or committee payout. [Kalshi presidential terms](https://assets.kalshi.com/contract_terms/PRESPERSON.pdf) |
 
 ## What this lesson cannot tell
@@ -186,15 +197,16 @@ Run the tests from the repository root.
 python3 -m unittest discover -s lessons/25-same-event-two-venues
 ```
 
-The tests cover rounded fees on a thin best ask, the same fee exponent
-written as `1` and `1.0`, a missing fee schedule followed by a valid pair,
-and a fill that leaves the other direction and later reads priced.
+The best-ask tests include a 5.1234-share ask, a matched quote for 5.12
+units, and a size that falls below the minimum after rounding. Other tests
+cover fees, partially priced reads, both Kalshi timing fields in replay,
+and the weather figure and its descriptions in both languages.
 
 With the original cache, this command in the lesson directory identifies
 the exact book responses and request windows used above.
 
 ```bash
-gzip -cd data/20261130T100826297389Z/sample-*.json.gz | sha256sum
+gzip -cd data/20261130T120021602843Z/sample-*.json.gz | sha256sum
 ```
 
-The SHA-256 is `7624ae79dd69e92398c05606d27b91044c1ec7944cd17d0a45c22c913b55b8f7`.
+The SHA-256 is `970c2fc80e7db668df79f4305af779595fa234f36df0dafdc7ec89b4bbb3b2b7`.

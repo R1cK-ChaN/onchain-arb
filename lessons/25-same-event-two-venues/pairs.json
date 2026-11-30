@@ -73,7 +73,7 @@
     "sources": "Polymarket uses the NBA or a consensus of credible reporting. Kalshi's title contract names the league and specified news sources and takes the first official final result.",
     "deadline": "Polymarket uses June 30, 2027 at 11:59 pm ET. Kalshi can wait for a postponed final for up to two years from the original scheduled date.",
     "exception": "Polymarket gives a shared title to the alphabetically first listed team and sends cancellation to Other. Kalshi splits a shared title among champions and a cancellation among eligible listed teams.",
-    "hedge": "Assume a single timely champion. If Boston and New York share the title, Boston wins in full on Polymarket and its Kalshi Yes pays half.",
+    "hedge": "A single timely champion gives the same Boston Yes payout on both venues. So does a timely shared title that excludes Boston: both Boston Yes legs pay zero. If Boston and New York share the title, Boston Yes pays in full on Polymarket and half on Kalshi.",
     "poly_reference": "2027-07-01T03:59:00Z",
     "reference_basis": "The championship declaration cutoff. An elimination or a declared winner can resolve earlier."
   },

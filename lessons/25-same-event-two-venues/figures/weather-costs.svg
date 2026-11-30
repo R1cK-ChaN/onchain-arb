@@ -1,28 +1,28 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="360" height="395" viewBox="0 0 360 395"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
-  <title id="title">Weather prices across venues</title>
-  <desc id="desc">First-read cost per matched unit for 100 units, including fees and depth. New York B cost less than $1 on all five reads. Dallas B rose above $1 on the last read. If the two Dallas stations report the highs shown, both contracts pay zero.</desc>
+  <title id="title">Weather cost per matched unit</title>
+  <desc id="desc">Buying 100 matched units in direction B on the first read cost $0.581047 per unit in NYC and $1.028594 in Dallas, including depth and fees. NYC stayed below $1 on all five reads and Dallas stayed above. If Love Field reports 60°F and Dallas/Fort Worth reports 62°F, both Dallas contracts pay zero.</desc>
   <style>
     :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
   </style>
-  <text x="12" y="27" font-size="20" font-weight="bold">Weather prices across venues</text>
-  <text x="12" y="50">2026-11-30 · 10:08:27.763–10:10:34.581 UTC</text>
+  <text x="12" y="27" font-size="20" font-weight="bold">Weather cost per matched unit</text>
+  <text x="12" y="50">2026-11-30 · 12:00:25.174–12:02:32.414 UTC</text>
   <text x="12" y="78">Polymarket No + Kalshi Yes (B)</text>
   <text x="12" y="98">Walking both books for 100 units, fees included</text>
   <text x="12" y="128" font-weight="bold">First-read cost ($ per matched unit)</text>
-  <path d="M340 148V239" fill="none" stroke="currentColor" stroke-dasharray="3 3"/>
+  <path d="M316 160v19 M316 207v27" fill="none" stroke="currentColor" stroke-dasharray="3 3"/>
   <text x="16" y="154">NYC high</text>
-  <text x="334" y="154" text-anchor="end">$0.6845172</text>
-  <rect x="16" y="162" width="222" height="11" fill="#168579"/>
+  <text x="334" y="154" text-anchor="end">$0.581047</text>
+  <rect x="16" y="162" width="174" height="11" fill="#168579"/>
   <text x="16" y="201">Dallas high</text>
-  <text x="334" y="201" text-anchor="end">$0.988606</text>
-  <rect x="16" y="209" width="320" height="11" fill="#168579"/>
-  <path d="M16 234v5 M16 234H340v5 M178 234v5" fill="none" stroke="currentColor"/>
+  <text x="334" y="201" text-anchor="end">$1.028594</text>
+  <rect x="16" y="209" width="309" height="11" fill="#168579"/>
+  <path d="M16 234H346 M16 234v5 M166 234v5 M316 234v5" fill="none" stroke="currentColor"/>
   <text x="16" y="256" text-anchor="middle">$0</text>
-  <text x="178" y="256" text-anchor="middle">$0.50</text>
-  <text x="340" y="256" text-anchor="middle">$1</text>
+  <text x="166" y="256" text-anchor="middle">$0.50</text>
+  <text x="316" y="256" text-anchor="middle">$1</text>
   <text x="12" y="282">NYC cost less than $1 on all five reads.</text>
-  <text x="12" y="303">Dallas did so on four and ended at $1.0044948.</text>
+  <text x="12" y="303">Dallas was above $1 on all five reads.</text>
   <text x="12" y="336" font-weight="bold">Dallas scenario · both venues ask for 60–61°F</text>
   <text x="12" y="360">If Love Field reports 60°F</text>
   <text x="348" y="360" text-anchor="end">Polymarket No pays $0</text>

@@ -16,6 +16,7 @@ from pathlib import Path
 from capture import ROOT, poly_open, token_ids
 
 UNIT = 1_000_000
+KALSHI_SIZE_STEP = UNIT // 100
 CONTRACTS = 100
 ROUTES = ("A (P Yes + K No)", "B (P No + K Yes)")
 
@@ -198,8 +199,9 @@ def top_only(poly, kalshi, rate, multiplier):
         return "-"
     poly_price, poly_size = poly.asks[0]
     kalshi_price, kalshi_size = kalshi.asks[0]
-    size = min(CONTRACTS * UNIT, poly_size, kalshi_size)
-    if size < max(poly.minimum, kalshi.minimum):
+    available = min(CONTRACTS * UNIT, poly_size, kalshi_size)
+    size = available - available % KALSHI_SIZE_STEP
+    if size == 0 or size < max(poly.minimum, kalshi.minimum):
         return "-"
     p_gross, p_fee, _ = fill_cost(poly_price, size, rate, "P")
     k_gross, k_fee, _ = fill_cost(kalshi_price, size, multiplier, "K")
@@ -252,7 +254,7 @@ def print_rules(pair, poly, kalshi, event, series, clarifications):
     ]))
     kalshi_text = "\n\n".join(filter(None, [
         kalshi["title"], kalshi["rules_primary"], kalshi.get("rules_secondary"),
-        kalshi.get("early_close_condition"), series["contract_terms_url"],
+        series["contract_terms_url"],
     ]))
     columns("POLYMARKET", "KALSHI")
     columns(poly_text, kalshi_text)
@@ -283,8 +285,9 @@ def print_lock(pair, poly, kalshi, as_of):
         return
     timer = kalshi["settlement_timer_seconds"]
     payout = stamp(expected) + timedelta(seconds=timer)
-    print(f"K expected expiry {expected} + {timer}s ({duration(as_of, payout)}). "
-          f"In this scenario the later payout is {duration(as_of, max(redeem, payout))} from {as_of.isoformat()}.")
+    print(f"K expected_expiration_time {expected} + {timer}s ({duration(as_of, payout)}). "
+          f"If determined at that time, the later payout is {duration(as_of, max(redeem, payout))} "
+          f"from {as_of.isoformat()}.")
 
 
 def assess(sample, ids, kalshi, rate, multiplier):
@@ -330,6 +333,8 @@ def report_pair(pair, metadata, samples, summary):
         return
     if not summary:
         print_rules(pair, poly, kalshi, event, series, metadata.get("clarifications", {}))
+    if kalshi.get("early_close_condition"):
+        print(f"K market timing rule: {kalshi['early_close_condition']}")
     if not (poly_open(poly) and kalshi["status"] == "active"):
         print("Inactive at metadata read.")
         return

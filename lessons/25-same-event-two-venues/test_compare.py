@@ -117,6 +117,18 @@ class OrdersTest(unittest.TestCase):
                 kalshi = compare.Book(None, [(320_000, available * compare.UNIT)])
                 self.assertEqual(compare.top_only(poly, kalshi, 10_000, compare.UNIT), expected)
 
+    def test_best_ask_size_obeys_contract_precision_even_with_exact_cash(self):
+        poly = compare.Book(None, [(480_000, 5_123_400)], 5_000_000)
+        kalshi = compare.Book(None, [(500_000, 100_000_000)])
+        self.assertEqual(compare.top_only(poly, kalshi, 0, 0), "0.98 (5.12 units at the top)")
+
+    def test_rounded_best_ask_size_must_be_positive_and_meet_the_minimum(self):
+        kalshi = compare.Book(None, [(500_000, 100_000_000)])
+        for available, minimum in ((5_123_400, 5_121_000), (9_000, 0)):
+            with self.subTest(available=available):
+                poly = compare.Book(None, [(500_000, available)], minimum)
+                self.assertEqual(compare.top_only(poly, kalshi, 0, 0), "-")
+
     def test_insufficient_depth_or_minimum_prevents_a_full_sweep(self):
         book = compare.Book(None, [(500_000, 99_990_000)])
         self.assertIsNone(compare.buy(compare.Book(None, []), 0, "K"))
@@ -228,16 +240,17 @@ class ReplayTest(unittest.TestCase):
         self.assertIsNone(first)
         self.assertEqual(second.cost, 110_000_000)
 
-    def test_unpriceable_top_fill_keeps_the_same_direction_depth_quote(self):
+    def test_smaller_matched_top_fill_keeps_the_same_direction_depth_quote(self):
         books = sample()
         books["poly"]["data"][1]["asks"] = [
             {"price": ".5", "size": "5.1234"}, {"price": ".6", "size": "100"},
         ]
         kalshi_book = books["kalshi"]["data"]["orderbooks"][0]["orderbook_fp"]
         kalshi_book["yes_dollars"] = [[".649", "100"]]
-        # K No costs .351 x 5.1234 at the top, but exactly $35.10 for 100.
+        # At 5.12 units the gross legs are $2.56000 and $1.79712.
+        # Kalshi aligns its debit to $1.7972 even with zero trading fees.
         quotes, (first, second) = compare.assess(books, self.ids, self.kalshi, 0, 0)
-        self.assertNotRegex(quotes, r"Best asks only[^\n]*?\bA [0-9]")
+        self.assertIn("A 0.85101562 (5.12 units at the top)", quotes)
         self.assertEqual(first.cost, 94_587_660)
         self.assertEqual(second.cost, 110_000_000)
 
@@ -297,6 +310,21 @@ class ReplayTest(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as output:
             compare.print_lock(pair, {"customLiveness": 900}, self.kalshi, compare.stamp(AS_OF))
         self.assertIn("later payout is 2d 0h 15m", output.getvalue())
+
+    def test_weather_hold_shows_release_condition_and_field_estimate(self):
+        meta = metadata()
+        kalshi = meta["events"]["GAME-26"]["data"]["markets"][0]
+        condition = ("Expiry is at the first 7 or 8 am ET after the data release, "
+                     "or one week after November 30, whichever is sooner.")
+        kalshi.update(early_close_condition=condition, expected_expiration_time="2026-12-01T20:00:00Z")
+        books = sample()
+        for venue in ("poly", "kalshi"):
+            books[venue]["start"] = books[venue]["end"] = "2026-11-30T10:08:29.040Z"
+        for summary in (True, False):
+            with self.subTest(summary=summary):
+                text = replay(meta, [books], summary=summary)
+                self.assertIn(condition, text)
+                self.assertIn("2026-12-01T20:00:00Z + 300s (1d 9h 56m)", text)
 
     def test_event_note_does_not_attach_a_sibling_markets_rule(self):
         meta = metadata()
