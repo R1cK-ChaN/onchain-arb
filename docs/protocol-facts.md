@@ -897,6 +897,8 @@ should return an error if that hash is outside its canonical chain at the
 time of the call.
 
 - **Source:** [EIP-1898](https://eips.ethereum.org/EIPS/eip-1898#specification).
+- **Checked:** 2026-11-30
+
 ## Ethereum mainnet
 
 ### PF-187
@@ -1489,6 +1491,8 @@ getters returned 18 and 6 respectively.
   [WETH9 predeploy](https://specs.optimism.io/protocol/predeploys.html#weth9),
   [WETH9 implementation](https://github.com/ethereum-optimism/optimism/blob/2b1c99b39744579cc226077d356ae9e5f162db4a/packages/contracts-bedrock/src/vendor/WETH9.sol#L18-L52),
   [Circle's Base USDC address](https://developers.circle.com/stablecoins/usdc-contract-addresses#mainnet).
+- **Checked:** 2026-11-30
+
 ### PF-188
 
 On Base, Uniswap lists WETH at `0x4200000000000000000000000000000000000006`

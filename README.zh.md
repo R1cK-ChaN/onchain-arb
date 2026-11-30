@@ -42,6 +42,7 @@
 | 28 | [一次往返的 gas 花在哪里](lessons/28-gas-of-a-round-trip/) | Python 3, Foundry | 可运行 |
 | 29 | [Curve StableSwap 对比 Uniswap V2](lessons/29-stableswap-against-v2/) | Python 3, Foundry | 可运行 |
 | 30 | [Base 上已成交的原子套利普查](lessons/30-arbitrage-census-on-base/) | Python 3 | 可运行 |
+| 31 | [跨链的价差](lessons/31-gaps-across-chains/) | Python 3 | 可运行 |
 
 各课用到的协议事实见 [docs/protocol-facts.md](docs/protocol-facts.md)。术语见[术语表](docs/glossary.zh.md)，[docs/literature.zh.md](docs/literature.zh.md) 综述了研究文献如何测量同样的对象。
 
