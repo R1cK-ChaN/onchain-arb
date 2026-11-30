@@ -91,6 +91,8 @@ matched cycles.
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `0xecd4ccce64c13499895a61cf9f16bcf3280167cd` | 16 | 9 | 56.25% | 7 | 0 | 0 | 250,720 | 5,678,550,541,109 |
 
+![In Base blocks 64,190,308–64,190,607, one of 21 screened targets had a matched cycle. Its 16 calls comprised 9 fills and 7 silent successes, with 0 reverts and 0 other logged successes.](figures/call-outcomes.svg)
+
 In the 300 blocks, silent calls at this target used 250,720 gas. Reverts
 across all targets used 58,824,094 gas, or 5.567% of the total. By
 transaction count the reverted share was 929/6,448 (14.408%) across the
@@ -169,3 +171,5 @@ the second command replays the default window using only the cached inputs.
 python3 -m unittest discover -s lessons/17-probes-on-base
 python3 lessons/17-probes-on-base/probes.py --offline
 ```
+
+Regenerate the figure with `python3 lessons/17-probes-on-base/figures.py`.

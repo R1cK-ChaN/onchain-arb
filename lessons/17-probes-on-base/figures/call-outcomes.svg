@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="275" viewBox="0 0 320 220"
+     role="img" aria-labelledby="title desc" font-family="system-ui, sans-serif" font-size="14"
+     color="#1e2c23" fill="currentColor">
+  <title id="title">Calls at the sole cycle target</title>
+  <desc id="desc">Of the 16 calls to the only qualifying contract, 9 matched a round trip and 7 succeeded without logs.</desc>
+  <style>
+    @media (prefers-color-scheme: dark) { svg { color: #f0f1e6; } .paper { fill: #161d19; } }
+  </style>
+  <rect class="paper" width="320" height="220" fill="#f8f7f1"/>
+  <text x="16" y="26" font-size="19" font-weight="bold">Calls at the sole cycle target</text>
+  <text x="16" y="48">Base blocks 64,190,308–64,190,607</text>
+  <text x="16" y="69">1 of 21 screened targets qualified</text>
+  <g text-anchor="middle">
+    <text x="97" y="98">9 matched fills</text>
+    <text x="241" y="98">7 silent calls</text>
+  </g>
+  <rect x="16" y="106" width="162" height="16" fill="#307da2"/>
+  <rect x="178" y="106" width="126" height="16" fill="#ae702d"/>
+  <path d="M178 106v16" stroke="currentColor"/>
+  <path d="M16 132h288 M16 132v5 M178 132v5 M304 132v5" stroke="currentColor"/>
+  <g text-anchor="middle">
+    <text x="16" y="153">0</text>
+    <text x="178" y="153">9</text>
+    <text x="304" y="153">16</text>
+    <text x="160" y="174">Attempts at this target (calls)</text>
+  </g>
+  <text x="16" y="195">Fill rate 56.25%</text>
+  <text x="16" y="214">0 reverts and 0 other logged successes</text>
+</svg>

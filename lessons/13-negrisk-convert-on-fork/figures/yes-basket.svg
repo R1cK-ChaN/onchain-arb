@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="405" viewBox="0 0 320 324"
+     role="img" aria-labelledby="title desc" font-family="system-ui, sans-serif" font-size="14"
+     color="#1e2c23" fill="currentColor">
+  <title id="title">Two routes to five YES shares</title>
+  <desc id="desc">Both runs ended with one YES share per outcome. Converting one NO supplied four YES shares and returned no pUSD. Converting two NOs supplied three YES shares and returned one pUSD.</desc>
+  <style>
+    @media (prefers-color-scheme: dark) { svg { color: #f0f1e6; } .paper { fill: #161d19; } }
+  </style>
+  <defs>
+    <rect id="split" x="-6" y="-6" width="12" height="12" fill="#307da2"/>
+    <circle id="conversion" r="6" fill="none" stroke="#ae702d" stroke-width="3"/>
+  </defs>
+  <rect class="paper" width="320" height="324" fill="#f8f7f1"/>
+  <text x="16" y="26" font-size="19" font-weight="bold">Two routes to five YES shares</text>
+  <text x="16" y="48">Polygon fork at block 98215913</text>
+  <text x="16" y="72">Each mark is 1 YES share.</text>
+  <use href="#split" x="22" y="91"/><text x="36" y="96">Kept from split</text>
+  <use href="#conversion" x="161" y="91"/><text x="175" y="96">From conversion</text>
+  <text x="242" y="116" text-anchor="middle">NO shares converted</text>
+  <text x="16" y="134" font-weight="bold">Fed decision (bps)</text>
+  <path d="M16 141H304 M16 269H304" stroke="currentColor"/>
+  <text x="16" y="163">Cut ≥50</text>
+  <text x="16" y="187">Cut 25</text>
+  <text x="16" y="211">No change</text>
+  <text x="16" y="235">Rise 25</text>
+  <text x="16" y="259">Rise ≥50</text>
+  <text x="206" y="134" text-anchor="middle">1</text>
+  <use href="#split" x="206" y="158"/>
+  <use href="#conversion" x="206" y="182"/>
+  <use href="#conversion" x="206" y="206"/>
+  <use href="#conversion" x="206" y="230"/>
+  <use href="#conversion" x="206" y="254"/>
+  <text x="206" y="289" text-anchor="middle">1</text>
+  <text x="206" y="313" text-anchor="middle">0</text>
+  <text x="278" y="134" text-anchor="middle">2</text>
+  <use href="#split" x="278" y="158"/>
+  <use href="#split" x="278" y="182"/>
+  <use href="#conversion" x="278" y="206"/>
+  <use href="#conversion" x="278" y="230"/>
+  <use href="#conversion" x="278" y="254"/>
+  <text x="278" y="289" text-anchor="middle">2</text>
+  <text x="278" y="313" text-anchor="middle">1</text>
+  <text x="16" y="289">pUSD split</text>
+  <text x="16" y="313">pUSD returned</text>
+</svg>

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="460" viewBox="0 0 320 368"
+     role="img" aria-labelledby="title desc" font-family="system-ui, sans-serif" font-size="14"
+     color="#1e2c23" fill="currentColor">
+  <title id="title">Two measures of stale prices</title>
+  <desc id="desc">At block time, hypothetical fee-band profit after fees was 20.56% of actual fees. The before-fee give-away on actual swaps was 93.13%.</desc>
+  <style>
+    @media (prefers-color-scheme: dark) { svg { color: #f0f1e6; } .paper { fill: #161d19; } }
+    .profit { stroke: #307da2; stroke-width: 3; }
+    .giveaway { stroke: #ae702d; stroke-width: 8; }
+  </style>
+  <rect class="paper" width="320" height="368" fill="#f8f7f1"/>
+  <text x="16" y="26" font-size="19" font-weight="bold">Two measures of stale prices</text>
+  <text x="16" y="48">Uniswap V2 WETH/USDC vs. Binance close</text>
+  <text x="16" y="68">Blocks 26490414–26499413</text>
+  <path class="profit" d="M16 89h16"/><circle cx="32" cy="89" r="3.5" fill="#307da2"/>
+  <text x="42" y="94">Fee-band profit after fees</text>
+  <path class="giveaway" d="M16 109h19"/>
+  <text x="42" y="114">Actual swaps, before-fee give-away</text>
+  <text x="16" y="140" font-weight="bold">Parent block's second</text>
+  <path class="profit" d="M16 156H21.70"/>
+  <circle cx="21.70" cy="156" r="3.5" fill="#307da2"/>
+  <text x="29.70" y="161">2.48%</text>
+  <path class="giveaway" d="M16 175H138.47"/>
+  <text x="146.47" y="180">53.25%</text>
+  <text x="16" y="202" font-weight="bold">Block's second</text>
+  <path class="profit" d="M16 218H63.29"/>
+  <circle cx="63.29" cy="218" r="3.5" fill="#307da2"/>
+  <text x="71.29" y="223">20.56%</text>
+  <path class="giveaway" d="M16 237H230.20"/>
+  <text x="238.20" y="242">93.13%</text>
+  <text x="16" y="264" font-weight="bold">One second later</text>
+  <path class="profit" d="M16 280H68.16"/>
+  <circle cx="68.16" cy="280" r="3.5" fill="#307da2"/>
+  <text x="76.16" y="285">22.68%</text>
+  <path class="giveaway" d="M16 299H235.14"/>
+  <text x="243.14" y="304">95.28%</text>
+  <path d="M16 318h230" stroke="currentColor"/>
+  <path d="M16 318v5" stroke="currentColor"/>
+  <text x="16" y="339" text-anchor="middle">0</text>
+  <path d="M131 318v5" stroke="currentColor"/>
+  <text x="131" y="339" text-anchor="middle">50</text>
+  <path d="M246 318v5" stroke="currentColor"/>
+  <text x="246" y="339" text-anchor="middle">100</text>
+  <text x="16" y="360">Share of actual pool fees (%)</text>
+</svg>

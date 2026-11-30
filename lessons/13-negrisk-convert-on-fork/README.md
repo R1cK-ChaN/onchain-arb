@@ -74,6 +74,8 @@ exactly 25 basis points. The other three were no change, a 25-basis-point
 increase and an increase of at least 50 basis points. Every final YES
 balance was exactly 1,000,000 base units in both runs.
 
+![At Polygon block 98215913, both fork runs ended with one YES share on each of the five outcomes. Converting one NO returned 0 pUSD, and converting two NOs returned 1 pUSD.](figures/yes-basket.svg)
+
 | Gas at block 98215913 | One NO converted | Two NOs converted |
 |---|---:|---:|
 | Split calls | 412,597 | 727,390 |
@@ -116,3 +118,5 @@ python3 -m unittest discover
 ~/.foundry/bin/forge fmt --check
 ~/.foundry/bin/forge build --offline
 ```
+
+Regenerate the figure in the lesson directory with `python3 figures.py`.

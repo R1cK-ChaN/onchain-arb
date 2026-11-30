@@ -68,6 +68,8 @@ actual fees. Beside each block count is its share of the 9,000 blocks.
 | Block's second | **4,393.90** | **903.55 (20.56%)** | **508 (5.64%)** | **4,092.19 (93.13%)** | **+301.72** |
 | One second later | 4,393.82 | 996.62 (22.68%) | 540 (6.00%) | 4,186.47 (95.28%) | +207.35 |
 
+![At the block-time Binance close in blocks 26490414–26499413, after-fee profit from trading to the fee-band edge was 20.56% of actual fees. The before-fee give-away on recorded swaps was 93.13% of fees.](figures/fee-measures.svg)
+
 Lesson 6 used the first `Sync` in the window as its starting reserves.
 Replaying that convention drops one swap, leaving 883. Its block-time fee,
 give-away and net agree with the full-window row to the cent. In the
@@ -133,3 +135,5 @@ python3 lessons/12-lvr-by-the-book/lvr.py --offline
 
 The tests use synthetic inputs. The second command replays the pinned
 observation after its inputs have been cached.
+
+Regenerate the figure with `python3 lessons/12-lvr-by-the-book/figures.py`.
