@@ -1,93 +1,103 @@
 # Lesson 2: the gap over time, and who closes it
 
-Lesson 1 looked at one block. This lesson replays about 30 hours of both
-pools and asks three questions: how far apart do the two prices usually sit,
-how often is a round trip profitable, and which transaction ends each of
-those moments.
+Lesson 1 looked at one block. This lesson follows the USDC price of WETH on
+Uniswap V2 and SushiSwap through a window of blocks. How far apart are the
+prices at block end? When does a round trip have a positive gross profit?
+Which transaction changes the reserves again and ends it?
 
 ## Run it
 
 ```bash
 python3 lessons/02-gap-over-time/replay.py
+python3 lessons/02-gap-over-time/replay.py --to-block 26527410
 ```
 
-```bash
-python3 lessons/02-gap-over-time/replay.py --to-block 26499263
-```
-
-The second form pins the window, so the output can be compared with the
-numbers below while the endpoint still serves those blocks.
+The first command ends at the latest finalized block. The second reproduces
+the window below. The script caches pinned reads under `data/rpc/` and
+backs off on HTTP 429. On 2026-11-30, free PublicNode served the logs,
+headers and receipts for this window. It returned HTTP 403 for the parent
+block's reserves, which free dRPC served. These are the default endpoints.
+Set `RPC_URL` to use another endpoint for all reads, or `STATE_RPC_URL` to
+override just the parent state. An uncached run needs endpoints that still
+serve the chosen blocks.
 
 ## What it does
 
-1. Pulls every `Sync` event of both pools over the window (PF-5). Each event
-   carries the reserves after a change, so the two reserve series can be
-   rebuilt without reading historical state.
-2. Sorts the events by block and log index, which is the order they happened
-   on-chain, and walks them once, keeping the latest reserves of each pool.
-3. After every event it computes the gap and, with the integer swap formula
-   (PF-4), the best round trip between the pools.
-4. An **excursion** starts at the event that makes a round trip profitable
-   before gas and ends at the event that makes it unprofitable again. For
-   each one it reads the opening and closing transactions: sender, target,
-   gas, fee, and the priority fee per gas (PF-6).
-5. It compares the profit with what a separate two-swap transaction would
-   cost at that block's base fee. The gas amount is an assumption
-   (`--gas-units`, default 200,000).
+1. Reads both pairs' reserves at the parent of the first block in one
+   Multicall3 request (PF-3, PF-22). Fetches both pools' `Sync` events
+   together, then applies them in block and log order (PF-5).
+2. Measures the SushiSwap price relative to Uniswap V2. Each block end
+   counts once, including blocks without a log. The percentiles use the
+   absolute gap. The fee-band test uses the exact signed ratio (PF-133).
+3. After each change, tries a USDC → WETH → USDC round trip in the cheaper
+   direction. It rounds down at each swap (PF-4). The curve without rounding
+   bounds the profit from above, so the search can stop once larger or
+   smaller inputs cannot beat the best integer profit found.
+4. An **excursion** lasts while that profit is positive before gas. The
+   replay records the widest gap separately from the most profitable state.
+   It marks a stretch already open at the start or still open at the end.
+5. Reads the opening and closing receipts (PF-6). Each fee is converted to
+   USDC at the Uniswap V2 reserves just after the corresponding event. For
+   the hypothetical trade it uses the profit peak's reserves and block base
+   fee. Gas use is an assumption (`--gas-units`, default 200,000).
 
-## Endpoint limits observed on 2026-11-26
+[Protocol facts and sources](../../docs/protocol-facts.md)
 
-These describe the default public endpoint, not Ethereum.
+## Observed on blocks 26518411..26527410 (30.1 hours)
 
-- It answers `eth_getLogs` only for about the latest 10,000 blocks. Older
-  ranges return "Archive requests require a personal token". The window is
-  therefore at most about 33 hours.
-- It refuses some valid requests with the same message. The script retries.
+The parent was block 26518410. The first and last block timestamps were
+108,288 seconds apart.
 
-## Observed on blocks 26490264..26499263 (30.1 hours)
-
-| | |
+| Measurement | Result |
 |---|---|
-| Reserve changes | Uniswap V2 901, SushiSwap 257 |
-| Transactions | 1,122, of which 11 change both pools |
-| Gap at the end of a block | median 4.1 bps, 90% 14.4, 99% 27.5, max 77.7 |
-| Blocks ending outside the 60.3 bps fee band | 1 of 8,751 |
-| Excursions | 6 |
-| Largest gross profit in an excursion | 0.4576 USDC, at an input of 222.66 USDC |
-| Sum of gross profit over all six | 0.62 USDC |
+| Reserve changes | 828 Uniswap V2 + 161 SushiSwap = 989 |
+| Distinct transactions with a reserve change | 943, including 11 that changed both pools |
+| Absolute price gap at block end | Median 2.6 bps, 90th percentile 11.1, 99th 39.9, maximum 80.8 |
+| Block ends outside the signed fee band | 3 of 9,000 (0.03%) |
+| Blocks ending outside, with signed gap | 26521182 (−80.8 bps), 26526963 (+61.9 bps), 26526978 (+73.3 bps) |
 
-![Across blocks 26490264–26499263, the median closing gap was 4.1 bps. Only one of 8,751 blocks ended beyond 60.3 bps, at 77.7 bps. Five of six excursions closed in their opening block.](figures/block-end-gaps.svg)
+![Across blocks 26518411–26527410, 3 of 9,000 block ends (0.03%) were outside the fee band. The median absolute gap was 2.6 bps and the maximum was 80.8 bps.](figures/block-end-gaps.svg)
 
-- Five of the six excursions opened and closed inside one block. Three of
-  those were opened and closed by the same sender, in two transactions next
-  to each other, each using more than 6 million gas and emitting over 200
-  logs, with a priority fee of zero.
-- One excursion lasted into the next block. A 116,856-gas transaction at
-  position 288 closed it.
-- No closing transaction changed both pools.
+Each row is one excursion. The indices identify included transactions
+within the named blocks. The last column prices 200,000 gas at the profit peak.
+
+| Opening block / tx index | Closing block / tx index | Peak gross profit (USDC) | Assumed base-fee cost (USDC) |
+|---|---|---:|---:|
+| 26519687 / 165 | 26519687 / 167 | 1.084872 | 0.012541 |
+| 26520278 / 10 | 26520278 / 41 | 2.881130 | 0.037827 |
+| 26521182 / 149 | 26521183 / 2 | 0.117575 | 0.016951 |
+| 26521185 / 0 | 26521185 / 1 | 0.370305 | 0.019026 |
+| 26526963 / 2 | 26526964 / 288 | 4.620496 | 0.068939 |
+| 26526978 / 1 | 26526979 / 231 | 0.337501 | 0.065844 |
+
+The six hypothetical peaks sum to 9.411879 USDC before gas. The largest
+used 699.107512 USDC at block 26526963, transaction 2. The gap there
+was +193.7 bps. By the end of that block it was +61.9 bps.
 
 ## Reading the result
 
-- **An excursion inside one block is not an opportunity for anyone else.**
-  A transaction can only be placed between two others by whoever orders the
-  block. Only the state at the end of a block is there for the next block's
-  transactions to act on, and that state was outside the fee band once.
-- **These two pools are not kept in line by trading one against the other.**
-  The transactions that end the excursions change one of the two pools as
-  part of something much larger. What they are aligning the pool to is not
-  visible in this data.
-- **Depth limits the money.** The SushiSwap pool holds about 110,000 USDC. A
-  100 bps gap, the widest seen, was worth less than half a USDC.
-- **Zero priority fee does not mean nothing was paid for the position**
-  (PF-6). Whether those senders paid the block builder another way cannot be
-  read from receipts.
+- Three excursions closed in their opening block. Two had the same sender
+  at both ends. At 26521185 the transactions were adjacent. At 26519687 one
+  transaction came between them. At 26520278, with different senders, 30
+  came between them. These counts describe the order the block included.
+  States between logs of a single transaction offer no separate transaction
+  slot (PF-134).
+- Each of the six closing transactions changed one tracked pool. Across the
+  whole window, 11 transactions changed both. The receipts show which pool
+  moved and the fee the transaction paid. They do not identify a target price.
+- The earlier window, 26490264..26499263, also had six excursions. Replaying
+  all 9,000 block ends there gives a 90th percentile of 14.0 bps. The earlier
+  14.4 bps omitted the first 249 block ends. Only one block ended outside
+  the band in that window, and five excursions closed in their opening
+  block. In the new window three reached the next block, and the largest
+  gross profit rose from 0.457614 to 4.620496 USDC.
 
 ## What this lesson cannot tell
 
-- A window of 30 hours is one sample. A volatile day could look different.
-- It measures the gap between two specific pools. It says nothing about
-  either pool against deeper venues, which is where the closing transactions
-  appear to be looking.
+These two windows describe two pools. The replay does not establish what
+generally keeps their prices close or which senders could have obtained a
+particular position. It does not execute the hypothetical trades, measure
+their gas use or observe private builder payments (PF-6).
 
 ## Offline checks
 

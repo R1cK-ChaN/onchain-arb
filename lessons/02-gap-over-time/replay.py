@@ -9,19 +9,25 @@ a recent window, rebuilds both reserve series in on-chain order, and reports
   was profitable before gas, with the transaction that opened it and the
   transaction that closed it.
 
-Read-only: `eth_getLogs`, `eth_getTransactionReceipt`, `eth_getBlockByNumber`.
+Read-only: `eth_call`, `eth_getLogs`, `eth_getTransactionReceipt`, `eth_getBlockByNumber`.
 Protocol facts are cited by id from docs/protocol-facts.md.
 """
 
 import argparse
+import hashlib
 import json
 import math
 import os
 import time
 import urllib.error
 import urllib.request
+from fractions import Fraction
+from itertools import chain
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 DEFAULT_RPC_URL = "https://ethereum-rpc.publicnode.com"
+DEFAULT_STATE_RPC_URL = "https://eth.drpc.org"
 
 # PF-2, PF-3: the USDC/WETH pair of each factory. token0 is USDC in both.
 POOLS = {
@@ -37,25 +43,38 @@ SYNC_TOPIC = "0x1c411e9a96e071241c2f21f7726b17ae89e3cab4c78be50e062b03a9fffbbad1
 FEE_NUM = 997
 FEE_DEN = 1000
 
+# PF-133: signed SushiSwap price difference relative to Uniswap V2.
+LOWER_BPS = 10_000 * (Fraction(FEE_NUM**2, FEE_DEN**2) - 1)
+UPPER_BPS = 10_000 * (Fraction(FEE_DEN**2, FEE_NUM**2) - 1)
+
 USDC_DECIMALS = 6
 
 
 class Rpc:
-    def __init__(self, url):
+    def __init__(self, url, cache_dir=Path(__file__).resolve().with_name("data") / "rpc"):
         self.url = url
-        self.next_id = 1
+        self.cache_dir = cache_dir
 
     def call(self, method, params):
+        # The collector only asks for numeric blocks and transaction hashes,
+        # apart from the head lookup. A moving head always needs a fresh read.
+        pinned = method in {"eth_getLogs", "eth_call", "eth_getTransactionReceipt"} or (
+            method == "eth_getBlockByNumber" and params[0].startswith("0x")
+        )
+        if pinned:
+            key = json.dumps([self.url, method, params], sort_keys=True).encode()
+            path = self.cache_dir / f"{method}-{hashlib.sha256(key).hexdigest()}.json"
+            if path.is_file():
+                return json.loads(path.read_bytes())
+
         body = json.dumps(
-            {"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params}
+            {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
         ).encode()
-        self.next_id += 1
         request = urllib.request.Request(
             self.url,
             data=body,
             headers={"Content-Type": "application/json", "User-Agent": "onchain-arb-lesson"},
         )
-        # The public endpoint refuses some requests at random; a retry usually works.
         for attempt in range(4):
             try:
                 with urllib.request.urlopen(request, timeout=30) as response:
@@ -63,12 +82,22 @@ class Rpc:
                 break
             except urllib.error.HTTPError as error:
                 detail = error.read()[:300].decode(errors="replace")
-                if attempt == 3:
+                if attempt == 3 or (error.code != 429 and error.code < 500):
                     raise RuntimeError(f"{method} failed: HTTP {error.code} {detail}") from None
-                time.sleep(1 + attempt)
+                pause = 5 * 2**attempt
+                retry_after = error.headers.get("Retry-After", "")
+                if retry_after.isdecimal():
+                    pause = max(pause, int(retry_after))
+                time.sleep(pause)
         if "error" in reply:
             raise RuntimeError(f"{method} failed: {reply['error']}")
-        return reply["result"]
+        result = reply["result"]
+        if pinned and result is not None:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(dir=self.cache_dir, mode="w", delete=False) as tmp:
+                json.dump(result, tmp)
+            Path(tmp.name).replace(path)
+        return result
 
 
 def amount_out(amount_in, reserve_in, reserve_out):
@@ -80,25 +109,47 @@ def amount_out(amount_in, reserve_in, reserve_out):
 def best_round_trip(buy, sell):
     """(USDC input, USDC profit) of the best round trip, or (0, 0) if none.
 
-    `buy` and `sell` are (USDC reserve, WETH reserve). See lesson 1 for the
-    derivation of the optimal input.
+    `buy` and `sell` are (USDC reserve, WETH reserve). Dropping both swap
+    floors bounds the proceeds from above by a*x/(b+c*x) at input x.
     """
     a = FEE_NUM * FEE_NUM * sell[0] * buy[1]
     b = FEE_DEN * FEE_DEN * buy[0] * sell[1]
     c = FEE_NUM * (FEE_DEN * sell[1] + FEE_NUM * buy[1])
     if a <= b:
         return 0, 0
-    dx = (math.isqrt(a * b) - b) // c
-    if dx <= 0:
-        return 0, 0
-    profit = amount_out(amount_out(dx, buy[0], buy[1]), sell[1], sell[0]) - dx
-    return (dx, profit) if profit > 0 else (0, 0)
+
+    def first_input(weth):
+        # Smallest input whose first swap returns at least this much WETH.
+        numerator = FEE_DEN * buy[0] * weth
+        denominator = FEE_NUM * (buy[1] - weth)
+        return (numerator + denominator - 1) // denominator
+
+    # The profit bound decreases on either side of its continuous maximum.
+    # Walk out from the two nearest integers until no better gain is possible.
+    peak = (math.isqrt(a * b) - b) // c
+    best_size, best_profit = 0, 0
+    for start, step in ((peak, -1), (peak + 1, 1)):
+        size = start
+        while size > 0 and a * size // (b + c * size) - size > best_profit:
+            weth = amount_out(size, *buy)
+            # Every input yielding the same WETH has the same final output.
+            cheapest = first_input(weth)
+            profit = amount_out(weth, sell[1], sell[0]) - cheapest
+            if profit > best_profit:
+                best_size, best_profit = cheapest, profit
+            if step < 0:
+                size = cheapest - 1
+            elif weth + 1 < buy[1]:
+                size = first_input(weth + 1)
+            else:
+                break
+    return best_size, best_profit
 
 
 def gap_bps(state):
     """SushiSwap price relative to Uniswap V2 price, in basis points."""
     uni, sushi = state[UNI], state[SUSHI]
-    return ((sushi[0] * uni[1]) / (sushi[1] * uni[0]) - 1) * 10_000
+    return (Fraction(sushi[0] * uni[1], sushi[1] * uni[0]) - 1) * 10_000
 
 
 def opportunity(state):
@@ -109,97 +160,148 @@ def opportunity(state):
     return best_round_trip(uni, sushi)
 
 
+def parent_reserves(rpc, block):
+    """Read both pairs' getReserves() at one parent block (PF-3, PF-22)."""
+
+    def word(n):
+        return f"{n:064x}"
+
+    # Each aggregate3 item holds a target, allowFailure=false, a bytes offset,
+    # and the length and padded bytes of the four-byte getReserves selector.
+    calls = []
+    offsets = []
+    offset = 32 * len(POOLS)
+    for address in POOLS.values():
+        call = word(int(address, 16)) + word(0) + word(96) + word(4) + "0902f1ac".ljust(64, "0")
+        offsets.append(word(offset))
+        calls.append(call)
+        offset += len(call) // 2
+    calldata = "0x82ad56cb" + word(32) + word(len(calls)) + "".join(offsets + calls)
+    request = {"to": "0xcA11bde05977b3631167028862bE2a173976CA11", "data": calldata}
+    result = rpc.call("eth_call", [request, hex(block)])
+    data = bytes.fromhex(result[2:])
+
+    def number(at):
+        if at + 32 > len(data):
+            raise ValueError("truncated parent reserve result")
+        return int.from_bytes(data[at : at + 32], "big")
+
+    array = number(0)
+    if number(array) != len(POOLS):
+        raise ValueError("missing parent reserves")
+    start = array + 32
+    reserves = {}
+    for index, pool in enumerate(POOLS):
+        item = start + number(start + index * 32)
+        payload = item + number(item + 32)
+        if number(item) != 1 or number(payload) != 96 or payload + 128 > len(data):
+            raise ValueError(f"missing parent reserves for {pool}")
+        reserves[pool] = number(payload + 32), number(payload + 64)
+    return reserves
+
+
 def fetch_events(rpc, first_block, last_block, chunk):
     """All Sync events of both pools, in on-chain order."""
     events = []
-    for name, pair in POOLS.items():
-        low = first_block
-        while low <= last_block:
-            high = min(low + chunk - 1, last_block)
-            logs = rpc.call(
-                "eth_getLogs",
-                [
-                    {
-                        "address": pair,
-                        "topics": [SYNC_TOPIC],
-                        "fromBlock": hex(low),
-                        "toBlock": hex(high),
-                    }
-                ],
+    names = {address: name for name, address in POOLS.items()}
+    for low in range(first_block, last_block + 1, chunk):
+        high = min(low + chunk - 1, last_block)
+        logs = rpc.call(
+            "eth_getLogs",
+            [{
+                "address": list(names),
+                "topics": [SYNC_TOPIC],
+                "fromBlock": hex(low),
+                "toBlock": hex(high),
+            }],
+        )
+        for log in logs:
+            data = log["data"][2:]
+            events.append(
+                {
+                    "block": int(log["blockNumber"], 16),
+                    "log_index": int(log["logIndex"], 16),
+                    "tx_index": int(log["transactionIndex"], 16),
+                    "tx": log["transactionHash"],
+                    "pool": names[log["address"].lower()],
+                    "usdc": int(data[0:64], 16),
+                    "weth": int(data[64:128], 16),
+                }
             )
-            for log in logs:
-                data = log["data"][2:]
-                events.append(
-                    {
-                        "block": int(log["blockNumber"], 16),
-                        "log_index": int(log["logIndex"], 16),
-                        "tx_index": int(log["transactionIndex"], 16),
-                        "tx": log["transactionHash"],
-                        "pool": name,
-                        "usdc": int(data[0:64], 16),
-                        "weth": int(data[64:128], 16),
-                    }
-                )
-            low = high + 1
     events.sort(key=lambda e: (e["block"], e["log_index"]))
     return events
 
 
-def replay(events):
-    """Walk the events once. Returns (end-of-block gaps, excursions)."""
-    state = {}
-    block_gaps = []  # (block, gap in bps after the block's last event)
+def replay(events, parent_state, first_block):
+    """Start with the state entering the first block, then apply each Sync."""
+    state = parent_state.copy()
+    block_gaps = {}
     excursions = []
     current = None
 
-    for event in events:
-        state[event["pool"]] = (event["usdc"], event["weth"])
-        if len(state) < 2:
-            continue
-
+    block = first_block
+    # An excursion already present at entry has no observed opening event.
+    for event in chain((None,), events):
+        if event is not None:
+            block = event["block"]
+            state[event["pool"]] = (event["usdc"], event["weth"])
         gap = gap_bps(state)
-        if block_gaps and block_gaps[-1][0] == event["block"]:
-            block_gaps[-1] = (event["block"], gap)
-        else:
-            block_gaps.append((event["block"], gap))
+        block_gaps[block] = gap
 
         best_input, profit = opportunity(state)
         if profit > 0:
             if current is None:
-                current = {"open": event, "peak_gap": gap, "input": 0, "profit": 0, "close": None}
+                current = {
+                    "open": event,
+                    "uni_at_open": state[UNI],
+                    "close": None,
+                    "peak_gap": gap,
+                    "profit": 0,
+                }
                 excursions.append(current)
+            if abs(gap) > abs(current["peak_gap"]):
+                current["peak_gap"] = gap
             if profit > current["profit"]:
-                current["input"], current["profit"], current["peak_gap"] = best_input, profit, gap
-            current["uni_at_peak"] = state[UNI]
+                current.update(input=best_input, profit=profit,
+                               peak_block=block, uni_at_peak=state[UNI])
         elif current is not None:
             current["close"] = event
+            current["uni_at_close"] = state[UNI]
             current = None
 
-    return block_gaps, excursions
+    return list(block_gaps.items()), excursions
 
 
-def time_weighted_quantiles(block_gaps, last_block, fee_band_bps):
+def time_weighted_quantiles(block_gaps, last_block):
     """Quantiles of |gap| where each block counts once, carrying gaps forward."""
     weighted = []
+    outside = 0
     for index, (block, gap) in enumerate(block_gaps):
         until = block_gaps[index + 1][0] if index + 1 < len(block_gaps) else last_block + 1
-        weighted.append((abs(gap), until - block))
+        weight = until - block
+        weighted.append((abs(gap), weight))
+        if gap < LOWER_BPS or gap > UPPER_BPS:
+            outside += weight
     weighted.sort()
     total = sum(weight for _, weight in weighted)
 
-    def quantile(q):
+    def percentile(p):
         seen = 0
         for value, weight in weighted:
             seen += weight
-            if seen >= q * total:
+            if seen * 100 >= p * total:
                 return value
         return weighted[-1][0]
 
-    outside = sum(weight for value, weight in weighted if value > fee_band_bps)
-    return total, [quantile(q) for q in (0.5, 0.9, 0.99)], weighted[-1][0], outside
+    return total, [percentile(p) for p in (50, 90, 99)], weighted[-1][0], outside
 
 
-def describe_transaction(rpc, event, uni_reserves, standalone_gas):
+def fee_usdc(gas_used, price, uni_reserves):
+    """Convert the gas fee in wei to micro-USDC at this event's reserves."""
+    return gas_used * price * uni_reserves[0] // uni_reserves[1]
+
+
+def describe_transaction(rpc, event, uni_reserves):
     """Who sent the transaction and what it paid. PF-6 for the fee split."""
     receipt = rpc.call("eth_getTransactionReceipt", [event["tx"]])
     block = rpc.call("eth_getBlockByNumber", [hex(event["block"]), False])
@@ -207,18 +309,14 @@ def describe_transaction(rpc, event, uni_reserves, standalone_gas):
     price = int(receipt["effectiveGasPrice"], 16)
     base_fee = int(block["baseFeePerGas"], 16)
 
-    def to_usdc(wei):
-        return wei * uni_reserves[0] // uni_reserves[1]
-
     return {
         "from": receipt["from"],
         "to": receipt["to"],
         "gas_used": gas_used,
         "logs": len(receipt["logs"]),
-        "fee": to_usdc(gas_used * price),
+        "fee": fee_usdc(gas_used, price, uni_reserves),
         "base_fee_gwei": base_fee / 1e9,
         "priority_gwei": (price - base_fee) / 1e9,
-        "standalone": to_usdc(standalone_gas * base_fee),
     }
 
 
@@ -232,9 +330,9 @@ def print_transaction(label, event, info):
     print(
         f"            from {info['from']} to {info['to']}\n"
         f"            {info['gas_used']:,} gas, {info['logs']} logs,"
-        f" fee {usdc(info['fee'], 4)} USDC,"
+        f" fee {usdc(info['fee'], 6)} USDC,"
         f" base fee {info['base_fee_gwei']:.4f} gwei,"
-        f" priority fee {info['priority_gwei']:.6f} gwei"
+        f" priority fee {info['priority_gwei']:.9f} gwei"
     )
 
 
@@ -242,10 +340,22 @@ def usdc(amount, places=2):
     return f"{amount / 10**USDC_DECIMALS:,.{places}f}"
 
 
+def transaction_order(opened, closed):
+    """PF-134: count included transactions between the two event positions."""
+    if closed["block"] != opened["block"]:
+        return "different blocks"
+    if closed["tx"] == opened["tx"]:
+        return "same transaction"
+    between = closed["tx_index"] - opened["tx_index"] - 1
+    if between == 0:
+        return "adjacent transactions"
+    return f"{between} intervening transaction{'s' if between != 1 else ''}"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--blocks", type=int, default=9000, help="window length (default: 9000)")
-    parser.add_argument("--to-block", type=int, help="last block of the window (default: latest)")
+    parser.add_argument("--to-block", type=int, help="last block of the window (default: finalized)")
     parser.add_argument(
         "--chunk", type=int, default=3000, help="blocks per eth_getLogs request (default: 3000)"
     )
@@ -256,17 +366,22 @@ def main():
         help="assumed gas of a separate two-swap transaction (default: 200000)",
     )
     args = parser.parse_args()
+    if args.blocks <= 0 or args.chunk <= 0 or args.gas_units < 0:
+        parser.error("window and chunk sizes must be positive and gas units nonnegative")
 
-    rpc = Rpc(os.environ.get("RPC_URL", DEFAULT_RPC_URL))
+    rpc_url = os.environ.get("RPC_URL")
+    rpc = Rpc(rpc_url or DEFAULT_RPC_URL)
+    state_rpc = Rpc(os.environ.get("STATE_RPC_URL") or rpc_url or DEFAULT_STATE_RPC_URL)
     last_block = args.to_block
     if last_block is None:
-        last_block = int(rpc.call("eth_blockNumber", []), 16)
+        last_block = int(rpc.call("eth_getBlockByNumber", ["finalized", False])["number"], 16)
     first_block = last_block - args.blocks + 1
+    if first_block < 1:
+        parser.error("the window needs a parent block")
 
+    initial = parent_reserves(state_rpc, first_block - 1)
     events = fetch_events(rpc, first_block, last_block, args.chunk)
-    block_gaps, excursions = replay(events)
-    if not block_gaps:
-        raise SystemExit("Not enough Sync events in the window to compare the two pools.")
+    block_gaps, excursions = replay(events, initial, first_block)
 
     pools_by_tx = {}
     for event in events:
@@ -284,57 +399,67 @@ def main():
     print(f"  {len(pools_by_tx):,} transactions, {len(both)} of them change both pools")
     print()
 
-    fee_band = (FEE_DEN * FEE_DEN / (FEE_NUM * FEE_NUM) - 1) * 10_000
     total, (p50, p90, p99), largest, outside = time_weighted_quantiles(
-        block_gaps, last_block, fee_band
+        block_gaps, last_block
     )
-    print("gap between the two prices at the end of each block")
-    print(f"  median {p50:.1f} bps   90% {p90:.1f} bps   99% {p99:.1f} bps   max {largest:.1f} bps")
+    print("absolute gap between the two prices at the end of each block")
+    print(f"  median {float(p50):.1f} bps   90% {float(p90):.1f} bps"
+          f"   99% {float(p99):.1f} bps   max {float(largest):.1f} bps")
     print(
-        f"  outside the {fee_band:.1f} bps fee band in {outside} of {total:,} blocks"
+        f"  signed gap outside the {float(LOWER_BPS):.2f} to {float(UPPER_BPS):+.4f} bps"
+        f" fee band in {outside} of {total:,} blocks"
         f" ({outside / total:.2%})"
     )
     print()
 
     print(f"excursions (a round trip was profitable before gas): {len(excursions)}")
+    total_profit = sum(excursion["profit"] for excursion in excursions)
+    print(f"  sum of peak gross profits: {usdc(total_profit, 6)} USDC")
     for number, excursion in enumerate(excursions, start=1):
         opened, closed = excursion["open"], excursion["close"]
         print()
         print(
-            f"#{number}  peak gap {excursion['peak_gap']:+.1f} bps"
-            f"   best input {usdc(excursion['input'])} USDC"
-            f"   gross profit {usdc(excursion['profit'], 4)} USDC"
+            f"#{number}  widest gap {float(excursion['peak_gap']):+.1f} bps"
+            f"   peak gross profit {usdc(excursion['profit'], 6)} USDC"
+            f" at an input of {usdc(excursion['input'], 6)} USDC"
         )
 
-        def describe(event):
+        def describe(label, event, reserves):
             try:
-                return describe_transaction(
-                    rpc, event, excursion["uni_at_peak"], args.gas_units
-                )
+                info = describe_transaction(rpc, event, reserves)
             except (RuntimeError, KeyError, TypeError) as error:
                 print(f"    transaction details unavailable: {error}")
-                return None
+                info = None
+            print_transaction(label, event, info)
+            return info
 
-        opener = describe(opened)
-        print_transaction("opened", opened, opener)
+        peak_block = excursion["peak_block"]
+        try:
+            header = rpc.call("eth_getBlockByNumber", [hex(peak_block), False])
+            base_fee = int(header["baseFeePerGas"], 16)
+            standalone = fee_usdc(args.gas_units, base_fee, excursion["uni_at_peak"])
+            print(f"    {args.gas_units:,} gas at the profit peak in block {peak_block}"
+                  f" would cost {usdc(standalone, 6)} USDC at the base fee")
+        except (RuntimeError, KeyError, TypeError) as error:
+            print(f"    peak base fee unavailable for block {peak_block}: {error}")
+
+        opener = None
+        if opened is None:
+            print("    already open at the start of the window")
+        else:
+            opener = describe("opened", opened, excursion["uni_at_open"])
         if closed is None:
             print("    still open at the end of the window")
             continue
-        closer = describe(closed)
-        print_transaction("closed", closed, closer)
+        closer = describe("closed", closed, excursion["uni_at_close"])
 
-        lasted = closed["block"] - opened["block"]
-        when = "in the same block" if lasted == 0 else f"{lasted} block(s) later"
         kind = "changes both pools" if closed["tx"] in both else "changes one pool only"
-        notes = [f"closed {when}", f"closing transaction {kind}"]
-        if opener and closer and opener["from"] == closer["from"]:
+        notes = [f"closing transaction {kind}"]
+        if opened is not None:
+            notes.append(transaction_order(opened, closed))
+        if opener and closer and opened["tx"] != closed["tx"] and opener["from"] == closer["from"]:
             notes.append("same sender opened and closed it")
-        print("    " + "; ".join(notes))
-        if closer:
-            print(
-                f"    a separate {args.gas_units:,}-gas round trip at that block's base fee"
-                f" would cost {usdc(closer['standalone'], 4)} USDC"
-            )
+        print("    " + ", ".join(notes))
 
 
 if __name__ == "__main__":
