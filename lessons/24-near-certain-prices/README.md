@@ -83,6 +83,8 @@ rate of 0.05. All results below use the same sample and the fee at entry.
 | 0.97 | 218 | 3 (1.376%) | 0 | 0.237% | 1.594% | 5.202 / 5.049 / 10.649 | 392.212% |
 | 0.99 | 112 | 0 (0%) | 0 | 0.548% | 0.497% | 2.962 / 0.880 / 10.314 | 1,620.129% |
 
+![In the November 24, 2026 sample, 6 of 292 positions at the 0.95 threshold paid zero. The mean net return was 0.366%, compared with a median of 2.486%. At 0.99 all 112 paid out.](figures/returns-by-threshold.svg)
+
 Gamma recorded a dispute for 13 of the 759. All 13 concerned the same
 Rangers–Aberdeen match. The Data API marked all 13 `was_disputed=false`.
 The breakdown counts a positive flag from either source. “No flag” means
@@ -143,6 +145,8 @@ though entries were confined to the last six hours before the scheduled end.
   slippage, redemption delays after settlement and redemption costs.
 
 ## Offline checks
+
+Regenerate the figure with `python3 lessons/24-near-certain-prices/figures.py`.
 
 ```bash
 python3 -m unittest discover -s lessons/24-near-certain-prices

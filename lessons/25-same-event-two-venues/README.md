@@ -99,6 +99,8 @@ less than $1 on every included read, accounting for all 22 sub-dollar totals.
 | NYC high | 1.5425994–1.5458824 | .5582713–.5629187 | .5622802 → .5626750 |
 | Dallas high | 1.1155360–1.1254539 | .9851527–.9911847 | .9861767 → .9911847 |
 
+![New York B and Dallas B cost less than $1 on all 11 included reads. Dallas B would pay zero if Love Field reported 60°F and Dallas/Fort Worth reported 62°F.](figures/weather-costs.svg)
+
 The priced directions for Tampa Bay, the Fed, Boston and Vance stayed
 at their first-read costs. Dallas B finished 0.88 cents below $1, down
 from 1.38 cents below at the first read. An earlier six-pair run also saw
@@ -167,6 +169,8 @@ lasts between reads, how common it is, or which part of a price difference
 comes from the wording. Later rule updates and disputes can affect payout.
 
 ## Offline checks
+
+Regenerate the figure with `python3 lessons/25-same-event-two-venues/figures.py`.
 
 Run the tests from the repository root.
 
