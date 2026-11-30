@@ -20,6 +20,16 @@ with recent history, pass `--start-block N`. Use `--file PATH` to record a
 separate window and pass that path to the summarizer as its first argument.
 The saved measurements stay local under the repository's ignored `data/`.
 
+This command reproduces the observed results from the saved recording.
+
+```bash
+L=lessons/19-direct-payments-over-time
+python3 "$L/summarize.py" "$L/data/26527619-26528118.jsonl"
+```
+
+The SHA-256 of that JSONL file is
+`ff094294a848cc368693c13df8f3c115578dc6f97c07b08ef6f0d0337a95569e`.
+
 Re-run the same recording command after an interruption. The count is the
 target length of the file, including existing rows. To extend the window,
 increase `--blocks`. The recorder flushes each row to disk, locks the file
@@ -79,84 +89,80 @@ with positive remainders and uses the sum of those remainders as its denominator
 
 For the zero-remainder check, the default rule selects local-build candidates
 from the label before examining payments. It matches `Nethermind`, a
-Geth/Nethermind/Besu/Erigon/Reth name followed by a version, or the printable
-form of Geth's encoded client and Go version. The report gives the matching
-labels and every nonzero exception in wei. The `--local-label TEXT` option
-adds an exact label. The client settings were checked on 2026-11-30.
+Geth/Nethermind/Besu/Erigon/Reth name followed by a version, or Geth's
+encoded client signature. For the encoded signature it reads the raw
+extraData bytes, since displaying them as text can hide field boundaries.
+The report lists the matching labels and every nonzero exception in wei.
+`--local-label TEXT` adds an exact label. Client settings and Geth's
+default encoding were checked on 2026-11-30.
 [Nethermind configuration](https://docs.nethermind.io/fundamentals/configuration/#blocksextradata)
 · [Geth options](https://geth.ethereum.org/docs/fundamentals/command-line-options)
+· [Geth default extraData](https://github.com/ethereum/go-ethereum/blob/v1.17.3/eth/backend.go#L375-L389)
 
-## Observed on blocks 26527522–26527569
+## Observed on blocks 26527619–26528118
 
-The recorder measured all 48 consecutive blocks, covering 13,025 transactions.
-Their timestamps ran from 10:33:59 to 10:43:23 UTC on 2026-11-30. The run
-used `--start-block 26527522 --blocks 48` and saved the rows in
-`data/repair-26527522-26527569.jsonl` under this lesson. The JSONL
-SHA-256 is `2afe9c4e07b4f78af15f22bdb9eb71b38c9771172ecde68830aec315dadcc202`.
-All percentages below use the unrounded wei amounts.
+All 500 consecutive blocks were measured. The net remainder accounted for
+**41.65% of measured recipient income** across the window. Its 95% bootstrap
+interval was **28.69%–54.12%**. All 500 blocks had positive measured income.
+The median block share was **11.70%**, with the middle half from **1.41% to
+36.74%**.
 
-| Across the 48 blocks | ETH | Share of the three amounts |
+| Across the 500 blocks | ETH | Share of the three amounts |
 |---|---:|---:|
-| Execution and blob base fees burned | 0.300394462451743376 | 36.16% |
-| Priority fees | 0.387351628914912367 | 46.62% |
-| Net balance remainder | 0.143101192225628881 | 17.22% |
+| Execution and blob base fees burned | 2.988327528791803699 | 21.01% |
+| Priority fees | 6.555073468488845817 | 46.09% |
+| Net balance remainder | 4.679170403726589109 | 32.90% |
 
-In 43 of these 48 blocks, blob fees contributed to the burn. Together they
-accounted for 398,669,256,982,528 wei of the burn shown above. The net
-remainder was **26.98%** of measured recipient income across the window.
-The 95% bootstrap interval was 15.46%–37.91%. All 48 blocks had positive
-measured income. Their median share was **5.19%**, with the middle half
-between 0.39% and 25.47%.
+![In blocks 26527619–26528118, the remainder was 41.65% of measured recipient income. The median block share was 11.70%.](figures/direct-share.svg)
 
-![Across blocks 26527522–26527569, the net remainder was 26.98% of measured recipient income. The median per-block share was 5.19%.](figures/direct-share.svg)
+The table shows every producer label that appeared in at least ten blocks
+in this window. ETH amounts in this table are rounded to six decimal places.
+The three percentage columns use recipient income as the denominator.
 
-The four most frequent labels in the same window were as follows. The last
-three columns use fee-recipient income as the denominator.
-
-| extraData text | Blocks | Burned ETH | Priority ETH | Remainder ETH | Remainder share | Per-block median | 95% interval |
+| extraData text | Blocks | Burned ETH | Priority ETH | Remainder ETH | Remainder share | Median block share | 95% interval for remainder share |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Titan (titanbuilder.xyz) | 14 | 0.089691 | 0.122651 | 0.123450 | 50.16% | 36.08% | 34.34%–61.77% |
-| ✨ Quasar (quasar.win) ✨ | 10 | 0.072707 | 0.080662 | 0.002998 | 3.58% | 2.11% | 1.51%–6.63% |
-| BuilderNet | 9 | 0.075670 | 0.074818 | 0.011758 | 13.58% | 12.38% | 7.09%–20.79% |
-| Builder+ www.btcs.com/builder | 5 | 0.024934 | 0.057541 | 0.000466 | 0.80% | 0.37% | 0.15%–1.36% |
+| Titan (titanbuilder.xyz) | 230 | 1.404500 | 2.598749 | 3.752012 | 59.08% | 31.61% | 48.90%–68.05% |
+| ✨ Quasar (quasar.win) ✨ | 78 | 0.555983 | 0.629182 | 0.042330 | 6.30% | 1.76% | 3.24%–10.36% |
+| BuilderNet | 63 | 0.479168 | 0.712883 | 0.214120 | 23.10% | 8.17% | 15.06%–30.89% |
+| bombora.build 🌊 | 42 | 0.222100 | 0.416151 | 0.371788 | 47.18% | 2.30% | 5.04%–68.66% |
+| Builder+ www.btcs.com/builder | 29 | 0.170675 | 0.267338 | 0.180105 | 40.25% | 2.47% | 8.88%–63.17% |
+| Eureka (eurekabuilder.xyz) | 11 | 0.067466 | 0.164732 | 0.082212 | 33.29% | 11.06% | 9.06%–49.88% |
 
-Grouping by address gave the same first three rows. Each of those labels
-appeared with one recipient throughout the window. The five blocks labelled
-Builder+ had three different recipients.
+Grouping by fee-recipient address gave the same results for Titan, Quasar,
+BuilderNet and bombora.build. The Builder+ label covered three addresses.
+The offline report lists all 21 labels and all 38 recipients in this window.
 
 | Fee recipient with the Builder+ label | Blocks | Remainder share of income |
 |---|---:|---:|
-| `0x15566c4f33a9c279f9d3e1a5bb7589fc5a7158b1` | 2 | 0.27% |
-| `0x6adb3bab5730852eb53987ea89d8e8f16393c200` | 2 | 1.27% |
-| `0x7122182f93c5a15f8a578874fc326ffaf26a7dde` | 1 | 0.93% |
+| `0x6adb3bab5730852eb53987ea89d8e8f16393c200` | 12 | 57.36% |
+| `0x15566c4f33a9c279f9d3e1a5bb7589fc5a7158b1` | 10 | 12.52% |
+| `0x7122182f93c5a15f8a578874fc326ffaf26a7dde` | 7 | 0.94% |
 
-The report covers all 11 labels and 14 recipients in the window. Of the
-48 blocks, 40 had a positive remainder, 8 had zero and 0 had a negative
-remainder. All 5 blocks matching the default client signatures had a
-remainder of exactly zero wei.
+Of the 500 blocks, 450 had a positive remainder and 50 had exactly zero.
+None had a negative remainder. All 30 blocks matching the default client
+signatures had a remainder of exactly zero wei.
 
 ## Reading the result
 
-Block 26527522 had the largest net remainder in the 48-block window,
-0.027444616731872545 ETH. It accounted for 19.18% of the sum of positive
-block remainders. The top five blocks accounted for 64.48%, the top ten for
-79.60%, and four blocks supplied at least half. Priority fees can also move
-the window share. Block 26527548 had the largest priority fees, 0.0278 ETH.
-Removing that block's fees and remainder raises the share from 26.98% to 28.43%.
+A large payment in one block can move the whole-window share while having
+little effect on the median. Block 26527992 alone had a net
+remainder of 0.566034862996293417 ETH, or 12.10% of all positive
+remainders. Ranked by remainder, the top five blocks contributed 32.18%,
+the top ten contributed 44.15%, and the top 14 supplied at least half.
 
-In the earlier 500 blocks (26527006–26527505), the window share was 28.37%
-and the median block share was 12.63%. Both windows give a higher share
-when weighted by income. The fee history for the earlier window shows
-0.005219964336603136 ETH in blob fees omitted from its published burn total.
-That omission affects the three-way split. Burn does not enter either
-income share. The earlier balance recording was not replayed.
+Priority fees also affect the window share. The one block labelled
+`boba-builder.com` had 1.564291303162905614 ETH in priority fees and a
+zero remainder. Its fees increased the denominator of the window share.
 
-The repaired lesson 5 reports a 35.6% remainder share for blocks
-26527294–26527309. Its earlier figures of 38.0% (26499312–26499401) and
-70.7% (26499359–26499418) used a calculation that added back every
-recipient-signed transaction's face value and only its execution fees.
-Those two windows have not been replayed with the repaired calculation.
-[Lesson 5](../05-paying-for-position/) · [Earlier calculation](https://github.com/R1cK-ChaN/onchain-arb/blob/fb32353036533ec2749cb27cc3a174e7dd623f3b/lessons/05-paying-for-position/payments.py#L92)
+The earlier recordings used the same income denominator. Adding blob fees to
+the burn changes the three-way split. It leaves both income shares unchanged.
+These figures come from the published reports.
+[First recording](https://github.com/R1cK-ChaN/onchain-arb/blob/498b5b513022c2dd8d55a2cdf3c441a03146ac6b/lessons/19-direct-payments-over-time/README.md) · [48-block recording](https://github.com/R1cK-ChaN/onchain-arb/blob/e2671ea597cad0a2afa525526f4ce55f0f015efc/lessons/19-direct-payments-over-time/README.md)
+
+| Earlier window | Blocks | Fees counted in burn | Remainder / total income | Median block share |
+|---|---:|---|---:|---:|
+| 26527006–26527505 | 500 | Execution base fees only | 28.37% | 12.63% |
+| 26527522–26527569 | 48 | Execution and blob base fees | 26.98% | 5.19% |
 
 ## What this lesson cannot tell
 
@@ -171,8 +177,8 @@ Labels and addresses describe the observed blocks. They cannot authenticate
 a builder or prove which validator built locally. The bootstrap describes
 variation under independent resampling of these observed blocks. It does not
 capture dependence across nearby blocks or differences between times of day.
-The first and last timestamps in this recording are 9 minutes 24 seconds
-apart. Daily and weekly averages were not measured.
+The recording covers one part of one day. Daily and weekly averages were
+not measured.
 
 ## Offline checks
 

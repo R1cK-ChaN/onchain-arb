@@ -6,11 +6,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from fractions import Fraction
 from pathlib import Path
 
 from record import resume
-from summarize import bootstrap, eth, local_candidate, read_rows, statistics
+from measure import printable
+from summarize import bootstrap, eth, local_candidate, read_rows, report, statistics
 
 
 def measured(number, label, address, burned, priority, direct):
@@ -130,6 +132,22 @@ class SummaryTest(unittest.TestCase):
         for name in ("", "Builder using Reth/v1.2", "Nethermind Builder", "geth"):
             self.assertFalse(local_candidate(name, set()), name)
         self.assertTrue(local_candidate("extra candidate", {"extra candidate"}))
+
+    def test_geth_candidate_with_a_printable_list_prefix(self):
+        # The leading d9 83 is one printable UTF-8 character. The second
+        # label looks the same, but has the wrong length byte before "linux".
+        encoded = "0xd983011103846765746889676f312e32352e3130856c696e7578"
+        malformed = encoded.replace("856c696e", "866c696e")
+        rows = []
+        for number, raw in enumerate((encoded, malformed), start=100):
+            row = measured(number, printable(raw), "A", 2, 10, 1)
+            rows.append(dict(row, extra_data=raw))
+        self.assertEqual(rows[0]["label"], rows[1]["label"])
+        output = io.StringIO()
+        with redirect_stdout(output):
+            report(rows, 10, 19, set())
+        self.assertIn("Zero remainder: 0 of 1 matching measured blocks", output.getvalue())
+        self.assertIn("Nonzero candidate at 100: 1 wei", output.getvalue())
 
     def test_cli_lists_missing_blocks_group_amounts_concentration_and_exceptions(self):
         script = Path(__file__).with_name("summarize.py")

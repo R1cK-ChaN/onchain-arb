@@ -3,18 +3,19 @@
 from pathlib import Path
 
 
-# README.md, "Observed on blocks 26527522–26527569", after the amounts table.
+# README.md, "Observed on blocks 26527619–26528118", after the amounts table.
 # All six percentages use measured income (priority plus net remainder).
-FIRST_BLOCK, LAST_BLOCK = 26527522, 26527569
-WINDOW_SHARE = 26.98
-BOOTSTRAP_LOW, BOOTSTRAP_HIGH = 15.46, 37.91
-BLOCK_MEDIAN = 5.19
-FIRST_QUARTILE, THIRD_QUARTILE = 0.39, 25.47
+FIRST_BLOCK, LAST_BLOCK = 26527619, 26528118
+WINDOW_SHARE = 41.65
+BOOTSTRAP_LOW, BOOTSTRAP_HIGH = 28.69, 54.12
+BLOCK_MEDIAN = 11.70
+FIRST_QUARTILE, THIRD_QUARTILE = 1.41, 36.74
+AXIS_MAX = 60
 
 
 def x(percent):
-    """Map the shared 0–50% axis to SVG coordinates."""
-    return 20 + 320 * percent / 50
+    """Map a measured income share to the shared SVG axis."""
+    return 20 + 320 * percent / AXIS_MAX
 
 
 def direct_share():
@@ -47,7 +48,7 @@ def direct_share():
   <text x="344" y="244" text-anchor="end">{FIRST_QUARTILE:.2f}%–{THIRD_QUARTILE:.2f}%</text>
 
   <path d="M20 259H340" stroke="currentColor"/>"""]
-    for tick in range(0, 51, 10):
+    for tick in range(0, AXIS_MAX + 1, 10):
         position = x(tick)
         parts.append(f'  <path d="M{position:g} 259v5" stroke="currentColor"/>')
         parts.append(f'  <text x="{position:g}" y="280" text-anchor="middle">{tick}</text>')

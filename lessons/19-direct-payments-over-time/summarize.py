@@ -16,14 +16,35 @@ CLIENT_VERSION = re.compile(r"(?:Geth|Nethermind|Besu|Erigon|Reth)[/ -]+v?\d+\.\
 GETH_EXTRA_DATA = re.compile(r"\?+geth\?+go\d+\.\d+\b", re.I)
 
 
-def local_candidate(label, extra_labels):
+def encoded_geth(raw):
+    """Match the four short RLP strings in Geth's default extraData."""
+    if not 1 <= len(raw) <= 32 or raw[0] != 0xc0 + len(raw) - 1:
+        return False
+    fields = []
+    pos = 1
+    while pos < len(raw):
+        size = raw[pos] - 0x80
+        pos += 1
+        if not 1 <= size <= len(raw) - pos:
+            return False
+        fields.append(raw[pos:pos + size])
+        pos += size
+    return (len(fields) == 4 and len(fields[0]) == 3 and fields[1] == b"geth"
+            and re.fullmatch(rb"go\d+\.\d+[.\w-]*", fields[2]) is not None
+            and re.fullmatch(rb"[a-z0-9]+", fields[3]) is not None)
+
+
+def local_candidate(label, extra_labels, extra_data=""):
     """Recognize client signatures independently of the fee recipient's balance."""
-    return (
-        label in extra_labels
-        or label == "Nethermind"
-        or CLIENT_VERSION.match(label) is not None
-        or GETH_EXTRA_DATA.match(label) is not None
-    )
+    if label in extra_labels or label == "Nethermind" or CLIENT_VERSION.match(label):
+        return True
+    try:
+        raw = bytes.fromhex(extra_data.removeprefix("0x"))
+    except ValueError:
+        return False
+    if raw and raw[0] >= 0xc0:
+        return encoded_geth(raw)
+    return GETH_EXTRA_DATA.match(label) is not None
 
 
 def ratio(part, whole):
@@ -154,7 +175,7 @@ def report(rows, draws, seed, local_labels):
         print(f"  Negative remainder at {block['number']}: {block['direct']} wei")
     concentration(blocks)
 
-    candidates = [b for b in blocks if local_candidate(b["label"], local_labels)]
+    candidates = [b for b in blocks if local_candidate(b["label"], local_labels, b["extra_data"])]
     matched = sorted({b["label"] for b in candidates})
     exact = sum(b["direct"] == 0 for b in candidates)
     print(f"Matched local-build candidate labels: {json.dumps(matched, ensure_ascii=False)}")
