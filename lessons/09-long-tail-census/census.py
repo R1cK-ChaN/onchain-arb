@@ -259,8 +259,8 @@ def measure_pair(sushi, uni, now, gas_cost):
         "input": dx,
         "profit": profit,
         "net": profit - gas_cost,
-        # A reserve write can leave the ratio unchanged (PF-5, PF-20).
-        "age": now - max(sushi[2], uni[2]),
+        # PF-20: compare elapsed times because the stored timestamps wrap.
+        "age": min((now - pool[2]) % 2**32 for pool in (sushi, uni)),
         "sushi_weth": sushi[0],
         "uni_weth": uni[0],
     }
@@ -272,54 +272,62 @@ def age_bucket(age):
             return label
 
 
-def quantile(values, q):
-    """Nearest-rank quantile: always one of the observed values."""
+def percentile(values, percent):
+    """Nearest-rank percentile: always one of the observed values."""
     ordered = sorted(values)
-    rank = -(-q * len(ordered) // 1)  # ceiling
-    return ordered[max(int(rank), 1) - 1]
+    rank = (percent * len(ordered) + 99) // 100
+    return ordered[max(rank, 1) - 1]
 
 
 def census(rpc, block):
     """Every SushiSwap pair against WETH that also exists on Uniswap V2, with
     the reserves of both pools at `block`. Returns (counts, pairs). The pairs
     are listed from the factory (PF-21) and looked up with `getPair` (PF-2)."""
-    count = int(rpc.eth_calls([(SUSHISWAP_FACTORY, ALL_PAIRS_LENGTH)], block)[0], 16)
+
+    def required_reads(calls, words=1):
+        results = rpc.eth_calls(calls, block)
+        for (target, data), result in zip(calls, results):
+            if result is None or len(result) != 2 + 64 * words:
+                raise RuntimeError(
+                    f"Incomplete census: read {data[:10]} on {target} failed at block {block}"
+                )
+        return results
+
+    count = int(required_reads([(SUSHISWAP_FACTORY, ALL_PAIRS_LENGTH)])[0], 16)
     sushi_pairs = [
         decode_address(result)
-        for result in rpc.eth_calls(
-            [(SUSHISWAP_FACTORY, ALL_PAIRS + word(index)) for index in range(count)], block
+        for result in required_reads(
+            [(SUSHISWAP_FACTORY, ALL_PAIRS + word(index)) for index in range(count)]
         )
     ]
-    tokens = rpc.eth_calls(
-        [(pair, selector) for pair in sushi_pairs for selector in (TOKEN0, TOKEN1)], block
+    tokens = required_reads(
+        [(pair, selector) for pair in sushi_pairs for selector in (TOKEN0, TOKEN1)]
     )
     against_weth = []
     for index, pair in enumerate(sushi_pairs):
         token0, token1 = tokens[2 * index], tokens[2 * index + 1]
-        if not token0 or not token1:
-            continue
         token0, token1 = decode_address(token0), decode_address(token1)
         if WETH in (token0, token1) and token0 != token1:
             against_weth.append({"sushi": pair, "token0": token0, "token1": token1})
 
-    uni_pairs = rpc.eth_calls(
-        [(UNISWAP_FACTORY, GET_PAIR + word(p["token0"]) + word(p["token1"])) for p in against_weth],
-        block,
+    uni_pairs = required_reads(
+        [(UNISWAP_FACTORY, GET_PAIR + word(p["token0"]) + word(p["token1"])) for p in against_weth]
     )
     on_both = []
     for pair, result in zip(against_weth, uni_pairs):
-        if result and decode_address(result) != ZERO_ADDRESS:
-            pair["uni"] = decode_address(result)
+        uni = decode_address(result)
+        if uni != ZERO_ADDRESS:
+            pair["uni"] = uni
             on_both.append(pair)
 
-    reserves = rpc.eth_calls(
-        [(pair[venue], GET_RESERVES) for pair in on_both for venue in ("sushi", "uni")], block
+    reserves = required_reads(
+        [(pair[venue], GET_RESERVES) for pair in on_both for venue in ("sushi", "uni")], words=3
     )
     for index, pair in enumerate(on_both):
         for offset, venue in enumerate(("sushi", "uni")):
             decoded = decode_reserves(reserves[2 * index + offset])
             # PF-24: the token order is the same on both venues.
-            pair[venue + "_reserves"] = decoded and (
+            pair[venue + "_reserves"] = (
                 *oriented(decoded, pair["token0"], pair["token1"]),
                 decoded[2],
             )
@@ -342,6 +350,12 @@ def candidates(rows, block):
 
 def eth(amount, places=4):
     return f"{amount / 10**WETH_DECIMALS:,.{places}f}"
+
+
+def reserve_weth(amount):
+    if 0 < amount < 10 ** (WETH_DECIMALS - 6):
+        return "<0.000001"
+    return eth(amount, 6)
 
 
 def bps(value):
@@ -373,6 +387,8 @@ def main():
         "--save", metavar="FILE", help="write quotes above the gas estimate to FILE for lesson 10"
     )
     args = parser.parse_args()
+    if args.gas_units < 0:
+        parser.error("--gas-units must be nonnegative")
 
     rpc = Rpc(os.environ.get("RPC_URL", DEFAULT_RPC_URL))
     block = args.block
@@ -387,20 +403,13 @@ def main():
     rows = []
     usdc_per_weth = None
     for pair in pairs:
-        if pair["sushi_reserves"] is None or pair["uni_reserves"] is None:
-            continue
-        if pair["token"] == USDC:
+        if pair["token"] == USDC and all(pair["uni_reserves"][:2]):
             weth_reserve, usdc_reserve, _ = pair["uni_reserves"]
             usdc_per_weth = (usdc_reserve, weth_reserve)
         row = measure_pair(pair["sushi_reserves"], pair["uni_reserves"], now, gas_cost)
         if row is not None:
             row["token"] = pair["token"]
             rows.append(row)
-
-    if args.save:
-        os.makedirs(os.path.dirname(os.path.abspath(args.save)), exist_ok=True)
-        with open(args.save, "w") as file:
-            json.dump(candidates(rows, block), file, indent=1)
 
     def usd(wei, places=2):
         if usdc_per_weth is None:
@@ -416,14 +425,22 @@ def main():
     print(f"  with the same pair on Uniswap V2         {counts['on_both']:6,d}")
     print(f"  with reserves in both pools              {len(rows):6,d}")
     print()
+    if args.save:
+        selected = candidates(rows, block)
+        os.makedirs(os.path.dirname(os.path.abspath(args.save)), exist_ok=True)
+        with open(args.save, "w") as file:
+            json.dump(selected, file, indent=1)
+        if not selected["tokens"]:
+            print(f"No candidates at block {block}. Skip the lesson 10 fork test.")
     if not rows:
-        raise SystemExit("No pair to measure.")
+        print("No pair to measure.")
+        return
 
     smaller = [min(row["sushi_weth"], row["uni_weth"]) for row in rows]
     print("WETH in the smaller of the two pools")
     print(
-        f"  median {eth(quantile(smaller, 0.5), 9)}   90% {eth(quantile(smaller, 0.9))}"
-        f"   99% {eth(quantile(smaller, 0.99))}   max {eth(max(smaller), 1)}"
+        f"  median {eth(percentile(smaller, 50), 9)}   90% {eth(percentile(smaller, 90))}"
+        f"   99% {eth(percentile(smaller, 99))}   max {eth(max(smaller), 1)}"
     )
     print()
 
@@ -431,8 +448,8 @@ def main():
     outside = [row for row in rows if row["gap_bps"] > FEE_BAND_BPS]
     print("gap between the two pool prices")
     print(
-        f"  median {bps(quantile(gaps, 0.5))} bps   90% {round(quantile(gaps, 0.9)):,} bps"
-        f"   99% {bps(quantile(gaps, 0.99))} bps"
+        f"  median {bps(percentile(gaps, 50))} bps   90% {round(percentile(gaps, 90)):,} bps"
+        f"   99% {bps(percentile(gaps, 99))} bps"
     )
     print(f"  outside the {float(FEE_BAND_BPS):.1f} bps fee band      {len(outside):6,d} of {len(rows):,}")
     print()
@@ -470,13 +487,13 @@ def main():
     symbols = rpc.eth_calls([(row["token"], SYMBOL) for row in top], block)
     print(f"largest quoted gains after estimated gas (top {len(top)})")
     print(
-        f"  {'token':<42} {'symbol':<12} {'WETH sushi':>10} {'WETH uni':>10}"
+        f"  {'token':<42} {'symbol':<12} {'WETH sushi':>13} {'WETH uni':>13}"
         f" {'gap bps':>9} {'input':>9} {'net USDC':>10} {'last write':>10}"
     )
     for row, symbol in zip(top, symbols):
         print(
             f"  {row['token']:<42} {decode_symbol(symbol):<12}"
-            f" {eth(row['sushi_weth'], 3):>10} {eth(row['uni_weth'], 3):>10}"
+            f" {reserve_weth(row['sushi_weth']):>13} {reserve_weth(row['uni_weth']):>13}"
             f" {bps(row['gap_bps']):>9} {eth(row['input'], 4):>9}"
             f" {usd(row['net']):>10} {duration(row['age']):>9}"
         )

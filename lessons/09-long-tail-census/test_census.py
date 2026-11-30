@@ -1,10 +1,18 @@
 """Offline checks for census.py. Run: python3 -m unittest discover -s lessons/09-long-tail-census"""
 
+import io
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
 
+import census as lesson
 from census import (
     AGE_BUCKETS,
     FEE_BAND_BPS,
+    USDC,
     WETH,
     age_bucket,
     amount_out,
@@ -25,6 +33,81 @@ TOKEN = "0x00000000000000000000000000000000000000aa"
 
 def word(value):
     return f"{value:064x}"
+
+
+class CensusReadTest(unittest.TestCase):
+    block = 123
+    sushi = "0x" + "11" * 20
+    uni = "0x" + "22" * 20
+
+    def setUp(self):
+        reserves = "0x" + word(100) + word(200) + word(0)
+        self.replies = {
+            (lesson.SUSHISWAP_FACTORY, lesson.ALL_PAIRS_LENGTH): "0x" + word(1),
+            (lesson.SUSHISWAP_FACTORY, lesson.ALL_PAIRS): "0x" + lesson.word(self.sushi),
+            (self.sushi, lesson.TOKEN0): "0x" + lesson.word(TOKEN),
+            (self.sushi, lesson.TOKEN1): "0x" + lesson.word(WETH),
+            (lesson.UNISWAP_FACTORY, lesson.GET_PAIR): "0x" + lesson.word(self.uni),
+            (self.sushi, lesson.GET_RESERVES): reserves,
+            (self.uni, lesson.GET_RESERVES): reserves,
+        }
+
+    def eth_calls(self, calls, block):
+        self.assertEqual(block, self.block)
+        return [self.replies[(target, data[:10])] for target, data in calls]
+
+    def call(self, method, params):
+        self.assertEqual((method, params), ("eth_getBlockByNumber", [hex(self.block), False]))
+        return {"timestamp": "0x1", "baseFeePerGas": "0x1"}
+
+    def test_failed_required_read_stops_the_census(self):
+        counts, pairs = lesson.census(self, self.block)
+        self.assertEqual(counts, {"sushi": 1, "against_weth": 1, "on_both": 1})
+        row = measure_pair(pairs[0]["sushi_reserves"], pairs[0]["uni_reserves"], 1, 0)
+        self.assertEqual(row["profit"], 0)
+        for target, selector in self.replies:
+            for result in (None, "0x01"):
+                with self.subTest(target=target, selector=selector, result=result):
+                    with patch.dict(self.replies, {(target, selector): result}):
+                        with self.assertRaisesRegex(RuntimeError, f"{selector}.*{target}.*block 123"):
+                            lesson.census(self, self.block)
+
+    def test_empty_screen_ends_before_the_fork(self):
+        for reserve in (100, 0):
+            with self.subTest(reserve=reserve), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "candidates.json"
+                output.write_text('{"block":122,"tokens":["old"]}')
+                args = ["census.py", "--block", "123", "--top", "0", "--gas-units", "0", "--save", str(output)]
+                reserves = "0x" + word(reserve) + word(200) + word(0)
+                with (
+                    patch("sys.argv", args),
+                    patch.object(lesson, "Rpc", return_value=self),
+                    patch.dict(self.replies, {(self.sushi, lesson.GET_RESERVES): reserves}),
+                    redirect_stdout(io.StringIO()) as stdout,
+                ):
+                    lesson.main()
+                self.assertEqual(
+                    json.loads(output.read_text()),
+                    {"block": 123, "tokens": [], "inputs": [], "predicted": []},
+                )
+                self.assertIn("Skip the lesson 10 fork test", stdout.getvalue())
+
+    def test_negative_gas_rejected_before_saving_a_zero_gain(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "candidates.json"
+            args = ["census.py", "--block", "123", "--top", "0", "--gas-units", "-1", "--save", str(output)]
+            with (
+                patch("sys.argv", args),
+                patch.object(lesson, "Rpc", return_value=self) as rpc,
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(io.StringIO()) as stderr,
+                self.assertRaises(SystemExit) as caught,
+            ):
+                lesson.main()
+            self.assertEqual(caught.exception.code, 2)
+            self.assertIn("--gas-units", stderr.getvalue())
+            rpc.assert_not_called()
+            self.assertFalse(output.exists())
 
 
 class DecodeTest(unittest.TestCase):
@@ -125,6 +208,11 @@ class RoundTripTest(unittest.TestCase):
         sell = (100 * ETH, 99_500 * ETH)  # token 50 bps dearer here
         self.assertEqual(quote_round_trip(buy, sell), (0, 0))
 
+    def test_second_hop_boundary_finds_an_extra_wei(self):
+        buy = (30, 60_000_000)
+        sell = (5_300_000_000, 570_000)
+        self.assertEqual(quote_round_trip(buy, sell), (38_611, 5_249_897_933))
+
     def test_quote_beats_inputs_one_percent_away_in_a_deep_pair(self):
         buy = (100 * ETH, 100_000 * ETH)
         sell = (100 * ETH, 90_000 * ETH)  # token about 11% dearer here
@@ -172,8 +260,51 @@ class MeasurePairTest(unittest.TestCase):
         self.assertGreater(row["profit"], 0)
         self.assertLess(row["net"], 0)
 
+    def test_most_recent_write_across_uint32_wrap(self):
+        now = 2**32 + 2
+        for sushi_time, uni_time in ((1, 0), (2**32 - 1, 1), (1, 2**32 - 1)):
+            with self.subTest(sushi=sushi_time, uni=uni_time):
+                row = measure_pair((1, 1, sushi_time), (1, 1, uni_time), now, 0)
+                self.assertEqual(row["age"], 1)
+
     def test_an_empty_pool_is_not_measured(self):
         self.assertIsNone(measure_pair((0, 0, 0), (ETH, ETH, 1), now=10, gas_cost=0))
+
+
+class ReportTest(unittest.TestCase):
+    def report(self, pairs):
+        counts = dict.fromkeys(("sushi", "against_weth", "on_both"), len(pairs))
+        output = io.StringIO()
+        with (
+            patch("sys.argv", ["census.py", "--block", "123"]),
+            patch("census.Rpc") as rpc,
+            patch("census.census", return_value=(counts, pairs)),
+            redirect_stdout(output),
+        ):
+            rpc.return_value.call.return_value = {"timestamp": "0x2", "baseFeePerGas": "0x1"}
+            rpc.return_value.eth_calls.side_effect = lambda calls, block: [None] * len(calls)
+            lesson.main()
+        return output.getvalue()
+
+    def test_empty_uniswap_reference_keeps_other_pairs_in_report(self):
+        other = {"token": TOKEN, "sushi_reserves": (1, 2, 0), "uni_reserves": (1, 2, 0)}
+        for uni in ((0, 2, 0), (1, 0, 0)):
+            with self.subTest(uni=uni):
+                reference = {"token": USDC, "sushi_reserves": (1, 2, 0), "uni_reserves": uni}
+                report = self.report([reference, other])
+                self.assertIn("1 WETH = ? USDC", report)
+                self.assertIn(TOKEN, report)
+
+    def test_top_table_shows_small_weth_reserves(self):
+        for sushi, uni, expected in (
+            (231_123_000_000_000, 101_456_000_000_000, ["0.000231", "0.000101"]),
+            (1, 10**12, ["<0.000001", "0.000001"]),
+        ):
+            with self.subTest(sushi=sushi, uni=uni):
+                pair = {"token": TOKEN, "sushi_reserves": (sushi, 1, 0), "uni_reserves": (uni, 1, 0)}
+                report = self.report([pair])
+                row = next(line for line in report.splitlines() if TOKEN in line)
+                self.assertEqual(row.split()[2:4], expected)
 
 
 class CandidatesTest(unittest.TestCase):
