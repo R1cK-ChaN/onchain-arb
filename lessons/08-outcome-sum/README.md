@@ -1,126 +1,124 @@
 # Lesson 8: do the prices of exclusive outcomes sum to 1?
 
-Lesson 7 found that YES and NO of one market are one order book, so their
-prices cannot disagree. An event with many outcomes is different. "Who wins
-the championship" is one binary market per team, each with its own book, and
-exactly one of them resolves YES (PF-17). Nothing matches an order in one
-book against an order in another. This lesson measures whether the YES prices
-across those books add up to 1, and what is left of the difference after fees.
+In lesson 7, YES and NO were two views of one order book (PF-15). In a
+championship event, each team has its own market and its own book. Only one
+team can win (PF-17). This lesson adds the YES quotes across books and asks
+how much cash those prices cover after taker fees.
 
 ## Run it
 
 ```bash
-python3 lessons/08-outcome-sum/outcome_sum.py
+python3 lessons/08-outcome-sum/outcome_sum.py --events 15 --polls 30 --interval 2
 ```
 
-```bash
-python3 lessons/08-outcome-sum/outcome_sum.py --polls 300
-```
-
-The first form watches 15 events for a minute. The second watches them for
-ten minutes.
+These are the defaults. Each run reads a fresh window. It saves the Gamma
+listing, each batch of books and the UTC start and end of each poll under
+the lesson's `data/` directory. It uses public data and places no orders.
 
 ## What it does
 
-1. Lists the most traded negative-risk events and keeps their tradable
-   outcomes (PF-18). Placeholder outcomes and "Other" are not tradable.
-2. Reads the YES book of every outcome in one request, every two seconds
-   (PF-14). The NO books add nothing (PF-15).
-3. **Selling side.** It adds the best YES bids. `1 pUSD` can be turned into
-   one YES of every outcome: split it in one market, convert the NO (PF-17).
-   If the bids sum to more than 1, selling those shares returns more than
-   they cost to make, at once. An outcome nobody bids for is simply kept.
-4. **Buying side.** It adds the best YES asks. One YES of every outcome pays
-   `1 pUSD` when the event resolves. This only holds if the outcomes bought
-   are all the outcomes that can win, so the sum is taken only for events
-   that cannot gain outcomes and whose every outcome is tradable or already
-   resolved NO.
-5. It takes the taker fee off every leg (PF-16). The documentation does not
-   treat a sale differently from a purchase, and neither does the script.
-6. The books of an event share no timestamp, so one response does not prove
-   they stood side by side. A state is counted as **held** when every book of
-   the event has the same hash in the next read: then they did stand side by
-   side, for two seconds.
+1. Read the first 50 open events ordered by 24-hour volume. Take up to 15
+   eligible negative-risk events. A market passes the trading filter if it is
+   active and open, accepts orders and has its order book enabled (PF-18).
+   A market flagged `negRiskOther` can pass all four checks.
+   PF-17 advises trading named outcomes. Skip an event with fewer than two
+   selected outcomes or a missing YES identifier or unsupported fee schedule.
+2. Request the selected YES books in batches of up to 500 (PF-14, PF-15).
+   If a book is omitted, exclude the event poll from the price statistics.
+   If a returned book has no bids, its contribution to the bid sum is zero.
+3. **Sell at the bids.** Model a split and a fee-free conversion (PF-17,
+   PF-40). Price up to 100 sets, limited by the smallest size at a quoted
+   bid. Subtract the split cost and each sold leg's taker fee from the cash
+   proceeds (PF-16). Give no cash credit for YES shares left unsold.
+4. **Buy at the asks.** Require a non-augmented event in which every outcome
+   passes the trading filter or has already resolved NO (PF-18). Every
+   selected outcome must have an ask. Price up to 100 sets at the smallest
+   ask size and compare cost plus fees with the complete set's payout.
+5. Compare each book's hash with its hash in the next poll. Count a match
+   only if every selected book has a matching, nonempty hash. An extra poll
+   supplies the last comparison. Report runs of positive bid sums in numbers
+   of measured polls. A missing book breaks a run.
 
-Prices, sizes and fees are integers in millionths.
+Prices, sizes and cash use integer millionths. For a conservative quote at
+a fractional size, round each leg's proceeds down and its cost up to a micro-pUSD.
+Round the taker fee down separately on each leg as in PF-16.
+[Protocol facts](../../docs/protocol-facts.md)
 
-Facts are in [docs/protocol-facts.md](../../docs/protocol-facts.md).
+## Observed on 2026-11-30
 
-## Observed on 2026-11-26
+From 09:41:52 to 09:42:54 UTC, including the final hash check. The 15
+events had 385 selected outcomes, so each poll took one book request. All
+450 measured event polls (15 × 30) returned every selected book. All hashes
+matched the next poll in 72 of 450 (16.0%). Percentiles use nearest rank.
+For the 60 positive polls, the median is the 30th value when each measure
+is sorted separately.
 
-15 events with 363 tradable outcomes, 300 states two seconds apart, 12:45:12
-to 12:55:13 UTC. Of the 4,500 event states, 664 were held to the next read.
-
-**Selling side**
-
-| | |
+| Selling side | Window result |
 |---|---|
-| Bids summed to more than 1 pUSD | 675 of 4,500 states (95 of them held) |
-| Still a gain after taker fees | 0 |
-| Bid sum minus 1 | median -0.010, 90% 0.017, max 0.018 pUSD |
+| Best bids summed to more than 1 pUSD | 60 of 450 polls (13.3%) |
+| All hashes matched at the next poll among those above 1 | 8 of 60 |
+| Displayed bids covered 100 sets among those above 1 | 30 of 60 (50.0%) |
+| Cash exceeded split cost after taker fees at the tested size | 0 of 60 |
+| Bid sum minus 1 across all 450 polls | median −0.014, 90th percentile 0.014, max 0.016 pUSD |
 
-For 100 sets, in the 675 states above 1:
+Two events accounted for all 60 positive reads. The cash columns show the
+poll with the best after-fee result for each event, in pUSD. Both events had
+a taker rate of 0.05 on all selected legs.
 
-| | median | best |
-|---|---|---|
-| Gain before fees | 1.70 | 1.80 |
-| Taker fees | 4.57 | |
-| Gain after fees | -2.87 | -0.78 |
-| Sets the bids could take | 11 | 91 |
+| Event | Positive polls | Legs with bids / selected | Smallest bid (sets) | Sets priced | Cash less split cost | Taker fees | Cash less cost and fees |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| NBA: 2027 Champion | 30/30 | 24/30 | 887.58 | 100 | 1.40000 | 4.54540 | −3.14540 |
+| PGL Major Singapore 2026: Winner | 30/30 | 20/22 | 35 | 35 | 0.56000 | 1.48497 | −0.92497 |
 
-![In the 675 states with bid sums above 1 pUSD, the median quoted gain per 100 sets was +1.70 pUSD before taker fees and −2.87 pUSD after. Even the best after-fee result was a loss of 0.78 pUSD.](figures/quoted-sale-gains.svg)
+![Across the 60 positive polls, the median quoted cash above split cost was +0.56000 pUSD before taker fees and −3.14540 after fees. The best after-fee result was −0.92497 pUSD. Each poll used its displayed depth, capped at 100 sets.](figures/quoted-sale-gains.svg)
 
-- Two events, with 30 and 32 outcomes at a fee rate of 0.05, had bids summing
-  to about 1.017 in all 300 states: the whole ten minutes.
-- Two more were above 1 for at most 46 and 86 seconds. The second, 27
-  outcomes at a rate of 0.01 and a bid sum of 1.001, came closest to a gain:
-  0.78 pUSD short on 100 sets.
-- The one event with no fee (22 outcomes) never had bids above 0.931.
-
-**Buying side**
-
-| | |
+| Buying side | Window result |
 |---|---|
-| Events whose tradable outcomes are a complete set | 4 of 15 |
-| Their states with an ask on every outcome | 1,200 of 1,200 |
-| Asks summed to less than 1 pUSD | 0 |
-| Ask sum minus 1 | median 0.007, 90% 0.081, max 0.091 pUSD |
+| Events that passed the complete-set filter | 4 of 15 |
+| Polls with an ask on every selected leg of those events | 120 of 120 (4 × 30) |
+| Complete ask sum below 1 pUSD | 0 of 120 |
+| Ask sum minus 1 across those 120 polls | median 0.018, 90th percentile 0.029, max 0.030 pUSD |
 
-The other 11 events can gain outcomes, so their asks were not summed.
+The remaining 11 events were augmented. No selected market in this window
+had `negRiskOther` set.
+
+At Polygon block 98217516 (09:42:36 UTC), a separate read through Multicall3
+checked the pUSD adapter, the question count and one YES token ID per event
+(PF-22, PF-38, PF-39). The CTF adapter returned 0 bps from `getFeeBips` for
+all 15 market IDs (PF-40). The polling script assumes zero conversion fees
+on each run. A positive fee would reduce the YES shares on the converted legs.
 
 ## Reading the result
 
-- **This gap is real, unlike the one in lesson 7.** Separate books can
-  disagree, and they do: the bids of two events summed to more than 1 for
-  the whole ten minutes.
-- **The fee is the band.** Every leg sold pays `rate * p * (1 - p)`. Over an
-  event with dozens of outcomes those fees add up to several times the gap.
-  This is the 60 bps band of lesson 1 again: prices are free to sit apart by
-  less than it costs to trade them together, and nothing pulls them closer.
-  The one event without a fee showed no gap, which fits, but it is one event.
-- **More outcomes, wider band.** A gap between two pools costs two fees. A
-  gap across 30 books costs 30.
-- **Depth is set by the thinnest leg.** The number of sets that can be sold
-  is the smallest of the bid sizes. The long tail of an event is where the
-  bids are smallest.
-- **Asks below 1 mean nothing without a complete set.** In an event that can
-  gain outcomes, the named outcomes are not all the ways it can end, and the
-  share of "none of these" is not for sale (PF-17). A sum of asks below 1
-  there is the price of that missing outcome, not a gain.
-- **The two sides are not the same trade.** Selling is done when the sales
-  settle. Buying leaves a position that pays only at resolution: the money is
-  tied up until then, and the payout depends on how the event is resolved.
+- The NBA and PGL bids summed to more than 1 in all 30 measured polls.
+  Only 5 NBA and 3 PGL polls matched every hash at the next read.
+  Each hash describes one book. Whether the quotes coexisted and how long a
+  positive sum lasted between polls are unknown.
+- The earlier window on 2026-11-26, 12:45:12–12:55:13 UTC, reported a
+  maximum depth of 91 sets in its 675 positive polls. The 100-set cash
+  figures for those polls were extrapolations. In the new window half of
+  the positive polls had depth for 100 sets. At the sizes quoted here,
+  taker fees exceeded the cash surplus. Fee rounding on each leg can change
+  the sign at a smaller size.
+- Fees depend on prices and rates as well as the number of bids taken.
+  The smallest quoted bid size limits a sale across those bids. The script
+  records the minimum size and does not identify which outcome supplied it.
+- Selling brings in cash for the legs with bids. In the NBA example, 6
+  selected outcomes had no bid. Their YES shares remained in the basket and
+  could still pay at resolution.
+  On the buy side, holding a genuinely complete set to resolution pays
+  1 pUSD per set whichever outcome wins (PF-17). For an incomplete basket,
+  named asks totaling 0.80 pUSD quote only those shares. The 0.20 difference
+  supplies no quote for “Other”.
 
 ## What this lesson cannot tell
 
-- It prices a taker on every leg. Someone who rests orders pays no fee
-  (PF-16) and takes the risk that only some legs fill. That is market making,
-  not arbitrage, and it is not measured here.
-- The conversion in step 3 is taken from the documentation. Whether it costs
-  anything, and its gas, were not checked (PF-17).
-- It samples every two seconds and cannot read a past state again. The
-  numbers are a sample.
-- It does not look for outcomes of *different* events that imply each other.
+The books do not show whether every leg would fill together at the displayed
+price and size. The calculation omits gas, order-size rules, deeper levels
+and the eventual value of unsold shares. No split, conversion, trade or
+settlement was executed. Whether conversion would succeed in a partly
+resolved event was not checked. The earlier window's books were unavailable
+for repricing at their displayed sizes.
 
 ## Offline checks
 

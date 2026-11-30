@@ -496,11 +496,12 @@ schedule or rate leaves the fee unknown.
 ### PF-17
 
 A negative-risk event groups binary markets whose outcomes exclude each other.
-Exactly one market in the group resolves YES and every other one resolves NO;
-there is no partial payout. One NO share of any market in the group can be
-converted, atomically, into one YES share of every other market in the group.
-Together with a split (PF-13), `1 pUSD` therefore becomes one YES of every
-outcome: split it into YES and NO of one market, then convert that NO.
+Exactly one market in the group resolves YES and every other one resolves NO.
+There is no partial payout. One YES of each possible winner therefore pays
+`1 pUSD` in total at resolution. A split (PF-13) supplies one YES and one NO
+of the chosen market. The NO can be converted atomically into YES of every
+other market. Receiving one full YES on each converted leg requires a zero
+conversion deduction. PF-40 gives the CTF adapter's per-market deduction.
 
 An augmented negative-risk event can gain outcomes after trading starts. It
 has named outcomes, placeholder outcomes that may be named later, and one
@@ -510,13 +511,12 @@ outcomes only.
 
 - **Source:** [Negative Risk Markets](https://docs.polymarket.com/concepts/negative-risk.md),
   [Markets & Events](https://docs.polymarket.com/concepts/markets-events.md),
-  [Positions & Tokens](https://docs.polymarket.com/concepts/positions-tokens.md).
-  Taken from the documentation; the conversion was not checked against the
-  contracts, and whether it costs a fee or works while some markets of the
-  group are already resolved was not checked. The documentation describes the
-  conversion from NO to YES only; no way to turn one YES of every outcome
-  back into pUSD before resolution was found in it.
-- **Checked:** 2026-11-26
+  [Positions & Tokens](https://docs.polymarket.com/concepts/positions-tokens.md),
+  [CTF adapter fee and YES transfer](https://github.com/Polymarket/neg-risk-ctf-adapter/blob/f78b35b0863b4308a431ca307d06f49b2ea65e78/src/NegRiskAdapter.sol#L330-L355).
+  Corrected the one-for-one conversion to account for the fee in the adapter
+  source. Conversion with partly resolved groups was not checked. The
+  documentation describes the conversion from NO to YES only.
+- **Checked:** 2026-11-30
 
 ### PF-18
 

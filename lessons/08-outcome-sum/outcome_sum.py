@@ -6,11 +6,10 @@ per outcome, of which exactly one resolves YES (PF-17). Each market has its
 own order book and nothing matches orders across them. This script polls the
 books of the most traded such events and measures two sums.
 
-- Best YES bids. 1 pUSD can be turned into one YES of every outcome, so bids
-  that sum to more than 1 are a gain before fees, at once.
-- Best YES asks. One YES of every outcome pays 1 pUSD when the event
-  resolves, so asks that sum to less than 1 are a gain before fees, later,
-  and only if the outcomes on offer are all the outcomes there are.
+- Best YES bids. Compare the quoted cash from selling the legs that have bids
+  with the collateral for a set, assuming a fee-free conversion (PF-17, PF-40).
+- Best YES asks. Compare the quoted cost with the payout at resolution only
+  when the offered outcomes cover every possible winner.
 
 Read-only: `GET /events` on the Gamma API and `POST /books` on the CLOB API
 (PF-14, PF-18). No account, no key, no order. Protocol facts are cited by id
@@ -20,11 +19,13 @@ from docs/protocol-facts.md.
 import argparse
 import gzip
 import json
+import math
 import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 GAMMA_URL = "https://gamma-api.polymarket.com"
 CLOB_URL = "https://clob.polymarket.com"
@@ -35,7 +36,7 @@ MICRO = 10**6
 # PF-16: fees are kept to 5 decimal places of pUSD.
 FEE_STEP = 10
 
-REFERENCE_SETS = 100 * MICRO  # gains and fees are quoted for 100 sets
+REFERENCE_SETS = 100 * MICRO
 
 BOOKS_PER_REQUEST = 500  # PF-14
 EVENTS_LISTED = 50  # PF-18: the largest page served without compression
@@ -71,8 +72,8 @@ def measure_event(legs, complete):
     """Both sums for one state of an event.
 
     `legs` holds one entry per tradable outcome: its fee rate and its best YES
-    bid and ask. Prices are millionths of a pUSD per share; gains and fees are
-    millionths of a pUSD for REFERENCE_SETS sets.
+    bid and ask. Cash and fees are in millionths of a pUSD at the smaller of
+    best-level depth and REFERENCE_SETS. Selling assumes fee-free conversion.
 
     Selling does not need every outcome: an outcome with no bid stays unsold.
     Buying does: `ask_sum` is None unless the outcomes are a complete set
@@ -80,23 +81,29 @@ def measure_event(legs, complete):
     """
     bids = [(leg["bid"], leg["rate"]) for leg in legs if leg["bid"]]
     bid_sum = sum(price for (price, _), _ in bids)
-    sell_fees = sum(taker_fee(REFERENCE_SETS, price, rate) for (price, _), rate in bids)
+    sell_size = min((size for (_, size), _ in bids), default=0)
+    sell_sets = min(REFERENCE_SETS, sell_size)
+    proceeds = sum(sell_sets * price // MICRO for (price, _), _ in bids)
+    sell_fees = sum(taker_fee(sell_sets, price, rate) for (price, _), rate in bids)
     result = {
         "bid_sum": bid_sum,
         "bid_legs": len(bids),
         "sell_fees": sell_fees,
-        "sell_net": REFERENCE_SETS * (bid_sum - MICRO) // MICRO - sell_fees,
-        "sell_size": min((size for (_, size), _ in bids), default=0),
+        "sell_net": proceeds - sell_sets - sell_fees,
+        "sell_size": sell_size,
         "ask_sum": None,
     }
     if complete and all(leg["ask"] for leg in legs):
         ask_sum = sum(leg["ask"][0] for leg in legs)
-        buy_fees = sum(taker_fee(REFERENCE_SETS, leg["ask"][0], leg["rate"]) for leg in legs)
+        buy_size = min(leg["ask"][1] for leg in legs)
+        buy_sets = min(REFERENCE_SETS, buy_size)
+        cost = sum((buy_sets * leg["ask"][0] + MICRO - 1) // MICRO for leg in legs)
+        buy_fees = sum(taker_fee(buy_sets, leg["ask"][0], leg["rate"]) for leg in legs)
         result.update(
             ask_sum=ask_sum,
             buy_fees=buy_fees,
-            buy_net=REFERENCE_SETS * (MICRO - ask_sum) // MICRO - buy_fees,
-            buy_size=min(leg["ask"][1] for leg in legs),
+            buy_net=buy_sets - cost - buy_fees,
+            buy_size=buy_size,
         )
     return result
 
@@ -113,9 +120,8 @@ def is_tradable(market):
 def is_complete(event):
     """Whether the tradable outcomes are all the outcomes that can still win.
 
-    PF-17: an augmented event can gain outcomes, and its unnamed ones are not
-    traded, so it never qualifies. Otherwise every outcome must be tradable or
-    already resolved NO.
+    PF-17: an augmented event can gain outcomes, so it never qualifies.
+    Otherwise every outcome must pass the trading flags or already be resolved NO.
     """
     if event.get("negRiskAugmented"):
         return False
@@ -140,11 +146,11 @@ def longest_run(flags):
 def quantile(values, q):
     """Nearest-rank quantile: always one of the observed values."""
     ordered = sorted(values)
-    rank = -(-q * len(ordered) // 1)  # ceiling
-    return ordered[max(int(rank), 1) - 1]
+    rank = math.ceil(Decimal(str(q)) * len(ordered))
+    return ordered[max(rank, 1) - 1]
 
 
-def fetch_json(url, payload=None):
+def fetch_json(url, payload=None, cache_file=None):
     body = None if payload is None else json.dumps(payload).encode()
     request = urllib.request.Request(
         url,
@@ -156,26 +162,39 @@ def fetch_json(url, payload=None):
         },
     )
     for attempt in range(4):
+        delay = 2 ** (attempt + 1)
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
                 raw = response.read()
                 if response.headers.get("Content-Encoding") == "gzip":
                     raw = gzip.decompress(raw)
-                return json.loads(raw)
+                if cache_file is not None:
+                    with gzip.open(cache_file, "wb", compresslevel=1) as saved:
+                        saved.write(raw)
+                return json.loads(raw, parse_float=Decimal)
         except (urllib.error.URLError, TimeoutError) as error:
+            if isinstance(error, urllib.error.HTTPError):
+                if 400 <= error.code < 500 and error.code != 429:
+                    raise
+                retry_after = error.headers.get("Retry-After", "")
+                if retry_after.isdigit():
+                    delay = max(delay, int(retry_after))
             if attempt == 3:
                 raise RuntimeError(f"{url} failed: {error}") from None
-            time.sleep(1 + attempt)
+            time.sleep(delay)
 
 
 def fee_rate(market):
     """The market's taker fee rate in millionths, or None if it cannot be applied."""
-    schedule = market.get("feeSchedule")
-    if not market.get("feesEnabled") or not schedule:
+    if market.get("feesEnabled") is False:
         return 0
-    if schedule.get("exponent") != 1:
-        return None  # PF-16 covers the published formula only
-    return to_micro(str(schedule["rate"]))
+    schedule = market.get("feeSchedule") or {}
+    if market.get("feesEnabled") is not True or schedule.get("exponent") != 1:
+        return None
+    try:
+        return to_micro(str(schedule.get("rate")))
+    except (InvalidOperation, ValueError):
+        return None
 
 
 def yes_token(market):
@@ -187,11 +206,12 @@ def yes_token(market):
     return str(ids[0]) if len(ids) == 2 else None
 
 
-def pick_events(count):
+def pick_events(count, cache_dir=None):
     """The `count` most traded negative-risk events. PF-17, PF-18."""
     listed = fetch_json(
         f"{GAMMA_URL}/events?active=true&closed=false"
-        f"&order=volume24hr&ascending=false&limit={EVENTS_LISTED}"
+        f"&order=volume24hr&ascending=false&limit={EVENTS_LISTED}",
+        cache_file=cache_dir / "events.json.gz" if cache_dir is not None else None,
     )
     events = []
     for event in listed:
@@ -218,48 +238,56 @@ def pick_events(count):
     return events
 
 
-def read_books(tokens):
+def read_books(tokens, cache_dir=None, poll=0):
     books = {}
     for start in range(0, len(tokens), BOOKS_PER_REQUEST):
         chunk = [{"token_id": token} for token in tokens[start : start + BOOKS_PER_REQUEST]]
-        for book in fetch_json(f"{CLOB_URL}/books", chunk):
+        cache_file = (
+            cache_dir / f"books-{poll:04d}-{start:04d}.json.gz" if cache_dir is not None else None
+        )
+        for book in fetch_json(f"{CLOB_URL}/books", chunk, cache_file=cache_file):
             books[book["asset_id"]] = book
     return books
 
 
-def observe(events, polls, interval):
+def observe(events, polls, interval, cache_dir=None):
     """Read every book `polls + 1` times; measure each event in the first `polls`.
 
-    The books of an event belong to different markets and share no timestamp,
-    so one response does not prove they stood side by side. A state counts as
-    `held` when every book of the event has the same hash in the next read
-    (PF-14): then all of them did stand side by side, for that long.
+    A missing book makes that event's sums unknown. `held` compares nonempty
+    per-book hashes at two reads (PF-14). The intervening quotes are unknown.
     """
     tokens = [outcome["token"] for event in events for outcome in event["outcomes"]]
     for event in events:
         event["states"] = []
-    previous = {}
+    windows = []
     for poll in range(polls + 1):
         started = time.monotonic()
-        books = read_books(tokens)
-        for index, event in enumerate(events):
+        read_start = datetime.now(timezone.utc).isoformat()
+        books = read_books(tokens, cache_dir, poll)
+        windows.append((read_start, datetime.now(timezone.utc).isoformat()))
+        for event in events:
             event_books = [books.get(outcome["token"]) for outcome in event["outcomes"]]
-            fingerprint = tuple(book and book["hash"] for book in event_books)
-            if index in previous:
-                earlier = previous.pop(index)
-                earlier["held"] = earlier["fingerprint"] == fingerprint
+            fingerprint = tuple(
+                book.get("hash") if book is not None else None for book in event_books
+            )
+            if poll:
+                earlier = event["states"][-1]
+                earlier["held"] = all(fingerprint) and earlier["fingerprint"] == fingerprint
             if poll == polls:
                 continue
-            legs = [
-                {"rate": outcome["rate"], **top_of_book(book)}
-                for outcome, book in zip(event["outcomes"], event_books)
-            ]
-            state = measure_event(legs, event["complete"])
+            if None in event_books:
+                state = {"bid_sum": None, "ask_sum": None}
+            else:
+                legs = [
+                    {"rate": outcome["rate"], **top_of_book(book)}
+                    for outcome, book in zip(event["outcomes"], event_books)
+                ]
+                state = measure_event(legs, event["complete"])
             state["fingerprint"] = fingerprint
             event["states"].append(state)
-            previous[index] = state
         if poll < polls:
             time.sleep(max(0.0, interval - (time.monotonic() - started)))
+    return windows
 
 
 def pusd(amount, places=4):
@@ -276,35 +304,39 @@ def spread_line(values, places=4):
 
 def count_line(label, chosen, states):
     held = sum(1 for state in chosen if state["held"])
-    print(f"  {label:<44} {len(chosen):6d} of {len(states)}   ({held} held to the next read)")
+    print(f"  {label:<44} {len(chosen):6d} of {len(states)}   ({held} matched the next read)")
 
 
 def report(events, interval):
-    states = [state for event in events for state in event["states"]]
+    attempts = [state for event in events for state in event["states"]]
+    states = [state for state in attempts if state["bid_sum"] is not None]
     sets = REFERENCE_SETS // MICRO
     held = sum(1 for state in states if state["held"])
-    print(f"  event states read                  {len(states):6d}")
-    print(f"  every book the same in the next read {held:4d}")
+    print(f"  event polls with every selected book   {len(states)} of {len(attempts)}")
+    print(f"  all hashes matched at the next read    {held} of {len(states)}")
     print()
 
-    print("selling one YES of every outcome at the best bids; the set is made from 1 pUSD")
-    count_line("bids sum to more than 1 pUSD", [s for s in states if s["bid_sum"] > MICRO], states)
-    count_line("still a gain after taker fees", [s for s in states if s["sell_net"] > 0], states)
-    print(f"  bid sum minus 1:  {spread_line([s['bid_sum'] - MICRO for s in states])} pUSD")
+    print(f"selling at best bids, up to {sets} sets, assuming fee-free conversion")
     above = [s for s in states if s["bid_sum"] > MICRO]
+    count_line("bids sum to more than 1 pUSD", above, states)
+    count_line("cash above split cost after taker fees", [s for s in above if s["sell_net"] > 0], above)
+    if states:
+        print(f"  bid sum minus 1:  {spread_line([s['bid_sum'] - MICRO for s in states])} pUSD")
     if above:
-        print(f"  when above 1, for {sets} sets:")
+        at_cap = [state for state in above if state["sell_size"] >= REFERENCE_SETS]
+        count_line(f"bid sizes cover {sets} sets", at_cap, above)
+        print("  when above 1, at the size quoted for each poll:")
         gross = [s["sell_net"] + s["sell_fees"] for s in above]
-        print(f"    gain before fees  {spread_line(gross, 2)} pUSD")
-        print(f"    taker fees        {spread_line([s['sell_fees'] for s in above], 2)} pUSD")
-        print(f"    gain after fees   {spread_line([s['sell_net'] for s in above], 2)} pUSD")
-        print(f"    sets the bids can take  {spread_line([s['sell_size'] for s in above], 2)}")
+        print(f"    cash less split cost  {spread_line(gross, 6)} pUSD")
+        print(f"    taker fees            {spread_line([s['sell_fees'] for s in above], 6)} pUSD")
+        print(f"    cash less cost and fees  {spread_line([s['sell_net'] for s in above], 6)} pUSD")
+        print(f"    smallest size at a quoted bid  {spread_line([s['sell_size'] for s in above], 6)} sets")
     print()
 
     whole = [state for event in events if event["complete"] for state in event["states"]]
     offered = [s for s in whole if s["ask_sum"] is not None]
     complete = sum(1 for event in events if event["complete"])
-    print("buying one YES of every outcome at the best asks; one of them pays 1 pUSD at the end")
+    print(f"buying complete sets at best asks, up to {sets} sets, for 1 pUSD per set at resolution")
     print(f"  events whose tradable outcomes are a complete set   {complete} of {len(events)}")
     print(f"  their states with an ask on every outcome           {len(offered)} of {len(whole)}")
     if offered:
@@ -314,18 +346,23 @@ def report(events, interval):
         print(f"  ask sum minus 1:  {spread_line([s['ask_sum'] - MICRO for s in offered])} pUSD")
     print()
 
-    print("each event")
+    print(f"each event, longest run in measured polls (target interval {interval:g} s)")
     print(
         f"  {'event':<36} {'out':>3} {'set':>4} {'rate':>5}  {'bid sum':>17}"
         f"  {'ask sum':>17}  {'>1':>5} {'longest':>7}  {'best net':>8}"
     )
     print(
         f"  {'':<36} {'':>3} {'':>4} {'':>5}  {'median      max':>17}"
-        f"  {'min   median':>17}  {'':>5} {'':>7}  {f'/{sets} sets':>8}"
+        f"  {'min   median':>17}  {'polls':>5} {'polls':>7}  {'pUSD':>8}"
     )
     for event in events:
         observed = event["states"]
-        bid_sums = [s["bid_sum"] for s in observed]
+        bid_sums = [s["bid_sum"] for s in observed if s["bid_sum"] is not None]
+        bids = (
+            f"{pusd(quantile(bid_sums, 0.5), 3):>7} {pusd(max(bid_sums), 3):>8}"
+            if bid_sums
+            else "-"
+        )
         ask_sums = [s["ask_sum"] for s in observed if s["ask_sum"] is not None]
         asks = (
             f"{pusd(min(ask_sums), 3):>7} {pusd(quantile(ask_sums, 0.5), 3):>8}"
@@ -334,13 +371,15 @@ def report(events, interval):
         )
         rates = sorted({outcome["rate"] for outcome in event["outcomes"]})
         rate = f"{rates[0] / MICRO:.2f}" if len(rates) == 1 else "mix"
-        run = longest_run(s["bid_sum"] > MICRO for s in observed)
+        run = longest_run(s["bid_sum"] is not None and s["bid_sum"] > MICRO for s in observed)
+        nets = [s["sell_net"] for s in observed if s.get("sell_size")]
+        best = pusd(max(nets), 6) if nets else "-"
         print(
             f"  {event['title'][:36]:<36} {len(event['outcomes']):>3}"
             f" {'yes' if event['complete'] else 'no':>4} {rate:>5}"
-            f"  {pusd(quantile(bid_sums, 0.5), 3):>7} {pusd(max(bid_sums), 3):>8}"
+            f"  {bids:>17}"
             f"  {asks:>17}  {sum(1 for b in bid_sums if b > MICRO):>5}"
-            f" {run * interval:>6.0f}s  {pusd(max(s['sell_net'] for s in observed), 2):>8}"
+            f" {run:>7}  {best:>8}"
         )
 
 
@@ -354,20 +393,30 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.events <= EVENTS_LISTED:
         parser.error(f"--events must be between 1 and {EVENTS_LISTED}")
+    if args.polls < 1 or not math.isfinite(args.interval) or args.interval <= 0:
+        parser.error("--polls and --interval must be positive")
 
-    events = pick_events(args.events)
+    listing_start = datetime.now(timezone.utc)
+    cache_dir = Path(__file__).resolve().parent / "data" / listing_start.strftime("%Y%m%dT%H%M%S%fZ")
+    cache_dir.mkdir(parents=True)
+    events = pick_events(args.events, cache_dir)
     if not events:
-        raise SystemExit("No negative-risk event was listed.")
+        raise SystemExit("No eligible negative-risk event in the listing.")
 
-    started = datetime.now(timezone.utc)
-    observe(events, args.polls, args.interval)
-    ended = datetime.now(timezone.utc)
+    windows = observe(events, args.polls, args.interval, cache_dir)
+    metadata = {
+        "listing_start": listing_start.isoformat(),
+        "events_requested": args.events,
+        "target_interval_s": args.interval,
+        "book_read_windows": windows,
+    }
+    (cache_dir / "window.json").write_text(json.dumps(metadata, indent=2) + "\n")
     outcomes = sum(len(event["outcomes"]) for event in events)
     print(
-        f"{len(events)} events with {outcomes} tradable outcomes,"
-        f" {args.polls} states {args.interval:g} s apart,"
-        f" {started:%Y-%m-%d %H:%M:%S} .. {ended:%H:%M:%S} UTC"
+        f"{len(events)} events with {outcomes} selected outcomes, {args.polls} measured polls"
+        f" plus one hash check, {windows[0][0]} .. {windows[-1][1]}"
     )
+    print(f"  cached responses and UTC read windows: data/{cache_dir.name}")
     report(events, args.interval)
 
 
