@@ -10,6 +10,7 @@ from tempfile import NamedTemporaryFile
 
 
 RPC = "https://ethereum-rpc.publicnode.com"
+ARCHIVE_RPC = "https://eth.drpc.org"
 BEACON = "https://ethereum-beacon-api.publicnode.com/eth/v1"
 KLINES = "https://data-api.binance.vision/api/v3/klines"
 DATA = Path(__file__).resolve().parent / "data"
@@ -79,12 +80,12 @@ def request_json(url, body=None):
         time.sleep(delay)
 
 
-def rpc_batch(method, params):
+def rpc_batch(method, params, endpoint=RPC):
     calls = [
         {"jsonrpc": "2.0", "id": index, "method": method, "params": arguments}
         for index, arguments in enumerate(params)
     ]
-    replies = request_json(RPC, calls if len(calls) > 1 else calls[0])
+    replies = request_json(endpoint, calls if len(calls) > 1 else calls[0])
     if isinstance(replies, dict):
         replies = [replies]
     ordered = {reply["id"]: reply["result"] for reply in replies}
@@ -190,8 +191,8 @@ class Window:
             try:
                 rows = self.cached(f"{symbol}-{low}-{high}", closed_page)
             except Unavailable as error:
-                print(f"{symbol} price coverage stops at {low}: {error}")
-                break
+                print(f"{symbol} candle page unavailable for opening seconds {low}..{high}: {error}")
+                continue
             for row in rows:
                 opened, closed = row[0], row[6]
                 if opened % 1000 or closed != opened + 999 or not low <= opened // 1000 <= high:
@@ -216,27 +217,31 @@ class Window:
             return [int(genesis["data"]["genesis_time"]), int(spec["data"]["SECONDS_PER_SLOT"])]
 
         def proposer(slot, block_hash):
+            time.sleep(0.4)
             response = request_json(f"{BEACON}/beacon/blinded_blocks/{slot}")
             message = response["data"]["message"]
             payload = message["body"]["execution_payload_header"]
             if (response["execution_optimistic"] or int(message["slot"]) != slot
                     or payload["block_hash"] != block_hash):
                 raise ValueError(f"Beacon block at slot {slot} does not match the execution header")
-            time.sleep(0.4)
             return int(message["proposer_index"])
 
         try:
             genesis, seconds_per_slot = self.cached("beacon-clock", clock)
-            for block, header in sorted(headers.items()):
-                slot, remainder = divmod(int(header["timestamp"], 16) - genesis, seconds_per_slot)
-                if remainder:
-                    raise ValueError(f"execution timestamp is off the slot clock at block {block}")
-                block_hash = header["hash"]
+        except Unavailable as error:
+            print(f"Incomplete Beacon proposer coverage: {error}")
+            return proposers
+        for block, header in sorted(headers.items()):
+            slot, remainder = divmod(int(header["timestamp"], 16) - genesis, seconds_per_slot)
+            if remainder:
+                raise ValueError(f"execution timestamp is off the slot clock at block {block}")
+            block_hash = header["hash"]
+            try:
                 proposers[block] = self.cached(
                     f"proposers/{block_hash}", lambda: proposer(slot, block_hash)
                 )
-        except Unavailable as error:
-            print(f"Incomplete Beacon proposer coverage: {error}")
+            except Unavailable as error:
+                print(f"Beacon proposer unavailable for block {block}: {error}")
         return proposers
 
 
@@ -269,7 +274,11 @@ def multicall_words(calls, block_hash):
         offset += len(tail) // 2
     data = "0x82ad56cb" + word(32) + word(len(calls)) + "".join(heads + tails)
     params = [{"to": MULTICALL, "data": data}, {"blockHash": block_hash, "requireCanonical": True}]
-    raw = bytes.fromhex(rpc_batch("eth_call", [params])[0][2:])
+    try:
+        reply = rpc_batch("eth_call", [params])
+    except Unavailable:
+        reply = rpc_batch("eth_call", [params], ARCHIVE_RPC)
+    raw = bytes.fromhex(reply[0][2:])
 
     def number(position):
         field = raw[position : position + 32]

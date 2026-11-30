@@ -37,8 +37,10 @@ class Swap:
     quote: int
 
     @property
-    def buys_weth(self):
-        return self.weth > 0 or (self.weth == 0 and self.quote < 0)
+    def buys_weth(self) -> bool | None:
+        if self.weth == 0 or self.quote == 0:
+            return None
+        return self.weth > 0
 
 
 @dataclass(frozen=True)
@@ -83,7 +85,10 @@ def first_swaps(swaps):
         if position in positions:
             raise ValueError(f"duplicate swap log at {position}")
         positions.add(position)
-        key = (swap.block, swap.pool, swap.buys_weth)
+        buys_weth = swap.buys_weth
+        if buys_weth is None:
+            continue
+        key = (swap.block, swap.pool, buys_weth)
         if key not in seen:
             first.append(swap)
             seen.add(key)
@@ -322,7 +327,7 @@ def run(window):
         if trades:
             listed.add(quote)
         print(f"ETH{quote}: {len(prices[quote])}/{high + max(HORIZONS) - low + 1} second closes,"
-              f" {trades} exchange trades in the block window")
+              f" {trades} trades in available candles opening within the block window")
     candidates, rejected = select(first, headers, receipts, listed)
     candidate_headers = {trade.swap.block: headers[trade.swap.block] for trade in candidates}
     proposers = window.proposers(candidate_headers)

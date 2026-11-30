@@ -85,6 +85,22 @@ class FilterTest(unittest.TestCase):
         self.assertEqual(passed, [])
         self.assertEqual(rejected, {"zero priority fee": 1})
 
+    def test_same_token_repayment_leaves_first_weth_trade_available(self):
+        cases = (
+            ((1004, 0, 1000, 0), (0, -4), (200 * fp.MICRO, 0, 0, fp.WEI)),
+            ((0, 1004, 0, 1000), (-4, 0), (0, fp.WEI, 200 * fp.MICRO, 0)),
+        )
+        for repayment, net, trade in cases:
+            with self.subTest(net=net):
+                early = swap_log(V2, repayment, tx_index=2, log_index=10)
+                later = swap_log(V2, trade, tx_index=3, log_index=11)
+                swap = fp.decode_swap(early)
+                self.assertEqual((swap.weth, swap.quote), net)
+                first = fp.first_swaps([swap, fp.decode_swap(later)])
+                receipts = {log["transactionHash"]: receipt(log) for log in (early, later)}
+                passed, _ = fp.select(first, {7: HEADER}, receipts, {"USDC"})
+                self.assertEqual([candidate.swap.tx_index for candidate in passed], [3])
+
     def test_two_swaps_in_one_receipt_even_outside_the_sample(self):
         log = swap_log()
         for topic in (fp.V2_SWAP, fp.V3_SWAP, fp.V4_SWAP):
@@ -154,6 +170,31 @@ class MarkoutTest(unittest.TestCase):
         self.assertEqual(fp.combined_curve([buy, sell], marks, prices, {7: HEADER}),
                          dict.fromkeys(fp.HORIZONS, 0))
 
+    def test_negative_combined_mark_rounds_down_to_wei(self):
+        buy = replace(fp.decode_swap(swap_log()), quote=-4 * fp.MICRO)
+        prices = {"USDC": {100 + offset: 3 * public.PRICE_UNIT for offset in fp.HORIZONS}}
+        marks = {buy: fp.at_horizons(buy, 100, prices)}
+        # The buy loses one USDC, or one third of an ETH.
+        self.assertEqual(fp.combined_curve([buy], marks, prices, {7: HEADER}),
+                         dict.fromkeys(fp.HORIZONS, -333_333_333_333_333_334))
+
+    def test_pool_and_combined_curves_use_only_fully_priced_swaps(self):
+        buy = fp.decode_swap(swap_log())
+        partial = fp.decode_swap(swap_log(block=8))
+        headers = {7: HEADER, 8: dict(HEADER, timestamp=hex(200))}
+        seconds = [100 + offset for offset in fp.HORIZONS] + [200]
+        prices = {"USDC": dict.fromkeys(seconds, 250 * public.PRICE_UNIT)}
+        swaps = [buy, partial]
+        candidates = [fp.Candidate(swap, SENDER, 99_999, 1) for swap in swaps]
+        marks = {swap: fp.at_horizons(swap, fp.timestamp(headers[swap.block]), prices) for swap in swaps}
+        output = io.StringIO()
+        with redirect_stdout(output):
+            fp.report_pools(swaps, candidates, dict.fromkeys(public.POOLS, 0), marks,
+                            {"USDC"}, prices, headers)
+        for label, cell in ((V2.name, "+50.00 (+2500.00)"), ("All pools (WETH)", "+0.20000 (+2000.00)")):
+            self.assertIn(f"{label} | 1/2 | " + " | ".join([cell] * len(fp.HORIZONS)),
+                          output.getvalue().splitlines())
+
     def test_one_wei_and_eight_decimal_price_are_preserved(self):
         dust = replace(fp.decode_swap(swap_log()), weth=-1, quote=0)
         price = public.price_ticks("100.1234567800")
@@ -188,8 +229,31 @@ class MarkoutTest(unittest.TestCase):
         self.assertEqual((len(prices), trades), (2, 4))
         self.assertNotIn(1110, prices)
 
+    def test_missing_first_page_preserves_later_prices_and_listing_evidence(self):
+        window = public.Window(7, 7, True)
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()):
+            window.directory = Path(temp)
+            for low, high in ((1099, 2098), (2099, 3098), (3099, 3697)):
+                rows = [candle(second, "200", 4 if second < 1793 else 3)
+                        for second in range(low, high + 1)]
+                public.write_json(window.directory / f"ETHUSDC-{low}-{high}.json", rows)
+            prices, trades = window.prices("ETHUSDC", 100, 3688, 10)
+        self.assertEqual((len(prices), trades), (2599, 8464))
+        self.assertEqual(set(prices), set(range(1100, 3699)))
+
 
 class InputsTest(unittest.TestCase):
+    def test_unavailable_pool_state_retries_same_canonical_hash(self):
+        words = (32, 1, 32, 1, 64, 32, 18)
+        reply = {"id": 0, "result": "0x" + "".join(public.word(word) for word in words)}
+        with patch.object(public, "request_json", side_effect=[public.Unavailable("HTTP 403"), reply]) as request:
+            self.assertEqual(public.multicall_words([(public.WETH, "313ce567")], HASH), [18])
+        primary, fallback = (call.args for call in request.call_args_list)
+        self.assertEqual((primary[0], fallback[0]), (public.RPC, "https://eth.drpc.org"))
+        self.assertEqual(primary[1], fallback[1])
+        self.assertEqual(primary[1]["method"], "eth_call")
+        self.assertEqual(primary[1]["params"][1], {"blockHash": HASH, "requireCanonical": True})
+
     def test_http_429_backoff_honors_retry_after(self):
         error = urllib.error.HTTPError(public.RPC, 429, "rate limit", {"Retry-After": "9"}, None)
         with patch("urllib.request.urlopen", side_effect=[error, io.BytesIO(b"[42]")]), \
@@ -213,6 +277,16 @@ class InputsTest(unittest.TestCase):
             public.write_json(window.directory / "beacon-clock.json", [40, 12])
             with self.assertRaisesRegex(ValueError, "does not match"):
                 window.proposers({7: HEADER})
+
+    def test_missing_beacon_record_preserves_later_cached_proposer(self):
+        window = public.Window(7, 8, True)
+        next_hash = "0x" + "22" * 32
+        headers = {7: HEADER, 8: dict(HEADER, number="0x8", hash=next_hash, timestamp="0x70")}
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()):
+            window.directory = Path(temp)
+            public.write_json(window.directory / "beacon-clock.json", [40, 12])
+            public.write_json(window.directory / f"proposers/{next_hash}.json", 77)
+            self.assertEqual(window.proposers(headers), {8: 77})
 
     def test_offline_report_has_all_volume_but_one_passing_transaction(self):
         with tempfile.TemporaryDirectory() as temp, patch("urllib.request.urlopen", side_effect=AssertionError):
