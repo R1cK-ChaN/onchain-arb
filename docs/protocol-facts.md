@@ -1262,6 +1262,22 @@ Fee tiers are in millionths. At that block, token0 of the latter pool
   metadata through PF-22 at [block 20002247](https://etherscan.io/block/20002247).
 - **Checked:** 2026-11-30
 
+### PF-266
+
+During a PancakeSwap V3 swap the pool calls
+`pancakeV3SwapCallback(int256,int256,bytes)` on the swap caller
+(selector `0x23a69e75`). After checking payment, the pool emits
+`Swap(address,address,int256,int256,uint160,uint128,int24,uint128,uint128)`.
+Its topic is `0x19b47279256b2a23a1665c810c8d55a1758940ee09377d4f8d26497a3577dc83`.
+The sender and recipient are indexed. The seven data words end with the
+protocol fees in token0 and token1.
+
+- **Source:** [PancakeSwap V3 swap settlement](https://github.com/pancakeswap/pancake-v3-contracts/blob/986847948755cba528324d41be19480731c36c2a/projects/v3-core/contracts/PancakeV3Pool.sol#L802-L817),
+  [callback interface](https://github.com/pancakeswap/pancake-v3-contracts/blob/986847948755cba528324d41be19480731c36c2a/projects/v3-core/contracts/interfaces/callback/IPancakeV3SwapCallback.sol#L16-L20)
+  and [pool event declaration](https://github.com/pancakeswap/pancake-v3-contracts/blob/986847948755cba528324d41be19480731c36c2a/projects/v3-core/contracts/interfaces/pool/IPancakeV3PoolEvents.sol#L74-L84).
+  Selector and topic computed with `cast sig` and `cast keccak`.
+- **Checked:** 2026-11-30
+
 ## Polymarket
 
 These entries are about Polymarket, whose order book is kept off-chain by an
