@@ -23,11 +23,12 @@ Arbitrum endpoint. All three must serve the selected state and the pool and
 quoter contracts at that state. The Base fee estimate also needs a block
 from Fjord onward (July 10, 2024, 16:00:01 UTC). [PF-189](../../docs/protocol-facts.md#pf-189)
 
-The script caches the block headers it uses and the raw Multicall3 replies in
-the ignored `data/` directory. Each reply is keyed by chain, block hash and
-call data. It also writes `data/samples-<start>-<end>-<step>.json` with one
-row per target time. Start and end in this filename are Unix seconds. A
-repeat run reuses completed reads, including after an interruption. To update
+The script caches block headers and raw Multicall3 replies in the ignored
+`data/` directory. It checks each batch before saving the reply under its
+chain, block hash and call data. An online rerun fetches a fresh reply if
+a cached one fails validation. It also writes `data/samples-<start>-<end>-<step>.json`
+with one row per target time. Start and end in this filename are Unix seconds.
+A repeat run reuses valid reads, including after an interruption. To update
 an older samples file that lacks the directional prices, rerun the same window.
 
 ## What it does
@@ -44,12 +45,13 @@ an older samples file that lacks the directional prices, rerun the same window.
    | Base | `0xd0b53d9277642d899df5c87a3966a349a798f224` | [PF-188](../../docs/protocol-facts.md#pf-188) |
    | Arbitrum One | `0xc6962004f452be9203591991d15f6b388e09e8d0` | [PF-190](../../docs/protocol-facts.md#pf-190) |
 
-2. Starting below each chain's finalized head, narrow the search until two
-   adjacent headers bracket the target. Check the child's parent hash and
-   require `block time <= target < child time`. Ties go to the highest block
-   number. Use Base's millisecond field from Denim onward. Earlier Base
-   headers and the other two chains give whole seconds. The three clocks
-   describe recorded block times.
+2. For each chain, save the finalized head as the upper bound the first time
+   an end time is requested. Reuse that bound on later runs with the same end
+   time. Narrow the search until two adjacent headers bracket each target.
+   Check the child's parent hash and require `block time <= target < child time`.
+   Ties go to the highest block number. Use Base's millisecond field from
+   Denim onward. Earlier Base headers and the other two chains give whole
+   seconds. The three clocks describe recorded block times.
    They do not establish when a trader could have seen or acted on each state.
    [PF-66](../../docs/protocol-facts.md#pf-66) · [PF-190](../../docs/protocol-facts.md#pf-190)
 
@@ -59,10 +61,11 @@ an older samples file that lacks the directional prices, rerun the same window.
    divided by the lower one, minus one. [PF-22](../../docs/protocol-facts.md#pf-22) · [PF-56](../../docs/protocol-facts.md#pf-56) · [PF-187](../../docs/protocol-facts.md#pf-187)
 
    For the marginal return, quote one input atom in each direction and read
-   the ending price. At a tick boundary, a sale can cross an empty range
-   before reaching liquidity. For each route, let `r` be the first liquid sell
-   price divided by the first liquid buy price, both in USDC per WETH. Keep
-   the larger `r × (1 − buy fee) × (1 − sell fee) − 1`. Use exact fractions.
+   the ending price. Even if the current tick has zero liquidity, a quote
+   can reach a liquid range in its direction. For each route, let `r` be the
+   first liquid sell price divided by the first liquid buy price, both in
+   USDC per WETH. Keep the larger `r × (1 − buy fee) × (1 − sell fee) − 1`.
+   Use exact fractions.
    Count consecutive positive samples as one run while the buy chain stays
    the same. Measure the span from the first positive sample to the last.
    A single positive sample has a span of zero. [PF-290](../../docs/protocol-facts.md#pf-290)
@@ -84,11 +87,13 @@ an older samples file that lacks the directional prices, rerun the same window.
 
 ## Observed on November 30, 2026, 05:00–11:00 UTC
 
-All three pools returned both directional prices and both size quotes at
-all 73 targets, five minutes apart. In all 219 pool states, both probes
-returned the stored price. The largest difference between any two selected
-block timestamps was one second. The balances are rounded down to whole
-tokens at the first target.
+Replaying the cached replies gave both directional prices and both size
+quotes for all three pools at all 73 targets, five minutes apart.
+All 219 pool states had positive liquidity at the starting tick, and both
+probes returned the stored price in every state. At each target we compared
+the three selected block timestamps. The largest difference within a target
+was one second.
+The balances are rounded down to whole tokens at the first target.
 
 | Chain | First block at 05:00 | Last block at 11:00 | Largest lag behind target | WETH in pool at 05:00 | USDC in pool at 05:00 |
 |---|---:|---:|---:|---:|---:|
@@ -105,6 +110,89 @@ basis points, over the same 73 targets. The percentiles use nearest rank.
 | Ethereum / Base | 0.032 / 0.978 / 3.297 / 3.639 | −9.965 / −9.021 / −6.704 / −6.362 | 0/73 | 0 |
 | Ethereum / Arbitrum | 0.010 / 1.074 / 3.066 / 5.649 | −9.987 / −8.924 / −6.935 / −4.354 | 0/73 | 0 |
 | Base / Arbitrum | 0.006 / 0.504 / 2.149 / 2.655 | −9.992 / −9.494 / −7.851 / −7.345 | 0/73 | 0 |
+
+![All three pairs stay below zero after both swap fees at all 73 targets. Ethereum and Arbitrum come closest at 10:50 UTC.](figures/gaps.svg)
+
+<details>
+<summary>Marginal returns after both swap fees (bp) at all 73 targets on November 30, 2026</summary>
+
+| Target (UTC) | Ethereum / Base | Ethereum / Arbitrum | Base / Arbitrum |
+|---|---:|---:|---:|
+| 05:00 | −9.800316 | −9.689257 | −9.492067 |
+| 05:05 | −9.892185 | −9.859230 | −9.964545 |
+| 05:10 | −9.463907 | −9.491415 | −9.969993 |
+| 05:15 | −9.505189 | −9.112499 | −9.604829 |
+| 05:20 | −9.774828 | −9.680261 | −9.457582 |
+| 05:25 | −9.374447 | −8.703344 | −9.326439 |
+| 05:30 | −9.381792 | −8.878380 | −9.494119 |
+| 05:35 | −8.406266 | −9.002027 | −9.401798 |
+| 05:40 | −9.847853 | −9.471075 | −9.620728 |
+| 05:45 | −9.049028 | −8.948205 | −9.896687 |
+| 05:50 | −9.164027 | −9.734372 | −8.900877 |
+| 05:55 | −9.490651 | −9.586559 | −9.901597 |
+| 06:00 | −7.030997 | −8.192628 | −8.836079 |
+| 06:05 | −6.680889 | −7.775742 | −8.902890 |
+| 06:10 | −8.966986 | −7.819973 | −8.850605 |
+| 06:15 | −9.020825 | −8.924127 | −9.900812 |
+| 06:20 | −8.301516 | −7.851672 | −9.547733 |
+| 06:25 | −9.713088 | −9.220341 | −9.504767 |
+| 06:30 | −9.335036 | −9.710059 | −9.047575 |
+| 06:35 | −8.962972 | −9.770728 | −8.736177 |
+| 06:40 | −8.336401 | −8.789139 | −9.544816 |
+| 06:45 | −9.699750 | −9.036601 | −8.738822 |
+| 06:50 | −6.997807 | −6.934951 | −9.934663 |
+| 06:55 | −9.060222 | −8.645475 | −9.582791 |
+| 07:00 | −9.015507 | −8.768082 | −9.750099 |
+| 07:05 | −9.047974 | −9.586439 | −8.636873 |
+| 07:10 | −9.381456 | −9.276285 | −9.892336 |
+| 07:15 | −8.817428 | −8.846942 | −9.967989 |
+| 07:20 | −9.853660 | −9.293823 | −9.149972 |
+| 07:25 | −8.461681 | −7.946339 | −9.482237 |
+| 07:30 | −9.417715 | −8.796407 | −9.376228 |
+| 07:35 | −6.774255 | −6.780253 | −9.991504 |
+| 07:40 | −9.566453 | −9.818050 | −9.745908 |
+| 07:45 | −7.853619 | −8.938594 | −8.912640 |
+| 07:50 | −8.607110 | −9.368163 | −7.977685 |
+| 07:55 | −6.361811 | −8.201198 | −8.158444 |
+| 08:00 | −9.218545 | −9.987075 | −9.228971 |
+| 08:05 | −7.869546 | −7.713701 | −9.841688 |
+| 08:10 | −8.781843 | −6.576701 | −7.792626 |
+| 08:15 | −8.555015 | −8.704633 | −9.847901 |
+| 08:20 | −9.957939 | −8.806069 | −8.766503 |
+| 08:25 | −9.917208 | −9.904199 | −9.984492 |
+| 08:30 | −8.544714 | −8.879030 | −9.663222 |
+| 08:35 | −8.804728 | −8.859708 | −9.942526 |
+| 08:40 | −9.254492 | −9.098425 | −9.841444 |
+| 08:45 | −9.081943 | −9.393247 | −9.686214 |
+| 08:50 | −8.296495 | −9.091906 | −7.390747 |
+| 08:55 | −9.847737 | −9.408502 | −9.558272 |
+| 09:00 | −9.487040 | −9.362569 | −9.873035 |
+| 09:05 | −9.731488 | −7.611104 | −7.345028 |
+| 09:10 | −8.465317 | −8.483176 | −9.979643 |
+| 09:15 | −8.973457 | −9.677295 | −8.653220 |
+| 09:20 | −8.594945 | −9.376923 | −9.215570 |
+| 09:25 | −9.782321 | −9.059056 | −9.274250 |
+| 09:30 | −7.587068 | −6.988144 | −9.398720 |
+| 09:35 | −7.614398 | −8.844075 | −8.767965 |
+| 09:40 | −8.456937 | −8.697521 | −9.756947 |
+| 09:45 | −8.250431 | −8.851668 | −9.396332 |
+| 09:50 | −9.082518 | −8.650391 | −9.565412 |
+| 09:55 | −9.931072 | −9.062254 | −8.995820 |
+| 10:00 | −8.980486 | −8.649715 | −9.666762 |
+| 10:05 | −7.386200 | −8.175222 | −9.208622 |
+| 10:10 | −7.132214 | −8.282963 | −8.846948 |
+| 10:15 | −9.965162 | −9.962300 | −9.929962 |
+| 10:20 | −8.048811 | −8.857115 | −9.189288 |
+| 10:25 | −6.703721 | −8.536612 | −8.164877 |
+| 10:30 | −9.928586 | −9.877724 | −9.946638 |
+| 10:35 | −7.966388 | −8.815128 | −9.148860 |
+| 10:40 | −9.543051 | −9.578110 | −9.962442 |
+| 10:45 | −9.898915 | −9.605987 | −9.704575 |
+| 10:50 | −6.501630 | −4.354250 | −7.850871 |
+| 10:55 | −8.833385 | −8.539687 | −9.703836 |
+| 11:00 | −9.578051 | −9.926214 | −9.649339 |
+
+</details>
 
 For 0.1 WETH per leg, the table shows the change in USDC across both chains,
 in the better direction at each target. It assumes zero bridging cost.
@@ -129,8 +217,6 @@ Ethereum quoted 166.098480 USDC to sell the same amount at block 26527601.
 The shortfall was already 0.073478 USDC before gas. Modeled gas added
 0.005074 USDC on Arbitrum and 0.050399 USDC on Ethereum, bringing the
 loss to **0.128951 USDC**.
-
-![All three pairs stay below zero after both swap fees at all 73 targets. Ethereum and Arbitrum come closest at 10:50 UTC.](figures/gaps.svg)
 
 ## What this lesson cannot tell
 

@@ -2,7 +2,7 @@
 
 from typing import NamedTuple
 
-from gas import gas_calls
+from gas import gas_calls, gas_cost
 
 
 SIZE_WEI = 10**17  # 0.1 WETH on each side
@@ -74,6 +74,8 @@ def encode_aggregate3(calls):
 
 def decode_aggregate3(result, count):
     """Require one complete (true, bytes) result for every requested read."""
+    if not isinstance(result, str):
+        raise ValueError("expected hex data from Multicall3")
     raw = bytes.fromhex(result.removeprefix("0x"))
 
     def integer(offset):
@@ -98,11 +100,6 @@ def decode_aggregate3(result, count):
     return outputs
 
 
-def multicall(block_hash, calls, eth_call):
-    request = {"to": MULTICALL3, "data": encode_aggregate3(calls)}
-    return decode_aggregate3(eth_call(request, block_hash), len(calls))
-
-
 def words(result, expected):
     data = result[2:]
     if len(data) != expected * 64:
@@ -110,7 +107,7 @@ def words(result, expected):
     return tuple(int(data[i:i + 64], 16) for i in range(0, len(data), 64))
 
 
-def read_pool(chain, block_hash, eth_call, block_time):
+def read_pool(chain, block_hash, eth_call, block_time, base_fee):
     config = POOLS[chain]
     weth, usdc, pool = config.weth, config.usdc, config.pool
     pool_calls = [
@@ -130,7 +127,21 @@ def read_pool(chain, block_hash, eth_call, block_time):
         (config.quoter, calldata("0xc6a5026a", usdc, weth, 1, FEE, 0)),
         (config.quoter, calldata("0xc6a5026a", weth, usdc, 1, FEE, 0)),
     ]
-    results = multicall(block_hash, pool_calls + gas_calls(chain, block_time), eth_call)
+    calls = pool_calls + gas_calls(chain, block_time)
+    request = {"to": MULTICALL3, "data": encode_aggregate3(calls)}
+
+    def decode(reply):
+        results = decode_aggregate3(reply, len(calls))
+        snapshot = decode_pool(chain, block_hash, results[:len(pool_calls)])
+        snapshot["gas_results"] = results[len(pool_calls):]
+        return snapshot, gas_cost(chain, base_fee, snapshot["gas_results"], block_time)
+
+    return eth_call(request, block_hash, decode)
+
+
+def decode_pool(chain, block_hash, results):
+    config = POOLS[chain]
+    weth, usdc, pool = config.weth, config.usdc, config.pool
     found_pool, token0, token1, fee, weth_decimals, usdc_decimals = (
         words(result, 1)[0] for result in results[:6]
     )
@@ -149,8 +160,8 @@ def read_pool(chain, block_hash, eth_call, block_time):
     # A swap ending at its price limit might have consumed only part of the input.
     if sell_end_price in (MIN_QUOTE_PRICE, MAX_QUOTE_PRICE):
         raise ValueError(f"{chain} block {block_hash}: sell quote reached its price limit")
-    if min(sqrt_price, liquidity, buy_usdc, sell_usdc) <= 0:
-        raise ValueError(f"{chain} block {block_hash}: empty active liquidity or quote")
+    if min(sqrt_price, buy_usdc, sell_usdc) <= 0:
+        raise ValueError(f"{chain} block {block_hash}: zero stored price or fixed-size quote")
 
     def first_liquid_price(result):
         output, price, _, _ = words(result, 4)
@@ -170,5 +181,4 @@ def read_pool(chain, block_hash, eth_call, block_time):
         "usdc_balance": usdc_balance,
         "buy_usdc": buy_usdc,
         "sell_usdc": sell_usdc,
-        "gas_results": results[len(pool_calls):],
     }

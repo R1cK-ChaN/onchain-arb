@@ -11,6 +11,7 @@ class MatchingTests(unittest.TestCase):
     def test_custom_targets_require_a_whole_second_clock_and_offset(self):
         for stamp in ("2026-11-30T05:00:00+01:00:00.500",
                       "2026-11-30T05:00:00+00:00:00.500",
+                      "2026-11-30T05:00:00.1Z",
                       "2026-11-30T05:00:00.0000001Z"):
             with self.subTest(stamp=stamp), self.assertRaisesRegex(ValueError, "whole second"):
                 utc_second(stamp)

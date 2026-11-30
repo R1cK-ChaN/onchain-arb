@@ -85,6 +85,10 @@ def sample_values(samples):
     return targets, series, ranges
 
 
+def clock_format(dates):
+    return "%H:%M:%S" if any(date.second for date in dates) else "%H:%M"
+
+
 def after_gas_svg(targets, ranges):
     scale = ticks([n for triple in ranges for n in triple])
 
@@ -92,18 +96,20 @@ def after_gas_svg(targets, ranges):
         return 32 + 300 * (micro_usdc - scale[0]) / (scale[-1] - scale[0])
 
     start, end = (datetime.fromtimestamp(t, timezone.utc) for t in (targets[0], targets[-1]))
-    end_format = "%H:%M" if start.date() == end.date() else "%Y-%m-%d %H:%M"
-    window = f"{start:%Y-%m-%d %H:%M}–{end.strftime(end_format)} UTC"
+    clock = clock_format((start, end))
+    end_format = clock if start.date() == end.date() else "%Y-%m-%d " + clock
+    window = f"{start:%Y-%m-%d} {start.strftime(clock)}–{end.strftime(end_format)} UTC"
+    title = "Modeled USDC change after gas"
     parts = [f'''<svg xmlns="http://www.w3.org/2000/svg" width="360" height="320" viewBox="0 0 360 320"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="16">
-  <title id="title">Modeled WETH/USDC after gas</title>
-  <desc id="desc">Each range covers the modeled net change in the better direction.
-  The dot is the median and the vertical marks show break-even.</desc>
+  <title id="title">{title}</title>
+  <desc id="desc">For each chain pair, the two end caps mark the worst and best combined
+  USDC changes in the better direction. The dot marks the median. The mark at zero is break-even.</desc>
   <style>
     :root {{ color-scheme: light dark; color: CanvasText; background-color: Canvas; }}
     .range {{ fill: none; stroke: #168579; stroke-width: 3; }}
   </style>
-  <text x="12" y="26" font-size="22" font-weight="bold">Modeled WETH/USDC after gas</text>
+  <text x="12" y="26" font-size="22" font-weight="bold">{title}</text>
   <text x="12" y="50">0.1 WETH per leg, better direction · {len(targets)} targets</text>
   <text x="12" y="73" font-size="15">{window}</text>
   <path d="M14 96h24 M14 91v10 M38 91v10" class="range"/>
@@ -144,10 +150,11 @@ def ticks(values):
 
 def gaps_svg(targets, series):
     scale = ticks([float(gap) for values in series for gap in values])
-    left, right, height = 65, 675, 82
-    xs = [left + (right - left) * (t - targets[0]) / (targets[-1] - targets[0]) for t in targets]
     dates = [datetime.fromtimestamp(t, timezone.utc) for t in targets]
     same_day = dates[0].date() == dates[-1].date()
+    left, height = 65, 82
+    right = 675 if same_day else 645  # Leave room for the final tick's date.
+    xs = [left + (right - left) * (t - targets[0]) / (targets[-1] - targets[0]) for t in targets]
     last_format = "%H:%M:%S" if same_day else "%Y-%m-%d %H:%M:%S"
     window = f"{dates[0]:%Y-%m-%d %H:%M:%S} to {dates[-1].strftime(last_format)} UTC"
     title = "WETH/USDC spot gaps after both swap fees"
@@ -189,7 +196,8 @@ def gaps_svg(targets, series):
             parts.append(f'  <circle cx="{x:.2f}" cy="{y(value):.2f}" r="2.6" class="point"/>')
 
     label_count = min(7, len(targets))
-    tick_format = "%H:%M" if same_day else "%m-%d %H:%M"
+    clock = clock_format(dates)
+    tick_format = clock if same_day else "%m-%d " + clock
     for i in range(label_count):
         index = round(i * (len(targets) - 1) / (label_count - 1))
         parts.append(f'  <text x="{xs[index]:.2f}" y="492" text-anchor="middle" '

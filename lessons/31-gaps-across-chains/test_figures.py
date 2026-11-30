@@ -1,12 +1,17 @@
 """Reproduce both published plots and check them against saved samples."""
 
 import json
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
+from xml.etree import ElementTree
+
+import figures
 
 
 LESSON = Path(__file__).resolve().parent
@@ -34,6 +39,34 @@ class FiguresTest(unittest.TestCase):
                     self.assertEqual((self.lesson / "figures" / name).read_bytes(),
                                      (LESSON / "figures" / name).read_bytes())
         self.run_figures("--check")
+
+    def test_readmes_list_each_gap_plot_value(self):
+        expected = []
+        for i, target in enumerate(figures.TARGETS):
+            clock = datetime.fromtimestamp(target, timezone.utc).strftime("%H:%M")
+            expected.append([clock, *(f"{series[i]:.6f}" for series in figures.SPOT_BPS)])
+
+        for name in ("README.md", "README.zh.md"):
+            with self.subTest(name=name):
+                lines = (LESSON / name).read_text(encoding="utf-8").splitlines()
+                rows = [
+                    [cell.strip().replace("−", "-") for cell in line.split("|")[1:-1]]
+                    for line in lines if re.match(r"^\|\s*\d{2}:\d{2}\s*\|", line)
+                ]
+                self.assertEqual(rows, expected)
+
+    def test_labels_preserve_subminute_targets(self):
+        targets = [1796014801, 1796014841]  # 2026-11-30, 05:00:01 and 05:00:41 UTC
+        range_chart = figures.after_gas_svg(targets, figures.AFTER_GAS)
+        gap_chart = figures.gaps_svg(targets, [[-2, -1]] * len(figures.PAIRS))
+        for plot, expected in (
+            (range_chart, "2026-11-30 05:00:01–05:00:41 UTC"),
+            (gap_chart, "05:00:01"),
+            (gap_chart, "05:00:41"),
+        ):
+            with self.subTest(label=expected):
+                labels = [node.text for node in ElementTree.fromstring(plot).findall("{*}text")]
+                self.assertIn(expected, labels)
 
     def test_cached_sample_plot_and_check(self):
         shutil.copy(LESSON / "analysis.py", self.lesson)

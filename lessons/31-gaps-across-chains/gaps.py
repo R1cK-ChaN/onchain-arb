@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import NamedTuple
 
 from analysis import report
-from gas import gas_cost
 from pools import read_pool
 
 DATA = Path(__file__).resolve().parent / "data"
@@ -114,10 +113,10 @@ class Chain:
             try:
                 with urllib.request.urlopen(req, timeout=25) as response:
                     reply = json.load(response)
+                reply_id = reply.get("id")
+                if type(reply_id) is not int or reply_id != request_id:
+                    raise ValueError(f"{self.chain}: {method} response ID differs from request")
                 if "error" not in reply:
-                    reply_id = reply.get("id")
-                    if type(reply_id) is not int or reply_id != request_id:
-                        raise ValueError(f"{self.chain}: {method} response ID differs from request")
                     if reply["result"] is None:
                         raise ValueError(f"{self.chain}: {method} returned no data")
                     return reply["result"]
@@ -174,26 +173,30 @@ class Chain:
                 raise ValueError("window predates chain genesis")
             distance *= 2
 
-    def call(self, request, block_hash):
+    def call(self, request, block_hash, decode):
         digest = hashlib.sha256((request["to"] + request["data"]).encode()).hexdigest()
         path = self.directory / "calls" / f"{block_hash}-{digest}.json"
         if path.exists():
-            return json.loads(path.read_text())
+            try:
+                return decode(json.loads(path.read_text()))
+            except ValueError:
+                if self.offline:
+                    raise
         ref = {"blockHash": block_hash, "requireCanonical": True}
         reply = self.rpc("eth_call", [request, ref])
+        result = decode(reply)
         save(path, reply)
-        return reply
+        return result
 
     def collect(self, samples):
         low, upper = self.bounds(samples[0]["target"] * 1000, samples[-1]["target"] * 1000)
         for sample in samples:
             low, following = last_block(sample["target"] * 1000, low, upper, self.header)
             block_time = low.ms // 1000
-            snapshot = read_pool(self.chain, low.hash, self.call, block_time)
+            snapshot, gas_wei = read_pool(self.chain, low.hash, self.call, block_time, low.base_fee)
             snapshot.update(block=low.number, block_hash=low.hash, timestamp_ms=low.ms,
                             next_timestamp_ms=following.ms, next_hash=following.hash,
-                            base_fee_wei=low.base_fee,
-                            gas_wei=gas_cost(self.chain, low.base_fee, snapshot["gas_results"], block_time))
+                            base_fee_wei=low.base_fee, gas_wei=gas_wei)
             sample["chains"][self.chain] = snapshot
 
 
@@ -210,16 +213,17 @@ def timing(samples):
     for s in samples:
         times = [state["timestamp_ms"] for state in s["chains"].values()]
         spreads.append(max(times) - min(times))
-    lines.append(f"Largest spread between the three block timestamps: {max(spreads)} ms")
+    lines.append(f"Largest spread between block timestamps at one target: {max(spreads)} ms")
     return "\n".join(lines)
 
 
 def utc_second(value):
-    stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    # Check the text too: fromisoformat can discard a subsecond offset or
-    # truncate a clock fraction beyond microsecond precision.
-    if stamp.utcoffset() is None or re.search(r"[.,]0*[1-9]", value):
+    # Python versions differ in which fractions fromisoformat accepts or truncates.
+    if re.search(r"[.,]0*[1-9]", value):
         raise ValueError("use whole seconds for both the clock time and its UTC offset")
+    stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if stamp.utcoffset() is None:
+        raise ValueError("include a UTC offset")
     return int(stamp.timestamp())
 
 

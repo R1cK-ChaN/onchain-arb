@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="360" height="320" viewBox="0 0 360 320"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="16">
-  <title id="title">Modeled WETH/USDC after gas</title>
-  <desc id="desc">Each range covers the modeled net change in the better direction.
-  The dot is the median and the vertical marks show break-even.</desc>
+  <title id="title">Modeled USDC change after gas</title>
+  <desc id="desc">For each chain pair, the two end caps mark the worst and best combined
+  USDC changes in the better direction. The dot marks the median. The mark at zero is break-even.</desc>
   <style>
     :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
     .range { fill: none; stroke: #168579; stroke-width: 3; }
   </style>
-  <text x="12" y="26" font-size="22" font-weight="bold">Modeled WETH/USDC after gas</text>
+  <text x="12" y="26" font-size="22" font-weight="bold">Modeled USDC change after gas</text>
   <text x="12" y="50">0.1 WETH per leg, better direction · 73 targets</text>
   <text x="12" y="73" font-size="15">2026-11-30 05:00–11:00 UTC</text>
   <path d="M14 96h24 M14 91v10 M38 91v10" class="range"/>
