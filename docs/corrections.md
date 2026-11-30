@@ -15,8 +15,11 @@ The second independent audit checked the Chinese text against the English, compa
 The recurring problems were in what the text or figure said a measurement represented and in what the tests actually covered.
 In lesson 4 the translation described an older gas measurement as a rerun. In lesson 3 the figure needed to distinguish a loss quoted by the pools from the balance change after a revert. In lesson 13 the rounding test passed even if the wrong rounding rule was used.
 There were also incorrect counts on the same data and results measured again on different samples.
-The dated entries link to the changes.
-For lesson 19 the follow-up was a new recording of 500 consecutive blocks.
+Lesson 19's second audit replayed its 500-block recording and measured a shorter window. Lessons 30 through 35 also received their first independent audits.
+
+The third audit compared code copied between lessons. A repair in one lesson had often left the same defect in another. The most common cases were in the public-data readers. Copies of the RPC reader could accept a reply for a different request or retry too early when an HTTP 429 specified a retry date. Some Multicall3 readers also missed malformed replies or selected state by height alone. Among the Polymarket readers, the recurring problems were duplicate outcome IDs, missing book hashes and quotes with zero size. Other repairs checked receipt totals against block headers or whether a reference candle had closed. Most repairs changed no published number. Some saved inputs reproduced the result. Where only a summary survived, the dated entry says which checks were still possible.
+
+Eight lessons later restored observations that earlier repairs had shortened. Some returned to the original blocks or recording. Others measured a different window at least as large as the original. The choice mattered in lesson 6. Across 513 blocks (26527329..26527841), moving the Binance reference time changed the sign of the pool's total gain. Across 9,000 blocks (26519000..26527999), the pool was ahead at all five reference times. The longer window includes the shorter one.
 
 ## [Lesson 01 · The price gap between two pools](../lessons/01-two-pool-gap/README.md)
 
@@ -45,6 +48,13 @@ The report now prints the full hash used for the cached or live quote.
 Both live Multicall3 requests require that hash to be canonical when called (PF-200).
 Tests check the requests and distinguish two hashes at the same height.
 [Repair 0e02303](https://github.com/R1cK-ChaN/onchain-arb/commit/0e0230355dc0d866217cf2d6cc0d0e1ca12591b5)
+
+### Third audit · 2026-11-30
+
+The saved reserves reproduced the quoted gaps and amounts at blocks 26527491 and 26527856.
+The record lacks the HTTP headers and JSON-RPC reply IDs needed to check whether the reader retried too early or accepted another request’s reply.
+A JSON-RPC rate-limit error would have stopped the old reader before it printed a quote.
+[Repair 1f03175](https://github.com/R1cK-ChaN/onchain-arb/commit/1f03175fd9e1b2bb6c06fb09f6488e1e69935028)
 
 ## [Lesson 02 · The gap over time](../lessons/02-gap-over-time/README.md)
 
@@ -85,6 +95,13 @@ All 12 opening and closing receipts were type 2, so their reported fees were una
 A replay of the original 26490264..26499263 window with saved logs and fresh parent reserves confirmed the 14.0 bps 90th percentile.
 Uniswap V2 had emitted 12 logs before the first SushiSwap log.
 [Repair ebcd3b9](https://github.com/R1cK-ChaN/onchain-arb/commit/ebcd3b9d02a90badccd7735d5cc64aac8448af97)
+
+### Third audit · 2026-11-30
+
+The reader now checks reply IDs, retries HTTP and JSON-RPC rate limits and honors both forms of `Retry-After`.
+It matches the block hashes on opening and closing receipts and their fee headers to the corresponding `Sync` logs. When a log marks peak profit, it also checks that log against the peak header.
+The tables and figure for blocks 26518762..26527761 omit the raw replies and retry history. The block-end gap figure uses only the parent reserves and `Sync` logs.
+[Repair fc46827](https://github.com/R1cK-ChaN/onchain-arb/commit/fc4682742ade880040c8ea7ce4c00747825d4abc)
 
 ## [Lesson 03 · An atomic round trip](../lessons/03-atomic-arb/README.md)
 
@@ -166,7 +183,7 @@ The accounting now excludes them from outgoing value.
 It counts blob fees in the burn and charges them only to their sender.
 In the new window none of the blob transactions came from a fee recipient, so this correction increased the burn and left the residual unchanged there.
 The repair did not replay the original window.
-The columns below describe different samples.
+The columns below describe different samples. The 16-block column was later replaced by a new 90-block observation.
 
 | Measurement | 26499312..26499401 (90 blocks) | 26527294..26527309 (16 blocks) |
 |---|---:|---:|
@@ -190,12 +207,26 @@ In the same blocks, 26527294..26527309, recipients' balances rose by 0.1082 ETH.
 Subtracting 0.1462 ETH in priority fees leaves −0.0380 ETH.
 The recipients received no withdrawals.
 Adding back recipients' own fees of 0.0002 ETH and outgoing value of 0.1185 ETH gives the published 0.0807 ETH.
-The table and figure now label this the adjusted residual.
+The table and figure labeled this the adjusted residual. The restored 90-block sample is recorded below.
 
 PublicNode returned HTTP 403 for a historical balance.
 The replay combined its blocks and receipts with balances from `rpc.mevblocker.io` at matching block hashes.
 The lesson also distinguishes the `miner` fee recipient and a self-declared `extraData` label from a verified builder identity (PF-82, PF-11).
 [Repair b81566d](https://github.com/R1cK-ChaN/onchain-arb/commit/b81566d55c305745f184ba119933f53f30fa7c27)
+
+### Third audit · 2026-11-30
+
+The reader now rejects a block if receipt gas use fails to add up to the header’s `gasUsed` or an effective gas price falls below the base fee.
+For blocks 26527294..26527309 the saved totals reproduced the adjusted residual. The raw receipts and RPC replies needed to check individual gas prices, gas totals, reply IDs and rate limits were unavailable.
+The smallest reported share, 2.6%, exceeded the formatter’s `<0.1%` threshold.
+[Repair d2dc577](https://github.com/R1cK-ChaN/onchain-arb/commit/d2dc5771bca7d45a8bdea2cec2ee3d1e5be55205)
+
+### Restored sample · 2026-11-30
+
+Over blocks 26527294..26527309, the interim 16-block sample, fee recipients earned 0.1462 ETH in priority fees. Their adjusted residual was 0.0807 ETH, or 35.6% of priority fees plus residual.
+Across the new 90-block sample, 26527910..26527999, priority fees totaled 1.0797 ETH and the residual was 2.3984 ETH (69.0%).
+The share paying no priority fee rose from 20.8% to 33.7% in the first three positions and from 2.6% to 3.1% afterward.
+[Repair 9c39bd9](https://github.com/R1cK-ChaN/onchain-arb/commit/9c39bd94c4c9896638460ab509459faeb6d1ef99)
 
 ## [Lesson 06 · The pool against the exchange](../lessons/06-pool-vs-exchange/README.md)
 
@@ -221,7 +252,7 @@ At block time it put fees at 4,393.90 USDC and the amount given up before fees a
 In the new window the fees were 705.397450 USDC and pre-fee markout was -98.800737 USDC.
 Losing swaps accounted for 74.5% of volume in the old sample and 44.0% in the new one.
 
-The new totals stayed positive at all five times. The second round confirmed this for 26526129..26527328 and measured a subsequent window with losses at three of the five price times.
+The new totals stayed positive at all five times. The second round confirmed this for 26526129..26527328 and measured a subsequent window with losses at three of the five price times. The later 9,000-block observation had gains at all five.
 The old claim that twelve seconds determined the sign has no corrected old-window estimate.
 The comparison measures the pool’s swaps against one exchange price.
 The earlier claims about passive providers’ earnings, informed large traders and differences larger than chance were withdrawn.
@@ -233,7 +264,7 @@ The analysis did not account for LP dilution, identify traders or model correlat
 The corrected reader checks the block hash before taking a missing timestamp from a header and rejects a candle already 60.001 seconds old.
 In both windows below every log supplied a timestamp and every candle closed 1 ms before its reference time.
 Replaying the first window confirmed all five signs.
-The sign changes in the second window came from different swaps and prices.
+The sign changes in the second window came from different swaps and prices. Both windows were later replayed as subsets of the restored 9,000-block sample.
 
 | Binance price time | Blocks 26526129..26527328, 104 swaps (USDC) | Blocks 26527329..26527841, 42 swaps (USDC) |
 |---|---:|---:|
@@ -248,6 +279,19 @@ At block time the fees went from 705.397450 to 90.946950 USDC and the pre-fee ma
 Losing swaps' share of volume went from 44.0% to 58.6%.
 In the 42-swap window, flooring the fees once per swap gave 14 micro-USDC less than rounding once on the total.
 [Repair 92115ba](https://github.com/R1cK-ChaN/onchain-arb/commit/92115bac83d4451a53d7ee9fe7bcf4e5a6a5b31d)
+
+### Third audit · 2026-11-30
+
+The reader rejects repeated log indices within a block and checks that each `Swap` immediately follows a `Sync` from the same transaction (PF-150).
+It also rejects duplicate or malformed one-second candles and checks RPC reply IDs. At the time of this audit only the summary and figure were available for blocks 26527329..26527841. They could not establish the log pairs, candle rows or retry history.
+[Repair fa561ed](https://github.com/R1cK-ChaN/onchain-arb/commit/fa561edd5c2f6c0e9cbcc55d53a6fdf2ee6343a4)
+
+### Restored sample · 2026-11-30
+
+In blocks 26527329..26527841 (513 blocks, 42 swaps), the pool lost 1.867612 USDC at the block-time price. Only prices 12 s before and 1 min after put it ahead.
+Across blocks 26519000..26527999 (9,000 blocks, 835 swaps), it gained 668.921735 USDC at block time. The lowest total was +514.108908 USDC, using prices 12 s after block time.
+Replaying both shorter windows from the full window’s logs and candles reproduced their signs. The original 9,000 blocks, 26490414..26499413, still have no valuation under the repaired method.
+[Repair d1751fb](https://github.com/R1cK-ChaN/onchain-arb/commit/d1751fb53b20b90bb433da4b0a697cff8a40679a)
 
 ## [Lesson 07 · Buying YES and NO](../lessons/07-yes-no-sum/README.md)
 
@@ -293,6 +337,12 @@ Their median, 90th percentile and maximum estimated losses after merging went fr
 Neither earlier window's raw books were available for replay.
 [Repair ffa1ba9](https://github.com/R1cK-ChaN/onchain-arb/commit/ffa1ba9a91d91921b6165aa301f24f7d514b206b)
 
+### Third audit · 2026-11-30
+
+The reader now ignores leading zeros when comparing decimal token IDs, requires nonblank state hashes and uses only price levels with positive size.
+The summary for 2026-11-30 at 11:45 UTC recorded no ask sum below 1 pUSD. It omitted token IDs, hashes and individual sizes for the 43 shallow ask pairs. Without the raw listing and books, the audit could not tell whether empty levels affected prices or depth.
+[Repair 2ff57bd](https://github.com/R1cK-ChaN/onchain-arb/commit/2ff57bd037a791fdf0158374ac0aec8e8bea5393)
+
 ## [Lesson 08 · Prices across exclusive outcomes](../lessons/08-outcome-sum/README.md)
 
 On 2026-11-26, 12:45:12–12:55:13 UTC, 675 of 4,500 polls had bids summing above 1 pUSD.
@@ -326,7 +376,7 @@ The reader now matches the YES label to the token ID for each market version and
 Complete sets require an explicit false `negRiskAugmented` flag.
 The reader finds the best price on each side regardless of list order and drops an event poll from both sums if any selected book lacks a state hash.
 A run of consecutive polls ends when the bid sum is unknown or at most 1 pUSD.
-The cached books can identify the outcome with the smallest bid size.
+Identifying the outcome with the smallest bid size requires the raw books, which were unavailable in the third audit.
 
 Both samples were taken on 2026-11-30.
 The earlier books were unavailable for repricing, so the two columns describe different quotes.
@@ -349,6 +399,13 @@ The model assumes USDC/pUSD parity and rounds each leg’s fee down to a multipl
 In the 5-set test this left 0.00002 pUSD, while rounding to the nearest fee step gave break-even.
 Settlement rounding above the minimum was unverified.
 [Repair b8b2c88](https://github.com/R1cK-ChaN/onchain-arb/commit/b8b2c88d1a3c9ffe36320ed65bdf28154b8b0583)
+
+### Third audit · 2026-11-30
+
+Eligibility now requires an explicit `false` for `closed` and `true` for `active`, `acceptingOrders` and `enableOrderBook` (PF-18). The reader skips price levels with no size.
+On 2026-11-30, 12:05:44–12:06:45 UTC, every bid used in the 30 NBA polls with a bid sum above 1 covered 100 sets.
+The raw listing and books were unavailable. The summary could not establish whether missing flags affected selection or empty levels affected other quotes.
+[Repair a8dae5a](https://github.com/R1cK-ChaN/onchain-arb/commit/a8dae5af3333cf686fb5289da995a7933237aad7)
 
 ## [Lesson 09 · A census of the long tail](../lessons/09-long-tail-census/README.md)
 
@@ -391,6 +448,13 @@ Failed factory, token-address or reserve reads now stop the census.
 A missing symbol or an empty USDC/WETH reference reserve only suppresses the affected label or valuation.
 All 20,649 reads succeeded at the new block.
 [Repair 8254434](https://github.com/R1cK-ChaN/onchain-arb/commit/8254434a01ef0d91704a0106c21e8bf0b0180d3a)
+
+### Third audit · 2026-11-30
+
+The census now reads the header first and pins every contract read to its hash (PF-200). At block 26527857 the earlier census requested state by height.
+Its counts accounted for 20,649 reads in 73 batches. They could not confirm a common hash or the response count of each batch.
+The raw replies needed to check payload lengths, address padding, distinct token addresses and response IDs were unavailable.
+[Repair 3ce055a](https://github.com/R1cK-ChaN/onchain-arb/commit/3ce055acaad1e6817d523f2be8fff0ee52217ac3)
 
 ## [Lesson 10 · Executing the long-tail round trips](../lessons/10-fork-check/README.md)
 
@@ -481,6 +545,12 @@ An empty candidate file with matching arrays gives zero walks.
 The fork result covers only the saved input on each route using `hop`, which sizes the swap from the pre-call balance above reserve.
 [Repair 599bf09](https://github.com/R1cK-ChaN/onchain-arb/commit/599bf09fd1f4126075fd3a310bf26a92f13960f0)
 
+### Third audit · 2026-11-30
+
+At block 26527920 the report used only the 50th percentile. Both calculations select the 15th of 30 gross quotes and the 10th of 20 rate ranks after sorting.
+The fork confirmed the quotes for the 20 selected routes. Without raw Multicall replies, response IDs or HTTP headers, the audit could not check for short payloads, mismatched IDs or an early retry.
+[Repair 6c86f45](https://github.com/R1cK-ChaN/onchain-arb/commit/6c86f459fb5ef8ae4539c75491590f847347ff45)
+
 ## [Lesson 12 · LVR by the book](../lessons/12-lvr-by-the-book/README.md)
 
 The old opening price used the close of the Binance candle that began at the block timestamp, which could include later trades.
@@ -509,13 +579,27 @@ Lesson 6 reproduced the fees and pool net on all 38 swaps there.
 Positive openings went from 154 of 3,000 (5.13%) to 27 of 500 (5.40%).
 Hypothetical profit at the fee-band edge went from 111.79 to 5.68 USDC, or from 8.06% to 6.98% of actual fees.
 For the recorded swaps, fees went from 1,387.16 to 81.41 USDC, the before-fee give-away from 764.73 to 83.09 USDC and pool net from +622.43 to -1.68 USDC.
-The give-away thus went from 55.13% to 102.07% of fees.
+The give-away thus went from 55.13% to 102.07% of fees. The latter figure is for the interim 500 blocks. The lesson later restored its 9,000-block sample size.
 Moving the reference price forward one second lowered the hypothetical profit from 111.79 to 110.82 USDC in the earlier window and raised it from 5.68 to 7.60 USDC in the later one.
 The model's 7.29% and 5.89% are stationary probabilities of opening outside the band.
 In the replacement window, 16 of the 27 outside openings followed an inside opening and 11 followed one already outside on the same side.
 Pool net measures the whole pool's swap flows.
 The study did not track individual LP ownership.
 [Repair a78b735](https://github.com/R1cK-ChaN/onchain-arb/commit/a78b7357f19dd8a7c35a0a8c930e14d023c18229)
+
+### Third audit · 2026-11-30
+
+The reader now fetches fresh candle pages before reusing an old cache that could contain an interim price.
+In the window ending at block 26527847, only the one-second-later row used the candle that opened at 11:39:11 UTC on 2026-11-30. The fetch time and price pages were unavailable, so its effect on that row is unknown.
+The HTTP headers were also unavailable to check for a dated `Retry-After`.
+[Repair 845dbfb](https://github.com/R1cK-ChaN/onchain-arb/commit/845dbfb722681e878efb2e5627ec253a8de9edc2)
+
+### Restored sample · 2026-11-30
+
+At block-time prices in blocks 26527348–26527847, hypothetical trades to the band edge gained 5.68 USDC at 27 of 500 openings (6.98% of actual fees). The 38 actual swaps lost the pool 1.68 USDC.
+Across blocks 26519000–26527999 the hypothetical profit was 908.66 USDC at 375 of 9,000 openings (22.02% of fees). The 835 actual swaps gained the pool 668.92 USDC.
+The value given up on actual swaps before fees went from 102.07% of fees to 83.79%. The restored window’s reference price, fee and pool net were checked for every swap against lesson 6.
+[Repair 2ce29f2](https://github.com/R1cK-ChaN/onchain-arb/commit/2ce29f2f8bd65232e51f8159db970c7df3213baa)
 
 ## [Lesson 13 · Converting NO shares on a Polygon fork](../lessons/13-negrisk-convert-on-fork/README.md)
 
@@ -541,6 +625,12 @@ Rounding down and rounding to the nearest unit both left 10,000.
 With 19,999 units, rounding down leaves 19,998 and rounding to nearest would leave 19,997.
 The fork's conversion amounts stand.
 [Repair deb20e1](https://github.com/R1cK-ChaN/onchain-arb/commit/deb20e1fe5d030433416abca131dd0d3b50fc8e3)
+
+### Third audit · 2026-11-30
+
+Both Gamma discovery and lookup by event ID now require `negRiskAugmented` to be explicitly `false`.
+The fork checked the block hash and all five questions at block 98218571. The original Gamma page, RPC batch and HTTP headers are unavailable to check the flag for event `770450`, duplicate response IDs or a dated `Retry-After`.
+[Repair 2efbf7a](https://github.com/R1cK-ChaN/onchain-arb/commit/2efbf7a1424b7c405f73415054ea5f2a8fe7b4a4)
 
 ## [Lesson 14 · Why tokens refuse](../lessons/14-why-tokens-refuse/README.md)
 
@@ -574,6 +664,12 @@ It also distinguishes a small balance decrease from zero.
 The reported boundary is the largest request observed to credit the buyer.
 The chart's label now identifies the count as tokens with a gain.
 [Repair 0876a63](https://github.com/R1cK-ChaN/onchain-arb/commit/0876a63c546c35584999643500e1e4812c6a65cb)
+
+### Third audit · 2026-11-30
+
+The repair checks the padding on pool addresses returned by the factory.
+At block 26527825 the fork verified the tokens in all 58 pools and reproduced the quotes for all 29 candidates. The original factory replies needed to check the address padding are unavailable.
+[Repair fa7a1d8](https://github.com/R1cK-ChaN/onchain-arb/commit/fa7a1d8c5ef9b586d8fce8a755d813fc96370ac7)
 
 ## [Lesson 15 · Routing by prices](../lessons/15-routing-by-prices/README.md)
 
@@ -612,6 +708,17 @@ Round six fell short by 378,138,555 wei.
 Replaying the new reserves with the earlier router gave the same joint integer gain.
 [Repair 55033e7](https://github.com/R1cK-ChaN/onchain-arb/commit/55033e76de2a9c4a8ddb5c65e6ba3b1e8d9142fa)
 
+### Third audit · 2026-11-30
+
+When selecting a finalized block, the reader now checks the cached hash against the selected header before reuse.
+At block 26,527,857 the solver had already excluded pools with identical tokens from the 465 retained pools. The original snapshot and RPC exchanges are unavailable to check discarded pools, cache use, address padding, response IDs or retry headers.
+[Repair 031d091](https://github.com/R1cK-ChaN/onchain-arb/commit/031d0912fea454d67baf952868cb7ca8f7899531)
+
+### Hash cross-check removed · 2026-11-30
+
+The lesson removed the sentence comparing its hash at block 26,527,857 with lesson 22's end hash. Lesson 22 had changed its observation window and no longer published the cited hash.
+[Repair 3623274](https://github.com/R1cK-ChaN/onchain-arb/commit/3623274aae615f8ab483a3421da93c564dbab4e3)
+
 ## [Lesson 16 · A V3 swap tick by tick, compared with V2](../lessons/16-v3-against-v2/README.md)
 
 At block 19000000, the old report treated a zero output at one micro-USDC as a token loss in both directions.
@@ -636,6 +743,12 @@ An independent count of initialized ticks from the saved bitmap, using QuoterV2'
 Fork tests now also check both one-micro-USDC outcomes and the measured gas on each 10,000 USDC round trip.
 No published quote, gas measurement or fork outcome changed.
 [Repair 75e17e7](https://github.com/R1cK-ChaN/onchain-arb/commit/75e17e7653044118b26be248e3aa438dd1b5c2ca)
+
+### Third audit · 2026-11-30
+
+The RPC reader now checks response IDs and handles rate limits reported by JSON-RPC or by an HTTP `Retry-After` date.
+The saved quotes at block 19000000 contain decoded values only. A JSON-RPC 429 would have stopped the old reader before it saved the snapshot. The original headers and response IDs are unavailable.
+[Repair 7844716](https://github.com/R1cK-ChaN/onchain-arb/commit/78447163fa3eac2960a82584bd443c706ef05bff)
 
 ## [Lesson 17 · Silent calls and arbitrage fills on Base](../lessons/17-probes-on-base/README.md)
 
@@ -670,6 +783,12 @@ Only three receipts from the preceding window were rechecked.
 Pool-only matches compare amounts, so two traders using one router can look like a single round trip.
 The 4,428-unit surplus at 64,209,538 was after pool fees and before network fees.
 [Repair 96661c4](https://github.com/R1cK-ChaN/onchain-arb/commit/96661c4d9bcf53e6960f12311c328ddcf50dff0c)
+
+### Third audit · 2026-11-30
+
+The reader now combines all receipt bloom filters with bitwise OR and checks the result against the block header (PF-179).
+The published counts for Base blocks 64,238,268–64,238,567 and for their last 60 blocks omit the blooms. The original headers and receipts were unavailable to check either silent-call count.
+[Repair 838a3ce](https://github.com/R1cK-ChaN/onchain-arb/commit/838a3ce02bb0bc2ac4e20857f4046d85bc5734fb)
 
 ## [Lesson 18 · Outcome prices and the fee band](../lessons/18-fee-band-by-category/README.md)
 
@@ -722,6 +841,13 @@ The recorder skips missed polls.
 If the deadline falls between polls, recording ends with the earlier poll.
 [Repair bd22e7e](https://github.com/R1cK-ChaN/onchain-arb/commit/bd22e7eb615dfdc8a51cf65abaef7fce6f380d40)
 
+### Third audit · 2026-11-30
+
+The selector now requires distinct YES and NO IDs and rejects repeated YES positions even when their IDs differ in leading zeros (PF-14).
+Enabled fees need a numeric exponent of 1. Book reads skip zero-size levels and require nonblank hashes.
+All five polls at 11:51–11:53 UTC on 2026-11-30 finished. The original books and Gamma pages are unavailable to check exponent types, position IDs or hashes.
+[Repair 6ff5bc8](https://github.com/R1cK-ChaN/onchain-arb/commit/6ff5bc848a3a0c91385c48f15313aad04bd27a48)
+
 ## [Lesson 19 · Direct payments over time](../lessons/19-direct-payments-over-time/README.md)
 
 In Ethereum blocks 26527006–26527505 the published burn of 3.0193 ETH covered execution fees only.
@@ -741,13 +867,14 @@ The balance difference cannot identify individual transfers.
 The comparison with lesson 5's 38.0% (26499312–26499401) and 70.7% (26499359–26499418) is withdrawn.
 Its old accounting added back face value even on reverted and self transfers, and counted only execution fees paid by the recipient (PF-123).
 Neither old window was replayed.
-Lesson 5's repaired 35.6% is for 26527294–26527309.
+Lesson 5's 35.6% came from its interim window at 26527294–26527309. Its restored 90-block sample gave 69.0% at 26527910–26527999.
 The reader now labels older recordings as execution-only and rejects files that mix burn definitions.
 [Repair e2671ea](https://github.com/R1cK-ChaN/onchain-arb/commit/e2671ea597cad0a2afa525526f4ce55f0f015efc)
 
 ### 500-block re-recording · 2026-11-30
 
 The repaired recorder measured 500 consecutive Ethereum blocks, 26527619–26528118.
+The second audit briefly replaced this window before the lesson restored these same 500 saved rows.
 The net balance remainder rose from 26.98% of measured recipient income in the 48 blocks at 26527522–26527569 to 41.65% in the new window.
 The 95% bootstrap interval changed from 15.46%–37.91% to 28.69%–54.12%, and the median block share from 5.19% to 11.70%.
 The comparison with the original 500 blocks at 26527006–26527505 and the 48-block repair uses their published figures.
@@ -764,6 +891,20 @@ The reader also checks the raw Geth `extraData` bytes because the printable labe
 All 30 blocks matching the default client signatures had a zero remainder.
 The label alone cannot establish who built a block.
 [Recording 1488978](https://github.com/R1cK-ChaN/onchain-arb/commit/1488978cc0e72159d196a65bfe7f8448903e612a)
+
+### Second audit · 2026-11-30
+
+The recorder now checks execution gas and blob gas separately against the header (PF-236). The summarizer checks the raw fields of Geth's `extraData` (PF-237) and retains bootstrap draws with positive total income.
+Replaying the saved 500 blocks at 26527619–26528118 reproduced the 41.65% share of total income, the 11.70% median and all 30 zero-remainder candidates.
+The new 64-block recording at 26528221–26528284 gave 76.52% and 18.81%. Leaving out block 26528234 lowered the share of total income to 38.31%. The lesson later restored the 500-block sample.
+[Repair bf4454e](https://github.com/R1cK-ChaN/onchain-arb/commit/bf4454e538126d3a97f4b0cbc9970e24be21f1c4)
+
+### Restored sample · 2026-11-30
+
+The main observation moved from the 64 blocks at 26528221–26528284 to the earlier 500 blocks at 26527619–26528118.
+The net remainder accounted for 76.52% of total recipient income in the shorter window and 41.65% in the restored one. The median block shares were 18.81% and 11.70%, respectively.
+The repaired summarizer replayed the saved rows offline, checking each remainder, the block sequence and the parent hashes. The recording predates the receipt-to-header blob gas check and lacks the individual receipts and header gas totals needed to repeat it.
+[Repair 31b056a](https://github.com/R1cK-ChaN/onchain-arb/commit/31b056aa096ed2a9f8603ff4cb6600cc064abf51)
 
 ## [Lesson 20 · When the YES and NO books disagree](../lessons/20-mirror-exceptions/README.md)
 
@@ -809,6 +950,12 @@ The recorder now measures duration between scan starts and checks the market ver
 On older summaries with an empty side, replay uses the saved books when available and reports a range when the subset cannot be determined.
 [Repair df377af](https://github.com/R1cK-ChaN/onchain-arb/commit/df377afb9bfe3353febbde19a65502fea3ee9d6a)
 
+### Third audit · 2026-11-30
+
+The recorder now follows Gamma's listing until it has 50 distinct condition IDs, skips unreadable or identical outcome IDs, and discards a book response with an invalid hash.
+At 11:54–11:59 UTC on November 30, the 3,800 requested pairs over 76 scans show that the first listing page supplied 50 distinct conditions. The original listing and recording are unavailable to check position IDs or blank hashes.
+[Repair 5a1a5e8](https://github.com/R1cK-ChaN/onchain-arb/commit/5a1a5e84ca1466e79fbb0c9ee5fc1e4d630af720)
+
 ## [Lesson 21 · Counting executed atomic arbitrages](../lessons/21-atomic-arbitrage-census/README.md)
 
 The lesson withdraws the claim that pool events recover how a trade was funded.
@@ -850,6 +997,12 @@ Several pools can belong to one exchange.
 The CLI description now matches its single JSON object, and the chart title identifies the gain and fee comparison.
 [Repair dd9a415](https://github.com/R1cK-ChaN/onchain-arb/commit/dd9a41534f1595f287301d5fafa335f075bea55f)
 
+### Third audit · 2026-11-30
+
+After HTTP 429 the reader retries the same request and honors a longer `Retry-After` in seconds or as an HTTP date. If retries run out it stops before reporting counts.
+The results for blocks 26,527,839–26,527,888 contain no headers showing whether either endpoint sent a date.
+[Repair fc6e86b](https://github.com/R1cK-ChaN/onchain-arb/commit/fc6e86bbad3d1464a2d457fc699aba716ee39890)
+
 ## [Lesson 22 · CEX-DEX arbitrage footprints](../lessons/22-cex-dex-footprints/README.md)
 
 A same-token repayment with a zero net leg could take the first buy or sale slot for a pool.
@@ -880,7 +1033,7 @@ At the available close of 1648.23 USDC per ETH the pool gained 0.141978 USDC.
 The separate lesson 6 claim that 2.8% of 324 losses fell in the first three positions at 26490414..26499413 still uses its old timing. Those swaps were not revalued.
 
 Moving from those blocks to 26527738..26527857 changed the screen from 25 of 175 swaps to 19 of 99.
-All three V2 swaps in the new window had a reference price. None gave the pool a loss.
+All three V2 swaps in that 120-block window had a reference price. None gave the pool a loss.
 Passing volume went from 97.87621 WETH (30.6% of pool volume) to 40.525334 WETH (27.9%).
 The top eleven senders’ share of passing volume went from 96.2% to 85.5%.
 All candidates again came after the first three transactions.
@@ -888,13 +1041,26 @@ The combined taker return at +5 s went from −0.99 to +0.13 basis points.
 At +10 s it went from −1.86 to +0.35.
 V2 WETH/USDC was negative at every horizon in the new window.
 V3 WETH/USDC turned positive at +2 s.
-V3 WETH/USDT stayed negative.
+V3 WETH/USDT stayed negative. The lesson later restored the sample to 300 blocks.
 
 Only the two amounts in the swap event enter the taker's mark.
 A separate interface fee can reduce what the taker keeps.
 A V2 repayment with both tokens flowing into the pool now counts toward volume without taking a place as the first buy or sale.
 The reader also verifies parent hashes through the end block and checks logs and receipts against those headers.
 [Repair 7743996](https://github.com/R1cK-ChaN/onchain-arb/commit/7743996ebc41e6c1e7eac28c785deb5ec1553e0b)
+
+### Third audit · 2026-11-30
+
+The reader now checks the last cached header's hash against the selected finalized hash. In blocks 26527738..26527857 each of the three V2 swaps had a close one millisecond before its block timestamp under PF-84. None gave the pool a loss.
+The smallest reported pool volume share was 2.4%, above the 0.1% display threshold. The original finalized reply, batch response IDs and retry headers are unavailable.
+[Repair ceec640](https://github.com/R1cK-ChaN/onchain-arb/commit/ceec640ae425957a902946cf28fbfd27a6ee0bb8)
+
+### Restored sample · 2026-11-30
+
+In 120 blocks at 26527738..26527857, 19 of 99 swaps passed, carrying 40.525334 WETH or 27.9% of volume. In the wider 300-block window at 26527700..26527999, 79 of 386 passed, carrying 332.316 WETH or 32.7%.
+All candidates in the smaller window came after the first three transactions. One in the restored window made the first three.
+The combined gross return, previously positive only at +5 s and +10 s, was positive at all five horizons and peaked at +2.16 basis points at +2 s.
+[Repair c26e40c](https://github.com/R1cK-ChaN/onchain-arb/commit/c26e40c0ba71c7ea815894626ca9c36ad026bf73)
 
 ## [Lesson 23 · Who won Arbitrum's express lane?](../lessons/23-timeboost-rounds/README.md)
 
@@ -932,6 +1098,11 @@ All 268 awards in the September 22 sample used the single-bid settlement path an
 The events give no count of bids submitted to the auctioneer.
 The figure now names all clock slots as its denominator.
 [Repair 72fcbe4](https://github.com/R1cK-ChaN/onchain-arb/commit/72fcbe4c351e2fa53d04a32f420c49ad3cf797a5)
+
+### Third audit · 2026-11-30
+
+Across all four published windows, both endpoints returned matching event identities and payloads. The repair checks RPC response IDs and honors retry dates on HTTP 429. Retries read the same pinned blocks. The reports lack the response IDs and headers needed to check the original replies.
+[Repair 37c3cb4](https://github.com/R1cK-ChaN/onchain-arb/commit/37c3cb4e2dd39f6f861c3054e92626968a19c5a3)
 
 ## [Lesson 24 · Buying a near-certain outcome](../lessons/24-near-certain-prices/README.md)
 
@@ -983,6 +1154,12 @@ At 0.99 the number entering above the threshold went from 113 of 125 to 108 of 1
 The group's net gain went from 67.32124 to 67.89169 pUSD.
 [Repair 4feef78](https://github.com/R1cK-ChaN/onchain-arb/commit/4feef78167157a4a75daa450b60b68df65e40451)
 
+### Third audit · 2026-11-30
+
+In the 16:00–22:00 UTC window on November 24, 2026, all 47 exclusions were due to settlement. The original responses are unavailable to check whether outcome IDs coincided after conversion to text or a fee exponent was boolean.
+A nonempty list in place of an enabled fee schedule, a null Polygon log result or a matching log without a timestamp would have stopped the old recorder. It saved only successful responses, so its retry delays cannot be checked.
+[Repair 938c4c6](https://github.com/R1cK-ChaN/onchain-arb/commit/938c4c615132745f86c27805c96652b1694dd9e4)
+
 ## [Lesson 25 · The same event on two venues](../lessons/25-same-event-two-venues/README.md)
 
 The best-ask quote charged fees as if 100 matched units were available.
@@ -1026,6 +1203,14 @@ The Boston example also corrects the claim that the NBA had to name a sole champ
 If two other teams share the title on time, either direction pays $1.
 A Boston/New York split pays $1.50 in A and $0.50 in B (PF-249).
 [Repair 7e964fa](https://github.com/R1cK-ChaN/onchain-arb/commit/7e964fa91f677d6fec339670d0b06812e3aef2cf)
+
+### Third audit · 2026-11-30
+
+Pricing now requires different Polymarket token IDs, a hash and a change timestamp on each book, and matching timestamps.
+For November 30, 12:00–12:02 UTC, the seven pairs had different Yes and No asks on the first read and kept the same IDs across all five reads.
+This rules out pricing both sides from one token. The raw books were unavailable, so the number of the 65 quotes that passed the hash and time checks is unknown.
+The capture also omitted the retry headers needed to check whether a rate limit delayed sampling.
+[Repair 22e1333](https://github.com/R1cK-ChaN/onchain-arb/commit/22e1333b860d269faef843f0f8db66a3677d81d0)
 
 ## [Lesson 26 · Flash-loan providers](../lessons/26-flash-loan-providers/README.md)
 
@@ -1087,6 +1272,13 @@ The cache now retries a missing block header on the next online read.
 These changes added a receipt measurement and checks without revising the published profit split.
 [Repair be22481](https://github.com/R1cK-ChaN/onchain-arb/commit/be2248108b3ec6b33f18c8b26dd2d64969a17ea2)
 
+### Third audit · 2026-11-30
+
+The fork cache now checks the RPC reply ID and the requested block height and hash. Retries honor a delay in seconds or an HTTP date.
+Both saved headers for block 26499325 matched the pin. Replaying the cached reads reproduced the three bid rows and both floor outcomes.
+The cache recorded successful results without the reply IDs or rate-limit headers.
+[Repair 2e4fe44](https://github.com/R1cK-ChaN/onchain-arb/commit/2e4fe44794c4d14da20513e4fbb62cfecd4294bd)
+
 ## [Lesson 28 · Gas used by a round trip](../lessons/28-gas-of-a-round-trip/README.md)
 
 The benchmark now cites the entry that lists both pool addresses.
@@ -1107,6 +1299,13 @@ Each pool received its input before the runner called `swap` with empty callback
 Tests cover all five runners reverting when the WETH returned equals the input, before gas.
 For all three runners that accept a quote, they check both pools at the output-reserve limit and one unit past the 112-bit input-reserve limit.
 [Repair 42b3037](https://github.com/R1cK-ChaN/onchain-arb/commit/42b3037e64dd3a091c08315d855e90a4220e1346)
+
+### Third audit · 2026-11-30
+
+The fork reader was repaired for an incorrect JSON-RPC reply ID and an HTTP date in `Retry-After`.
+At block 26,499,325 the cache kept successful read results but omitted the reply IDs and HTTP headers.
+It cannot show whether either case occurred. The published gas measurements came from the local receipts.
+[Repair f9bfaac](https://github.com/R1cK-ChaN/onchain-arb/commit/f9bfaac8da0186e1d86b2e813d6011430601c4d3)
 
 ## [Lesson 29 · Curve StableSwap against Uniswap V2](../lessons/29-stableswap-against-v2/README.md)
 
@@ -1143,6 +1342,136 @@ The quotes involving USDT were for individual swaps.
 The figure now identifies the rate that falls as size increases, DAI per USDC.
 Offline checks cover the V2-first revert at one micro-USDC and payout at two micro-USDC on both blocks, plus charged gas, cost and net result in both directions at 16805001.
 [Repair a561c52](https://github.com/R1cK-ChaN/onchain-arb/commit/a561c521de1b872ef5834ea8fb6ccb55a4d90768)
+
+### Third audit · 2026-11-30
+
+The saved balances and reserves at blocks 16805000 and 16805001 reproduced the reported route results.
+A retry changes when a pinned read finishes. The saved results lack the HTTP headers and JSON-RPC reply IDs needed to check what the endpoint returned during those runs.
+[Repair f2c3e6a](https://github.com/R1cK-ChaN/onchain-arb/commit/f2c3e6a873684fe79f2124b6747417b849edfa52)
+
+## [Lesson 30 · A census of executed atomic arbitrage on Base](../lessons/30-arbitrage-census-on-base/README.md)
+
+### First audit · 2026-11-30
+
+The receipt check now works backward from the last transaction in the block header to find the last receipt with logs.
+The V4 rule ignores unrelated ERC-721 transfers. The sandwich screen uses net V2 pool flows to determine swap direction, and the timing check requires millisecond timestamps after Denim.
+
+Base blocks 64,234,373–64,234,672 had four matches in one minute. Fees consumed 97.87% of the only WETH loop's gross gain.
+The new minute at 64,255,484–64,255,783 had 12 matches. Eight gained WETH and four gained USDC.
+Fees consumed 53.42% of the eight loops' combined WETH gain. The median share per loop was 86.16%.
+The earlier Base minute was never rescanned, so the change in counts cannot be attributed to the repair.
+The Ethereum comparison uses archived rows from a window that was never rescanned with the corrected receipt check.
+[Repair 4b6ecba](https://github.com/R1cK-ChaN/onchain-arb/commit/4b6ecbac0d82cd0d52944697fe03fbdeb2321d54)
+
+### Third audit · 2026-11-30
+
+The published Base tables contain only matches. Checking for a missing final log requires the bulk and individual receipts.
+Checking whether an unrelated NFT transfer caused a V4 rejection requires the rejected receipt's logs.
+The README identifies the comparison with lesson 21 as 12 archived matches in Ethereum blocks 26,527,425–26,527,474 over ten minutes.
+[Repair 863b05b](https://github.com/R1cK-ChaN/onchain-arb/commit/863b05b39b0778a5d20c407cad0591072e68de69)
+
+## [Lesson 31 · WETH/USDC gaps across three chains](../lessons/31-gaps-across-chains/README.md)
+
+### First audit · 2026-11-30
+
+At a tick boundary, a swap can cross an empty range before reaching liquidity. The marginal comparison now probes the first liquid price in each direction.
+The program takes the base fee from the selected block header and applies Base's timestamp and fee rules for the upgrade in force.
+
+On November 30, 05:00–11:00 UTC, the smallest modeled loss after gas for 0.1 WETH per leg had been 0.128951 USDC at 73 targets.
+The audit used a different hour, 11:15–12:15 UTC, with 31 targets. Its smallest loss was 0.141610 USDC.
+Both probes matched the stored price in all 93 pool states in that hour. The six-hour sample was later restored.
+[Repair 22abc36](https://github.com/R1cK-ChaN/onchain-arb/commit/22abc36c10570e88f87be83eba5219fd7a718bc3)
+
+### Third audit · 2026-11-30
+
+The published files and the cache omit RPC reply IDs and HTTP headers. They cannot show whether the November 30 run saw a mismatched ID or an HTTP date in `Retry-After`.
+A retry changes the wait between requests. Each pool read still uses the selected block hash. No published value changed.
+[Repair 1146189](https://github.com/R1cK-ChaN/onchain-arb/commit/114618997250754fb92a2453d83e7c95e24fc6eb)
+
+### Restored sample · 2026-11-30
+
+The November 30 interim run at 11:15–12:15 UTC had 31 targets two minutes apart. None of the three chain pairs cleared both swap fees.
+The smallest loss after modeled gas for 0.1 WETH per leg was 0.141610 USDC.
+Replaying the original 05:00–11:00 UTC window gave 73 targets five minutes apart. Again no pair cleared fees, and the smallest loss was 0.128951 USDC.
+The widest raw gap was 4.953 bp in the hour and 5.649 bp in the six hours.
+[Repair 71f007e](https://github.com/R1cK-ChaN/onchain-arb/commit/71f007e361a21b265b50f09ca895469ddf710f04)
+
+## [Lesson 32 · Resting orders on Polymarket](../lessons/32-resting-orders-on-polymarket/README.md)
+
+### First audit · 2026-11-30
+
+Simulated orders expire at the earliest of the next poll's first request attempt, one polling interval or the market's scheduled end. The start of the successful attempt determines when a later midpoint can be used.
+Replay rejects a book older than an update already seen for that market.
+
+On November 30, the 11:32–12:02 UTC recording had 26 inferred fills.
+Replay reproduced its three-minute mean of −0.16400¢ per share. A different recording at 12:37–13:07 UTC gave 16 fills, 15 with later midpoints.
+Mean value per share at 30, 60 and 180 seconds changed from −0.11154¢, −0.07800¢ and −0.16400¢ to −0.16000¢, −0.23000¢ and −0.44000¢.
+The book requests in the new recording needed no retries and no update time went backwards.
+The earlier recording lacked its full market listing and the minimum size for each poll.
+[Repair c3f298b](https://github.com/R1cK-ChaN/onchain-arb/commit/c3f298ba1703d28b3d3af811717536cee79ea71c)
+
+### Third audit · 2026-11-30
+
+Selection now skips markets that repeat a market ID, condition ID or YES token. Recording and replay skip books without a nonblank string hash.
+All 2,196 books and 36 selected markets passed those checks in the November 30 11:32–12:02 UTC recording. The per-fill report matched byte for byte.
+For 12:37–13:07 UTC only the 36 distinct market IDs could be verified from the table. Neither complete Gamma listing was available to rerun selection with the duplicate checks.
+[Repair 4ea19b7](https://github.com/R1cK-ChaN/onchain-arb/commit/4ea19b7eb169947317d8cbaca377a617b6d4e648)
+
+## [Lesson 33 · Just-in-time liquidity on Uniswap V3](../lessons/33-jit-liquidity/README.md)
+
+### First audit · 2026-11-30
+
+The screen follows each position from zero liquidity back to zero, including partial burns. It also charges a separate transaction that updates accrued fees.
+If removing the mint changes the amount filled, later swaps replayed from their observed prices are excluded from counts of better, worse and equal execution.
+
+In the original 2,048 blocks, 20,000,000–20,002,047, a rerun still found 102 completed positions.
+Of the 96 with individual costs, 62 had a negative remainder after charging the full transactions. For 48 of those 62, an LP transaction also swapped in the same pool.
+The remainder therefore measures the position under that cost convention. The provider's total profit across trades is unknown.
+The interim 200 blocks, 20,002,048–20,002,247, had one qualifying position. It supplied 55.3042% of the active liquidity during the fill and ended at −0.040998961 WETH after both full transactions.
+The original sample was later restored.
+[Repair eb38b38](https://github.com/R1cK-ChaN/onchain-arb/commit/eb38b382acbb4e7899f20781863de42a8d4022f5)
+
+### Restored sample · 2026-11-30
+
+The 200-block sample at 20,002,048–20,002,247 had one position with a remainder of −0.040998961 WETH.
+The repaired scan returned to the original 2,048 blocks at 20,000,000–20,002,047.
+In the five busiest pools, 102 positions enclosed 123 distinct external swaps. Of those positions, 101 supplied active liquidity during a verified fill.
+After charging full transaction costs, 62 of the 96 individual remainders were negative. The other six positions shared receipts in pairs.
+The repaired scan excluded a candidate that ran across a closure and reopening. It found no extra fee-update transaction to charge in this window. Every measurable remainder matched the saved report. Together the individual and paired remainders came to −1.736735077487788128 WETH.
+[Repair eadd536](https://github.com/R1cK-ChaN/onchain-arb/commit/eadd5367480c005ffbbca2bcd1e407e14f471bff)
+
+## [Lesson 34 · Liquidation bonuses and payments to fee recipients](../lessons/34-liquidations/README.md)
+
+### First audit · 2026-11-30
+
+The lesson withdrew its claim that a share of the collateral discount went to fee recipients. The traces establish who paid and how much. They do not show how much of the payment the discount financed.
+At block 20460189 the direct payment alone exceeded the marked bonus by $19.88423419.
+The event scan now checks lists from two providers. A missing call trace leaves the direct payment unknown. If only the balance check is missing, traced payments can still be reported.
+
+On blocks 20460000–20460199, the original 200-block window had 52 liquidations. Tips and direct ETH payments equaled 65.95% of the oracle-marked bonus.
+The audit used the final 50 blocks, 20460150–20460199. The 31 liquidations there gave a ratio of 67.1%.
+The full sample was later restored.
+[Repair 367d493](https://github.com/R1cK-ChaN/onchain-arb/commit/367d493b78fbf159a124b34195dac4b5924f907c)
+
+### Restored sample · 2026-11-30
+
+The interim 50 blocks, 20460150–20460199, had 31 liquidations in 29 transactions. Tips plus direct payments equaled 67.1% of the marked bonus.
+Across the restored 200 blocks, 20460000–20460199, both providers found 52 liquidations in 46 transactions.
+Tips and direct ETH payments came to $27,462.16, or 65.95% of the $41,640.23 marked bonus.
+The window was selected for liquidation activity. It cannot establish a typical payment share.
+[Repair 308dabc](https://github.com/R1cK-ChaN/onchain-arb/commit/308dabcd1eea460231cf4853c769f76322d00efb)
+
+## [Lesson 35 · How fast does a gap close?](../lessons/35-how-fast-a-gap-closes/README.md)
+
+### First audit · 2026-11-30
+
+The replay checks the watched logs and each closing receipt against a second provider. A zero reserve stops the comparison.
+The block-end counts come from this lesson's own pool reserves. Lesson 2 used a different window.
+
+For blocks 16,805,000–16,805,499 the replay reproduced ten gaps, six visible at a block end. One closing transaction completed a two-pool round trip that gained 0.577908719408422105 WETH before gas.
+Four gaps closed in their opening block. In the next 500 blocks, 16,805,500–16,805,999, eight gaps opened and five closed in the opening block.
+Only three were visible at a block end. All eight closing transactions traded on just one watched pool of their pair, leaving the sender's profit unknown.
+[Repair e136fcd](https://github.com/R1cK-ChaN/onchain-arb/commit/e136fcd14eac38f9c260afb88798086070c8795b)
 
 ## [Protocol facts](protocol-facts.md)
 
