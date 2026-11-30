@@ -1343,8 +1343,42 @@ After determination, a `settlement_timer_seconds` interval allows disputes.
 An amended result restarts the timer. Settlement pays positions and sets
 `settlement_ts` and the terminal status `finalized`.
 
+On November 30, 2026 the New York and Dallas high-temperature markets both
+estimated expiry at 20:00 UTC on December 1 and listed a 300-second timer.
+Their `early_close_condition` used the first 7 or 8 am Eastern after the
+release of the November 30 data, with a limit of one week after November 30.
+These times differ if the report qualifies the next morning. The capture
+records the terms and estimate, with no observed determination or payment.
+
 - **Source:** [Get Markets](https://docs.kalshi.com/api-reference/market/get-markets.md),
-  [Market Lifecycle](https://docs.kalshi.com/getting_started/market_lifecycle.md).
+  [Market Lifecycle](https://docs.kalshi.com/getting_started/market_lifecycle.md),
+  [New York market](https://external-api.kalshi.com/trade-api/v2/markets/KXHIGHNY-26NOV30-B61.5),
+  [Dallas market](https://external-api.kalshi.com/trade-api/v2/markets/KXHIGHTDAL-26NOV30-B60.5).
+- **Checked:** 2026-11-30
+
+### PF-248
+
+Active Kalshi prediction markets accept quantities in increments of 0.01
+contract. Order prices in dollars have at most four decimal places.
+Multiplying such a price by a valid quantity gives a gross cost in whole
+millionths of a dollar.
+
+- **Source:** [Fixed-point representation](https://docs.kalshi.com/getting_started/fixed_point_migration.md#fractional-contracts),
+  [API changelog](https://docs.kalshi.com/changelog.md). The April 17, 2026
+  entry confirms fractional sizes for all active prediction markets.
+- **Checked:** 2026-11-30
+
+### PF-249
+
+For the 2027 NBA title, Polymarket gives a shared title to the declared
+winner whose listed team name comes first alphabetically. Kalshi pays
+each declared co-champion's Yes holders an equal share of one dollar,
+rounded down to cents. Its No holders receive one dollar minus that Yes
+payout. On both venues a Boston Yes pays zero if two other teams share
+the title on time.
+
+- **Source:** [Polymarket's Boston market](https://gamma-api.polymarket.com/markets/2243297),
+  [Kalshi title terms, page 1](https://assets.kalshi.com/contract_terms/TITLE.pdf#page=1).
 - **Checked:** 2026-11-30
 
 ## Base
