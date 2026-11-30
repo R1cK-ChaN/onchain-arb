@@ -10,6 +10,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -22,6 +23,20 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+def retry_delay(header, attempt):
+    delay = 2 ** (attempt + 1)
+    if header:
+        try:
+            seconds = int(header)
+        except ValueError:
+            try:
+                seconds = parsedate_to_datetime(header).timestamp() - time.time()
+            except (ValueError, TypeError, OverflowError):
+                return delay
+        delay = max(delay, seconds)
+    return delay
+
+
 def public_read(url, body=None, allow_missing=False):
     headers = {"User-Agent": "onchain-arb-lesson-25", "Accept-Encoding": "gzip"}
     if body is not None:
@@ -31,7 +46,7 @@ def public_read(url, body=None, allow_missing=False):
     )
     for attempt in range(4):
         start = now()
-        delay = 2 ** (attempt + 1)
+        retry_after = None
         try:
             with urllib.request.urlopen(request, timeout=25) as response:
                 raw = response.read()
@@ -46,12 +61,11 @@ def public_read(url, body=None, allow_missing=False):
                 raise RuntimeError(f"Kalshi denied an anonymous read (HTTP {error.code}).") from error
             if error.code not in (429, 500, 502, 503, 504) or attempt == 3:
                 raise
-            if error.headers.get("Retry-After", "").isdigit():
-                delay = max(delay, int(error.headers["Retry-After"]))
+            retry_after = error.headers.get("Retry-After")
         except (urllib.error.URLError, TimeoutError):
             if attempt == 3:
                 raise
-        time.sleep(delay)
+        time.sleep(retry_delay(retry_after, attempt))
 
 
 def token_ids(market):
@@ -60,9 +74,14 @@ def token_ids(market):
     identifiers = market[key]
     if isinstance(identifiers, str):
         identifiers = json.loads(identifiers)
-    if len(identifiers) != 2 or len(set(identifiers)) != 2:
+    if not isinstance(identifiers, list) or len(identifiers) != 2:
+        raise ValueError(f"Expected two tokens for {market['id']}")
+    if any(type(token) not in (str, int) or not str(token).strip() for token in identifiers):
+        raise ValueError(f"Invalid token ID for {market['id']}")
+    first, second = map(str, identifiers)
+    if first == second:
         raise ValueError(f"Expected two distinct tokens for {market['id']}")
-    return list(map(str, identifiers))
+    return [first, second]
 
 
 def poly_open(market):

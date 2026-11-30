@@ -22,7 +22,7 @@ def batch(data, end=AS_OF):
 
 def poly_row(identifier, price):
     return {
-        "asset_id": identifier, "timestamp": "42", "min_order_size": "5",
+        "asset_id": identifier, "timestamp": "42", "hash": f"h-{identifier}", "min_order_size": "5",
         "bids": [], "asks": [{"price": price, "size": "100"}],
     }
 
@@ -183,16 +183,23 @@ class FeesTest(unittest.TestCase):
 
 class CaptureTest(unittest.TestCase):
     def test_429_honors_retry_after_and_keeps_the_read_anonymous(self):
-        limit = HTTPError(capture.KALSHI, 429, "rate limit", {"Retry-After": "7"}, None)
-        reply = io.BytesIO(b'{"price":0.0251}')
-        reply.headers = {}
-        with patch("urllib.request.urlopen", side_effect=[limit, reply]) as opened, patch("time.sleep") as sleep:
-            result = capture.public_read(capture.KALSHI + "/markets/orderbooks?tickers=GAME")
-        self.assertEqual(result["data"]["price"], "0.0251")
-        sleep.assert_called_once_with(7)
-        request = opened.call_args.args[0]
-        self.assertEqual(request.get_method(), "GET")
-        self.assertFalse(request.has_header("Authorization"))
+        date = "Thu, 01 Jan 1970 00:02:00 GMT"
+        for header, now, delay in (("120", 0, 120), (date, 0, 120), (date, 90, 30), (date, 125, 2), ("invalid", 0, 2)):
+            with self.subTest(header=header, now=now):
+                limit = HTTPError(capture.KALSHI, 429, "rate limit", {"Retry-After": header}, None)
+                reply = io.BytesIO(b'{"price":0.0251}')
+                reply.headers = {}
+                with (
+                    patch("urllib.request.urlopen", side_effect=[limit, reply]) as opened,
+                    patch("time.time", return_value=now),
+                    patch("time.sleep") as sleep,
+                ):
+                    result = capture.public_read(capture.KALSHI + "/markets/orderbooks?tickers=GAME")
+                self.assertEqual(result["data"]["price"], "0.0251")
+                sleep.assert_called_once_with(delay)
+                request = opened.call_args.args[0]
+                self.assertEqual(request.get_method(), "GET")
+                self.assertFalse(request.has_header("Authorization"))
 
     def test_auth_denial_stops_and_archived_event_does_not(self):
         for code in (401, 403, 404):
@@ -231,6 +238,31 @@ class ReplayTest(unittest.TestCase):
         meta = metadata()
         self.kalshi = meta["events"]["GAME-26"]["data"]["markets"][0]
         self.ids = ("home", "away")
+
+    def test_one_position_cannot_price_both_outcomes(self):
+        meta = metadata()
+        meta["gamma"]["data"][0].update(version="v2", outcomes=["Home", "Away"], positionIds=[23, "23"])
+        books = sample()
+        books["poly"]["data"] = [poly_row("23", ".20")]
+        text = replay(meta, [books], summary=True)
+        self.assertIn("Unpriced pair", text)
+        self.assertNotIn("1/1 priced", text)
+
+    def test_missing_book_state_leaves_both_directions_unpriced(self):
+        for omit_hashes in (True, False):
+            with self.subTest(omit_hashes=omit_hashes):
+                books = sample()
+                for row in books["poly"]["data"]:
+                    row["timestamp"] = None
+                    if omit_hashes:
+                        del row["hash"]
+                self.assertEqual(compare.assess(books, self.ids, self.kalshi, 0, 0)[1], (None, None))
+        for index in (0, 1):
+            for field in ("timestamp", "hash"):
+                with self.subTest(index=index, field=field):
+                    books = sample()
+                    del books["poly"]["data"][index][field]
+                    self.assertEqual(compare.assess(books, self.ids, self.kalshi, 0, 0)[1], (None, None))
 
     def test_missing_bid_leaves_only_one_direction_unpriced(self):
         books = sample()

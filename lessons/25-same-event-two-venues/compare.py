@@ -298,6 +298,8 @@ def assess(sample, ids, kalshi, rate, multiplier):
     raw_kalshi = kalshi_rows.get(kalshi["ticker"])
     if not raw_yes or not raw_no or not raw_kalshi:
         return "Missing book", (None, None)
+    if any(not row.get("timestamp") or not row.get("hash") for row in (raw_yes, raw_no)):
+        return "Missing P book timestamp or hash", (None, None)
     poly_yes, poly_no = poly_book(raw_yes), poly_book(raw_no)
     kalshi_yes, kalshi_no = kalshi_books(raw_kalshi["orderbook_fp"])
     quotes = (f"bid/ask  P Y {poly_yes.top()} N {poly_no.top()}  "

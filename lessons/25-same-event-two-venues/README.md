@@ -48,8 +48,10 @@ of the listed markets still trade. Closed or missing pairs are reported.
 3. Requests all Polymarket books together and then all Kalshi books together
    (PF-14, PF-98). Each sample saves both responses, both UTC request
    windows, and the Polymarket book hashes and change times. Kalshi supplies
-   no book time. A sample spanning over ten seconds is excluded. The two
-   Polymarket outcome timestamps must also agree. These are off-chain reads.
+   no book time. A sample spanning over ten seconds is excluded. Pricing
+   requires two distinct Polymarket token IDs. Each book must have a hash
+   and a change timestamp, and the two timestamps must match. These are
+   off-chain reads.
 4. Prices two purchases for **100 shares on each venue**. **A** buys
    Polymarket Yes and Kalshi No. **B** buys Polymarket No and Kalshi Yes.
    At the best asks it caps the smaller displayed size at 100 units, then
@@ -172,6 +174,14 @@ The full descriptions and deadlines print together on replay.
 | Vance | The media call and the first non-acting inauguration must agree. Polymarket accepts AP, Fox and NBC together. Kalshi can accelerate with four of eight named outlets and no contrary call. If the candidate dies, Kalshi's contract allows a price-based or committee payout. [Kalshi presidential terms](https://assets.kalshi.com/contract_terms/PRESPERSON.pdf) |
 
 ## What this lesson cannot tell
+
+The raw files for the November 30, 12:00–12:02 UTC window were unavailable
+for replay. All seven pairs showed different Polymarket Yes and No asks on
+the first read. Each pair used the same token IDs across all five reads, so
+none priced both outcomes from one token. The published tables omit the
+book timestamps and hashes. We could not verify how many of the 65 quotes
+pass those checks. The capture saved no retry headers, so we could not tell
+whether a date in a 429 response affected the sampling time.
 
 None of the seven reviews establishes equivalent claims. The dollar
 benchmark assumes the two purchased sides sum to one at settlement. The
