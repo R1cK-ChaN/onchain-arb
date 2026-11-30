@@ -71,6 +71,24 @@ def integer(row, key, minimum=0):
     return value
 
 
+def usable_books(poll, markets, latest_book_ms, interval):
+    """Keep a market's newest seen update time even across gaps and stale polls."""
+    books = {}
+    read = poll["read_ms"]
+    timely = read - poll["start_ms"] <= interval
+    for key, book in poll["books"].items():
+        if key not in markets or not book or not book.get("hash"):
+            continue
+        updated = integer(book, "book_ms")
+        if not latest_book_ms.get(key, 0) <= updated <= read:
+            continue
+        latest_book_ms[key] = updated
+        if timely and book["bid"] is not None and book["ask"] is not None:
+            if integer(book, "bid") < integer(book, "ask") <= MICRO:
+                books[key] = book
+    return books
+
+
 def read_rows(rows):
     rows = iter(rows)
     header = next(rows, {})
@@ -89,6 +107,7 @@ def read_rows(rows):
     if not markets:
         raise ValueError("recording has no markets")
     polls = []
+    latest_book_ms = {}
     trades = {key: [] for key in markets}
     end = None
     for row in rows:
@@ -97,9 +116,11 @@ def read_rows(rows):
         kind = row["type"]
         if kind == "poll":
             start, read = integer(row, "start_ms"), integer(row, "read_ms")
-            if read < start or (polls and start < polls[-1]["read_ms"]):
+            request = integer(row, "request_ms") if "request_ms" in row else start
+            if not start <= request <= read or (polls and start < polls[-1]["read_ms"]):
                 raise ValueError("book requests overlap or run backwards")
-            polls.append(row)
+            books = usable_books(row, markets, latest_book_ms, interval)
+            polls.append({**row, "request_ms": request, "books": books})
         elif kind == "trade":
             if row["market"] not in markets or row["side"] not in ("BUY", "SELL"):
                 raise ValueError("unknown market or taker side in trade")
@@ -124,21 +145,6 @@ def read_rows(rows):
     return interval, markets, polls, trades, end
 
 
-def book_at(poll, key, interval):
-    """An unchanged book can retain a last-update time before this HTTP request."""
-    if poll["read_ms"] - poll["start_ms"] > interval:
-        return None
-    book = poll["books"].get(key)
-    if not book or not book.get("hash") or integer(book, "book_ms") > poll["read_ms"]:
-        return None
-    bid, ask = book["bid"], book["ask"]
-    if bid is None or ask is None:
-        return None
-    if not integer(book, "bid") < integer(book, "ask") <= MICRO:
-        return None
-    return book
-
-
 def mark_fill(fill, horizons, polls, starts, interval, market_end, stream_end):
     sign = 1 if fill.side == "bid" else -1
     for horizon in horizons:
@@ -150,7 +156,7 @@ def mark_fill(fill, horizons, polls, starts, interval, market_end, stream_end):
         read = poll["read_ms"]
         if read >= market_end or read > stream_end or 2 * (read - target) > 3 * interval:
             continue
-        book = book_at(poll, fill.market, interval)
+        book = poll["books"].get(fill.market)
         if book is not None:
             mid2 = book["bid"] + book["ask"]
             drift2 = sign * (mid2 - fill.midpoint2)
@@ -192,7 +198,7 @@ def analyze(rows, horizons=(30, 60, 180)):
     if len(set(horizons)) != len(horizons):
         raise ValueError("duplicate horizons")
     interval, markets, polls, trades, coverage = read_rows(rows)
-    starts = [poll["start_ms"] for poll in polls]
+    starts = [poll["request_ms"] for poll in polls]
     print_times = {key: [t["timestamp_ms"] for t in prints] for key, prints in trades.items()}
     groups = {name: Group() for name in ("all", *SPREAD_BANDS, *END_BANDS)}
     for poll, next_poll in zip(polls, polls[1:]):
@@ -202,10 +208,10 @@ def analyze(rows, horizons=(30, 60, 180)):
             expires = min(placed + interval, next_poll["start_ms"], end_ms)
             if placed < coverage["start_ms"] or not placed < expires <= coverage["end_ms"]:
                 continue
-            book = book_at(poll, key, interval)
+            book = poll["books"].get(key)
             if book is None:
                 continue
-            # The first recorder kept a checked, constant book minimum in the header.
+            # Older recordings supply the modeled order size in the header.
             min_size = integer(book if "min_size" in book else market, "min_size", 1)
             names = groups_for(book["ask"] - book["bid"], end_ms - placed)
             for name in names:

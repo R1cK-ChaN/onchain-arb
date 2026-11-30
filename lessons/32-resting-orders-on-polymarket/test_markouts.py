@@ -70,6 +70,22 @@ class MarkoutsTest(unittest.TestCase):
                     data = [r for r in data if r is not polls[2] and r is not polls[3]]
                 self.assertNotIn(5, analyze(data, (5,)).fills[0].marks)
 
+    def test_superseded_book_cannot_price_a_mark_or_open_an_order(self):
+        data = sample()
+        polls = [r for r in data if r["type"] == "poll"]
+        # A goes a0 -> a1 -> a0 -> a0. Both old copies predate a1.
+        for poll in polls[2:4]:
+            poll["books"]["A"] = polls[0]["books"]["A"].copy()
+        result = analyze(data, (5, 10, 15))
+        bid, ask, _ = result.fills
+        self.assertEqual(set(bid.marks), {15})
+        self.assertEqual(set(ask.marks), {5, 10, 15})
+        self.assertEqual(result.groups["all"].orders, 16)
+
+        # If the book was unchanged since the last poll, it still gives a mark.
+        polls[2]["books"]["A"] = polls[1]["books"]["A"].copy()
+        self.assertEqual(analyze(data, (5,)).fills[0].marks[5].net2, -40000)
+
     def test_minimum_order_size_is_pinned_at_placement(self):
         data = sample()
         del data[0]["markets"][0]["min_size"]

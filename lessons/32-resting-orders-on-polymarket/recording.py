@@ -58,18 +58,23 @@ def retry_delay(attempt, retry_after):
 
 
 def request_json(url, body=None):
+    """Return the first attempt, successful attempt, receipt (ms), and decoded JSON."""
     request = urllib.request.Request(
         url, data=None if body is None else json.dumps(body).encode(),
         headers={"User-Agent": "onchain-arb-lesson-32", "Accept-Encoding": "gzip",
                  "Content-Type": "application/json"},
     )
     for attempt in range(4):
+        request_ms = now_ms()
+        if attempt == 0:
+            start_ms = request_ms
         try:
             with urllib.request.urlopen(request, timeout=15) as response:
                 raw = response.read()
+                read_ms = now_ms()
                 if response.headers.get("Content-Encoding") == "gzip":
                     raw = gzip.decompress(raw)
-                return json.loads(raw, parse_float=str)
+                return start_ms, request_ms, read_ms, json.loads(raw, parse_float=str)
         except urllib.error.HTTPError as exc:
             if attempt == 3 or (exc.code != 429 and not 500 <= exc.code <= 599):
                 raise
@@ -125,9 +130,7 @@ def choose(markets, count, checked_ms):
 
 
 def book_poll(by_token):
-    start = now_ms()
-    reply = request_json(BOOKS, [{"token_id": token} for token in by_token])
-    read = now_ms()
+    start, request, read, reply = request_json(BOOKS, [{"token_id": token} for token in by_token])
     if not isinstance(reply, list):
         raise ValueError("Invalid batch of books")
     books = {}
@@ -147,7 +150,7 @@ def book_poll(by_token):
                     "bid": bid, "ask": ask, "book_ms": int(book["timestamp"]),
                     "hash": book["hash"], "min_size": min_size,
                 }
-    return {"type": "poll", "start_ms": start, "read_ms": read, "books": books}
+    return {"type": "poll", "start_ms": start, "request_ms": request, "read_ms": read, "books": books}
 
 
 # RFC 6455 text frames over TLS. The standard library has no WebSocket client.
@@ -323,8 +326,7 @@ def record(path, markets=36, samples=61, interval=30):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("x", encoding="utf-8") as out:
         query = f"{GAMMA}?active=true&closed=false&order=volume24hr&ascending=false&limit=500"
-        reply = request_json(query)
-        checked = now_ms()
+        _, _, checked, reply = request_json(query)
         selected = choose(reply, markets, checked)
         fields = ("id", "question", "active", "closed", "acceptingOrders", "enableOrderBook",
                   "outcomes", "version", "clobTokenIds", "positionIds", "conditionId", "endDate",

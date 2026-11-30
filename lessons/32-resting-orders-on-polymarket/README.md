@@ -38,7 +38,8 @@ live sample size, number of polls and seconds between polls. Use
    [PF-14](../../docs/protocol-facts.md#pf-14) · [PF-93](../../docs/protocol-facts.md#pf-93)
 2. Subscribe to the public trade stream for those YES identifiers. Wait for a
    book from every subscription before starting the clock. Every 30 seconds,
-   request all YES books in one batch. Save the request and receipt times,
+   request all YES books in one batch. Save when the first attempt started,
+   when the successful attempt started, and when its response arrived. Keep
    the highest bid and lowest ask with positive size, the book's update time
    and its hash. Save each YES trade's price, size, taker side, event time
    and local receipt time. A broken stream leaves an incomplete recording
@@ -46,10 +47,12 @@ live sample size, number of polls and seconds between polls. Use
    [PF-193](../../docs/protocol-facts.md#pf-193)
 3. At receipt of a valid book, rest one hypothetical bid and one ask at the
    displayed prices, each for the book's minimum order size. Cancel both at
-   the earliest of the next poll's **request**, one polling interval, or the
-   market's scheduled end. The final poll supplies marks only. Omit a
-   missing, locked, crossed or one-sided book, a book dated after receipt, or
-   a request that took longer than one interval. [PF-194](../../docs/protocol-facts.md#pf-194)
+   the earliest of the next poll's **first attempt**, one polling interval,
+   or the market's scheduled end. The final poll supplies marks only. Omit
+   missing, locked, crossed or one-sided books and polls that took longer
+   than one interval, including retries. Reject a book dated after receipt
+   or earlier than the latest update already seen for that market. An
+   unchanged book can keep its update time. [PF-194](../../docs/protocol-facts.md#pf-194)
 4. Count a bid as filled on the first YES taker sale **below** the bid.
    Count an ask on the first YES taker purchase **above** the ask. One
    print must cover the entire minimum size. Both the print time and its
@@ -57,11 +60,13 @@ live sample size, number of polls and seconds between polls. Use
    limit as the fill price. A touch, a smaller print or a later print on an
    already filled side earns nothing in this model. Allow the other side
    to fill once in the same interval.
-5. For each horizon take the first book request starting at or after the
-   trade time plus the delay, and at or after receipt of the trade. Use its
-   midpoint only if the book passes the same checks, arrives within 1.5
-   polling intervals of the target, and precedes the scheduled end. Keep
-   a missing mark missing, including at the right edge of the recording.
+5. For each horizon, add the delay to the trade time. Take the first poll
+   whose **successful attempt** started at or after both that target and
+   receipt of the trade. Older recordings have only the first attempt's start,
+   so replay uses that time. Use the midpoint only if the book passes the same
+   checks, arrives within 1.5 polling intervals of the target, and precedes
+   the scheduled end. If this poll lacks a usable book or the window ends,
+   leave the mark missing.
 
 Let `P` be the maker's limit, `M0` the midpoint at placement and `Mh` the
 later midpoint. Set `s = +1` for a bid fill and `−1` for an ask fill.
@@ -76,19 +81,19 @@ horizon. The all-fill spread also covers fills with no later mark.
 
 ## Observed on 2026-11-30
 
-From 11:32:46.143 to 12:02:46.516 UTC, all 61 polls returned both sides
-of all 36 YES books. The 211 YES trade messages implied 26 fills across
-14 markets, from 4,320 hypothetical orders. Seven fills were bids and 19
-were asks. Every order was for five shares. The mean half-spread was
-0.23654¢ per share across all 26 fills, or 1.18269¢ per five-share fill.
+From 12:37:05.219 to 13:07:05.463 UTC, all 61 polls returned both sides
+of all 36 YES books. The 485 YES trade messages implied 16 fills across
+eight markets from 4,320 hypothetical orders. Nine fills were bids and
+seven were asks. Every book gave a five-share minimum. Across all 16 fills,
+the mean half-spread was 0.253125¢ per share, or 1.265625¢ per five-share fill.
 
 | Horizon after the print | Fills marked | Actual delay to book receipt | Mean spread (¢/share) | Mean markout (¢/share) | Sum (¢/share) |
 |---|---:|---:|---:|---:|---:|
-| 30 s | 26 of 26 | 31.450–59.737 s | +0.23654 | −0.34808 | **−0.11154** |
-| 60 s | 25 of 26 | 61.591–89.371 s | +0.24400 | −0.32200 | **−0.07800** |
-| 180 s | 25 of 26 | 181.460–209.424 s | +0.24400 | −0.40800 | **−0.16400** |
+| 30 s | 15 of 16 | 31.787–56.465 s | +0.23667 | −0.39667 | **−0.16000** |
+| 60 s | 15 of 16 | 61.769–86.007 s | +0.23667 | −0.46667 | **−0.23000** |
+| 180 s | 15 of 16 | 181.553–206.403 s | +0.23667 | −0.67667 | **−0.44000** |
 
-![In the 2026-11-30 window, the mean markout more than erased the opening half-spread. Mean value per YES share was −0.11154¢ at 30 s, −0.07800¢ at 60 s and −0.16400¢ at 180 s.](figures/maker-value.svg)
+![In the 2026-11-30 window, the mean opening half-spread on 15 marked fills was +0.23667¢ per YES share. Mean value fell to −0.16000¢ at 30 s, −0.23000¢ at 60 s and −0.44000¢ at 180 s.](figures/maker-value.svg)
 
 Each horizon cell below gives the mean **markout / sum** in cents per YES
 share. The opening spread width and time to scheduled end are measured at
@@ -96,54 +101,59 @@ placement. The same fills are grouped once by width and once by time.
 
 | Placement group | Orders | Fills | Mean half-spread, all fills | 30 s markout / sum | 60 s markout / sum | 180 s markout / sum |
 |---|---:|---:|---:|---:|---:|---:|
-| Width ≤0.1¢ | 1,638 | 5 | +0.0500 | −0.1200 / −0.0700 | −0.1000 / −0.0500 | −0.1000 / −0.0500 |
-| Width >0.1¢ to 1¢ | 2,244 | 20 | +0.2600 | −0.3950 / −0.1350 | −0.3900 / −0.1300 | −0.4975 / −0.2375 |
-| Width >1¢ | 438 | 1 | +0.7000 | −0.5500 / +0.1500 | +0.1500 / +0.8500 | +0.1500 / +0.8500 |
-| End within 1 day | 1,560 | 10 | +0.3550 | −0.5650 / −0.2100 | −0.5000 / −0.1450 | −0.7200 / −0.3650 |
-| End >1 to 30 days | 1,200 | 10 | +0.1600 | −0.1700 / −0.0100 | −0.1650 / −0.0050 | −0.1650 / −0.0050 |
-| End >30 days | 1,560 | 6 | +0.1667 | −0.2833 / −0.1167 | −0.2800 / −0.0900 | −0.2700 / −0.0800 |
+| Width ≤0.1¢ | 1,530 | 3 | +0.0500 | −0.0667 / −0.0167 | −0.0500 / 0.0000 | −0.2000 / −0.1500 |
+| Width >0.1¢ to 1¢ | 2,334 | 11 | +0.2227 | −0.4900 / −0.2950 | −0.6500 / −0.4550 | −0.8750 / −0.6800 |
+| Width >1¢ | 456 | 2 | +0.7250 | −0.4250 / +0.3000 | −0.1750 / +0.5500 | −0.4000 / +0.3250 |
+| End within 1 day | 1,560 | 10 | +0.1800 | −0.4200 / −0.2400 | −0.5850 / −0.4050 | −0.7900 / −0.6100 |
+| End >1 to 30 days | 1,320 | 6 | +0.3750 | −0.3500 / 0.0000 | −0.2300 / +0.1200 | −0.4500 / −0.1000 |
+| End >30 days | 1,440 | 0 | — | — | — | — |
 
-One fill at a width of 0.1¢ with over 30 days left had no 60 s or 180 s
-mark before the recording ended. At those horizons the narrowest group
-had four marked fills and the furthest-dated group had five. The latter's
-mean half-spread on the five marked fills was 0.1900¢. All other fills
-had all three marks.
+The bid fill in market 6367369 at 13:06:47.594 UTC came less than 30 s
+before the window ended. It lacked all three marks. Excluding it left ten
+marked fills in the middle width band (mean half-spread 0.1950¢) and five
+in the middle end-date band (0.3500¢). The over-30-day band had no fills.
 
-The 2,196 book observations came from 61 batch requests taking 218–1,550 ms.
-Trade messages arrived 205–664 ms after their event timestamps. To replay
-this window, use `--replay "$L/data/observed.jsonl" --fills` in the worktree
-that recorded it. The ignored recording's SHA-256 is
-`5b95c048e40980a5238787a0afd11f3b0c9093d34a666b8119ae201270d01ccf`.
+The 2,196 book observations came from 61 batch requests taking 221–1,215 ms.
+None required a retry, and no book's update time went backwards. Trade
+messages arrived 195–101,013 ms after their event timestamps. For 103 of
+the 485 messages, the lag alone was at least the 30 s maximum order lifetime.
+Those messages could not count as fills. To replay this window, use
+`--replay "$L/data/review-window.jsonl" --fills` in the worktree that
+recorded it. The ignored recording's SHA-256 is
+`a618cec8607557b56effd8732004f5407a9d202ef5f209bb465510bffc4882db`.
 
-Gamma discovery at 11:32:43.733 UTC on 2026-11-30 selected the markets below.
-The middle band had ten eligible markets in the listing. The other bands
-supplied thirteen each. The saved header gives the question and YES token
-for every market. This recording retains the selected cohort. The full
-discovery listing for this particular read was not saved.
+At 12:37:01.859 UTC on 2026-11-30, Gamma returned 100 markets. Repeating
+the selection on the cached listing at that timestamp gave the same 36
+markets in the same order. The saved header gives each question and YES token.
 
 | Scheduled end at discovery | Gamma market IDs in selection order |
 |---|---|
-| Up to 1 day | 3902370, 7266275, 7288834, 6507392, 7266277, 7350617, 7372504, 7150681, 7266279, 7288612, 7261158, 7372505, 4906128 |
-| Over 1 through 30 days | 3215008, 3215009, 3215005, 3215007, 3215006, 7294261, 4620900, 7217539, 7217538, 7217546 |
-| Over 30 days | 2772241, 559652, 4418549, 2243322, 2243499, 679022, 1193093, 7277654, 1447964, 1193094, 7277464, 679051, 679028 |
+| Up to 1 day | 3902370, 7288834, 7266275, 6507392, 7266277, 7372504, 7350617, 7288612, 7266279, 7288606, 7372505, 7261158, 7288616 |
+| Over 1 through 30 days | 3215008, 3215009, 3215005, 3215007, 3215006, 7294261, 4620900, 7217538, 7217539, 6367369, 7217546 |
+| Over 30 days | 2772241, 559652, 4418549, 2243322, 2243499, 679022, 1193093, 7277654, 1447964, 1193094, 7277635, 7277464 |
 
 ## Reading the result
 
-The first fill shows how a maker can lose the spread. At 11:32:46.552 UTC,
-market 7217538 had a 1.10¢ midpoint and a 1.20¢ ask. At 11:32:54.977 a
-taker bought 100 YES at 1.30¢. The rule fills the five-share ask at 1.20¢.
-The first book for the 30 s target arrived at 11:33:46.523 with a 1.25¢
-midpoint. Selling 0.10¢ above the starting midpoint earned less than the
-0.15¢ rise cost the seller. The sum was −0.05¢ per share.
+At 12:41:35.954 UTC, market 6507392 had a 3.60¢ bid and a 3.65¢ midpoint.
+At 12:41:44.490 a taker sold 50 YES at 3.50¢. The model fills the five-share
+bid at 3.60¢. The book for the 30 s target arrived at 12:42:35.973 with a
+3.40¢ midpoint. The maker gained 0.05¢ against the opening midpoint, then
+lost 0.25¢ as it fell. That left −0.20¢ per share.
 
-Across the window the price moved against the inferred maker by more than
-the average half-spread at all three horizons. The group over 1¢ kept a
-positive sum, but it supplied only one fill. The group ending within a day
-earned the largest half-spread of the three time bands and had the most
-negative three-minute sum. Eight of the ten fills in the middle time band
-came from one market, the Musk tweet-count question in the example. These
-group differences describe the sampled fills. They do not isolate an
-effect of time to resolution from market mix.
+In both this window and the earlier 11:32:46.143–12:02:46.516 UTC window
+on 2026-11-30, the mean midpoint move erased the half-spread at all three
+horizons. Replaying the earlier window still gives its original three-minute
+mean of −0.16400¢ per share. The new window gave −0.44000¢. The earlier
+file retained only the selected markets and one minimum size per market, so
+its discovery and per-poll minimum sizes cannot be independently rechecked.
+
+In the new window, the mean net value at widths over 1¢ was positive at
+each horizon, based on two fills. The group ending
+within a day had the lowest three-minute mean in both windows. It had the
+largest opening half-spread of the time bands in the earlier window and
+the smaller of the two observed means here. Six of its ten fills here came
+from market 6507392. The groups differ in market mix as well as time to
+scheduled end.
 
 ## What this lesson cannot tell
 
@@ -178,6 +188,9 @@ The hand-made recording includes a bid, an ask and a late fill whose marks
 fall beyond the window. For the first fill's five-second target, the first
 qualifying book reads 45¢ bid and 47¢ ask. The maker bought at 49¢ against an opening
 midpoint of 50¢. The 1¢ spread and −4¢ move leave −3¢ per share.
-The tests also check touch prices, minimum size, delayed prints, duplicate
-prints, expired quotes, missing books, interrupted streams and rate-limit
-backoff.
+The tests also check touch prices, minimum size, delayed and duplicate
+prints, expired quotes and missing books. Replacing the five-second book
+with a superseded copy leaves the mark missing. A retry starting after the
+target can supply the mark even when the first attempt started before it.
+The stream tests check both a complete capture of a public trade and a
+connection that breaks before the final poll.

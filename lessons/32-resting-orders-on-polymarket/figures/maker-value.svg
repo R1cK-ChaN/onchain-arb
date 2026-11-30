@@ -8,45 +8,47 @@
     .sum { fill: #c26b30; }
   </style>
   <text x="12" y="25" font-size="21" font-weight="bold">Maker value after a fill</text>
-  <text x="12" y="48">2026-11-30 · 11:32:46.143–12:02:46.516 UTC</text>
+  <text x="12" y="48">2026-11-30 · 12:37:05.219–13:07:05.463 UTC</text>
   <circle cx="17" cy="71" r="5" class="spread"/>
   <text x="29" y="76">Opening half-spread</text>
   <rect x="183" y="66" width="10" height="10" class="sum"/>
   <text x="200" y="76">Half-spread + markout</text>
   <text x="12" y="106">Mean value (¢ per YES share)</text>
-  <path d="M47 119V278 M47 210H349" fill="none" stroke="currentColor"/>
-  <path d="M42 150.0h5" stroke="currentColor"/>
-  <text x="37" y="155.0" text-anchor="end">+0.2</text>
-  <path d="M42 210h5" stroke="currentColor"/>
-  <text x="37" y="215" text-anchor="end">0</text>
-  <path d="M42 270.0h5" stroke="currentColor"/>
-  <text x="37" y="275.0" text-anchor="end">−0.2</text>
+  <path d="M47 119V278 M47 181H349" fill="none" stroke="currentColor"/>
+  <path d="M42 145.0h5" stroke="currentColor"/>
+  <text x="37" y="150.0" text-anchor="end">+0.2</text>
+  <path d="M42 181h5" stroke="currentColor"/>
+  <text x="37" y="186" text-anchor="end">0</text>
+  <path d="M42 217.0h5" stroke="currentColor"/>
+  <text x="37" y="222.0" text-anchor="end">−0.2</text>
+  <path d="M42 253.0h5" stroke="currentColor"/>
+  <text x="37" y="258.0" text-anchor="end">−0.4</text>
   <g text-anchor="middle">
-    <path d="M92 139.03800V243.46200" stroke="currentColor"/>
-    <circle cx="92" cy="139.03800" r="5" class="spread"/>
-    <rect x="87" y="238.46200" width="10" height="10" class="sum"/>
-    <text x="92" y="129.03800">+0.23654</text>
-    <text x="92" y="265.46200">−0.11154</text>
+    <path d="M92 138.39940V209.80000" stroke="currentColor"/>
+    <circle cx="92" cy="138.39940" r="5" class="spread"/>
+    <rect x="87" y="204.80000" width="10" height="10" class="sum"/>
+    <text x="92" y="128.39940">+0.23667</text>
+    <text x="92" y="231.80000">−0.16000</text>
     <text x="92" y="303" font-weight="bold">30 s</text>
-    <text x="92" y="322">26 fills</text>
+    <text x="92" y="322">15 fills</text>
   </g>
   <g text-anchor="middle">
-    <path d="M197 136.80000V233.40000" stroke="currentColor"/>
-    <circle cx="197" cy="136.80000" r="5" class="spread"/>
-    <rect x="192" y="228.40000" width="10" height="10" class="sum"/>
-    <text x="197" y="126.80000">+0.24400</text>
-    <text x="197" y="255.40000">−0.07800</text>
+    <path d="M197 138.39940V222.40000" stroke="currentColor"/>
+    <circle cx="197" cy="138.39940" r="5" class="spread"/>
+    <rect x="192" y="217.40000" width="10" height="10" class="sum"/>
+    <text x="197" y="128.39940">+0.23667</text>
+    <text x="197" y="244.40000">−0.23000</text>
     <text x="197" y="303" font-weight="bold">60 s</text>
-    <text x="197" y="322">25 fills</text>
+    <text x="197" y="322">15 fills</text>
   </g>
   <g text-anchor="middle">
-    <path d="M302 136.80000V259.20000" stroke="currentColor"/>
-    <circle cx="302" cy="136.80000" r="5" class="spread"/>
-    <rect x="297" y="254.20000" width="10" height="10" class="sum"/>
-    <text x="302" y="126.80000">+0.24400</text>
-    <text x="302" y="281.20000">−0.16400</text>
+    <path d="M302 138.39940V260.20000" stroke="currentColor"/>
+    <circle cx="302" cy="138.39940" r="5" class="spread"/>
+    <rect x="297" y="255.20000" width="10" height="10" class="sum"/>
+    <text x="302" y="128.39940">+0.23667</text>
+    <text x="302" y="282.20000">−0.44000</text>
     <text x="302" y="303" font-weight="bold">180 s</text>
-    <text x="302" y="322">25 fills</text>
+    <text x="302" y="322">15 fills</text>
   </g>
   <text x="197" y="346" text-anchor="middle">Target time after the trade (s)</text>
 </svg>

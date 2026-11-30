@@ -5,14 +5,14 @@ from pathlib import Path
 # README.md, "Observed on 2026-11-30", first table: target seconds, marked
 # fills, mean opening half-spread and mean sum (pUSD cents per YES share).
 HORIZONS = (
-    (30, 26, "+0.23654", "-0.11154"),
-    (60, 25, "+0.24400", "-0.07800"),
-    (180, 25, "+0.24400", "-0.16400"),
+    (30, 15, "+0.23667", "-0.16000"),
+    (60, 15, "+0.23667", "-0.23000"),
+    (180, 15, "+0.23667", "-0.44000"),
 )
 
 
 def y_position(cents):
-    return 210 - 300 * Decimal(cents)
+    return 181 - 180 * Decimal(cents)
 
 
 def maker_value():
@@ -26,15 +26,15 @@ def maker_value():
     .sum { fill: #c26b30; }
   </style>
   <text x="12" y="25" font-size="21" font-weight="bold">Maker value after a fill</text>
-  <text x="12" y="48">2026-11-30 · 11:32:46.143–12:02:46.516 UTC</text>
+  <text x="12" y="48">2026-11-30 · 12:37:05.219–13:07:05.463 UTC</text>
   <circle cx="17" cy="71" r="5" class="spread"/>
   <text x="29" y="76">Opening half-spread</text>
   <rect x="183" y="66" width="10" height="10" class="sum"/>
   <text x="200" y="76">Half-spread + markout</text>
   <text x="12" y="106">Mean value (¢ per YES share)</text>
-  <path d="M47 119V278 M47 210H349" fill="none" stroke="currentColor"/>''']
+  <path d="M47 119V278 M47 181H349" fill="none" stroke="currentColor"/>''']
 
-    for tick in ("+0.2", "0", "-0.2"):
+    for tick in ("+0.2", "0", "-0.2", "-0.4"):
         y = y_position(tick)
         parts.append(f'  <path d="M42 {y}h5" stroke="currentColor"/>')
         label = tick.replace("-", "−")
