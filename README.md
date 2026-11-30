@@ -49,6 +49,7 @@ which blocks or over which window, and what it could not tell.
 | 31 | [Gaps across chains](lessons/31-gaps-across-chains/) | Python 3 | ready |
 | 32 | [Resting orders on Polymarket](lessons/32-resting-orders-on-polymarket/) | Python 3 | ready |
 | 34 | [Where the liquidation bonus goes](lessons/34-liquidations/) | Python 3 | ready |
+| 35 | [How fast does a gap close?](lessons/35-how-fast-a-gap-closes/) | Python 3 | ready |
 
 Protocol facts the lessons rely on are in
 [docs/protocol-facts.md](docs/protocol-facts.md). Terms are in the
