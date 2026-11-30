@@ -5,6 +5,13 @@ small lesson at a time. Everything here reads live chain state, reads a
 public order book, or simulates on a local fork. Nothing sends a transaction
 to a live network. See [AGENTS.md](AGENTS.md) for the rules.
 
+The lessons are also published as a site, in English and Chinese:
+<https://r1ck-chan.github.io/onchain-arb/>. [中文说明](README.zh.md)
+
+Every lesson was reviewed by an independent pass after it was written, and
+its findings were repaired. A lesson's README reports what was measured, on
+which blocks or over which window, and what it could not tell.
+
 ## Lessons
 
 | # | Lesson | Needs | Status |
@@ -40,68 +47,40 @@ to a live network. See [AGENTS.md](AGENTS.md) for the rules.
 | 29 | [Curve StableSwap against Uniswap V2](lessons/29-stableswap-against-v2/) | Python 3, Foundry | ready |
 
 Protocol facts the lessons rely on are in
-[docs/protocol-facts.md](docs/protocol-facts.md).
+[docs/protocol-facts.md](docs/protocol-facts.md). Terms are in the
+[glossary](docs/glossary.md), and [docs/literature.md](docs/literature.md)
+surveys how the research literature measures the same things.
 
 ## Running a lesson
 
-Run from this directory:
+Each lesson's README gives its own commands, to be run from this directory.
+They take one of two forms:
 
 ```bash
 python3 lessons/01-two-pool-gap/gap.py
 ```
 
 ```bash
-python3 lessons/02-gap-over-time/replay.py
-```
-
-```bash
 ~/.foundry/bin/forge test --root lessons/03-atomic-arb -vv
 ```
 
-```bash
-~/.foundry/bin/forge test --root lessons/04-flash-swap -vv
-```
+Python lessons need Python 3 and nothing else. Lessons that execute trades
+need [Foundry](https://getfoundry.sh) and run on a local fork. Lessons read
+free public endpoints that need no account: Ethereum, Polygon, Base and
+Arbitrum RPC, Binance market data, and the public market data of Polymarket
+and Kalshi. `RPC_URL` selects another endpoint where a lesson uses one. A
+lesson pinned to a block can be rerun only while a public endpoint still
+keeps that block's state.
+
+## Checks
 
 ```bash
-python3 lessons/05-paying-for-position/payments.py
+make check
 ```
 
-```bash
-python3 lessons/06-pool-vs-exchange/markout.py
-```
-
-```bash
-python3 lessons/09-long-tail-census/census.py
-```
-
-```bash
-python3 lessons/09-long-tail-census/census.py --save lessons/10-fork-check/data/candidates.json
-```
-
-```bash
-~/.foundry/bin/forge test --root lessons/10-fork-check -vv
-```
-
-```bash
-python3 lessons/11-three-hop-cycles/cycles.py --save lessons/11-three-hop-cycles/data/candidates.json
-```
-
-```bash
-~/.foundry/bin/forge test --root lessons/11-three-hop-cycles -vv
-```
-
-All use a free public Ethereum RPC endpoint. Set `RPC_URL` to use another.
-
-```bash
-python3 lessons/07-yes-no-sum/yes_no.py
-```
-
-```bash
-python3 lessons/08-outcome-sum/outcome_sum.py
-```
-
-Lessons 7 and 8 read Polymarket's public market lists and order books, which
-need no account. They place no order.
+This runs every lesson's offline tests, checks the protocol facts and the
+Markdown links, and builds the Solidity projects. It calls no endpoint. See
+[CONTRIBUTING.md](CONTRIBUTING.md) to add or correct a lesson.
 
 ## License
 

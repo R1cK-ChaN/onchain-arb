@@ -4,6 +4,10 @@
 
 这个项目用一节节短课介绍公链套利。有的课读取实时链上状态，有的读取公开订单簿，还有的在本地 fork 上模拟交易。所有课程都不会向线上网络发送交易。项目规则见 [AGENTS.md](AGENTS.md)。
 
+课程同时发布为网站，有英文和中文两个版本：<https://r1ck-chan.github.io/onchain-arb/zh-cn/>。
+
+每一课写完后都经过一轮独立审查，查出的问题已经修复。各课的 README 写明测了什么、在哪些区块或哪个时间窗口上测的，以及哪些事情它说明不了。
+
 ## 课程
 
 | # | 课程 | 所需工具 | 状态 |
@@ -38,67 +42,29 @@
 | 28 | [一次往返的 gas 花在哪里](lessons/28-gas-of-a-round-trip/) | Python 3, Foundry | 可运行 |
 | 29 | [Curve StableSwap 对比 Uniswap V2](lessons/29-stableswap-against-v2/) | Python 3, Foundry | 可运行 |
 
-各课用到的协议事实见 [docs/protocol-facts.md](docs/protocol-facts.md)。
+各课用到的协议事实见 [docs/protocol-facts.md](docs/protocol-facts.md)。术语见[术语表](docs/glossary.zh.md)，[docs/literature.zh.md](docs/literature.zh.md) 综述了研究文献如何测量同样的对象。
 
 ## 运行课程
 
-在当前目录下运行以下命令。
+每一课的 README 给出自己的命令，都在当前目录下运行。命令有两种形式：
 
 ```bash
 python3 lessons/01-two-pool-gap/gap.py
 ```
 
 ```bash
-python3 lessons/02-gap-over-time/replay.py
-```
-
-```bash
 ~/.foundry/bin/forge test --root lessons/03-atomic-arb -vv
 ```
 
-```bash
-~/.foundry/bin/forge test --root lessons/04-flash-swap -vv
-```
+Python 课程只需要 Python 3。执行交易的课程需要 [Foundry](https://getfoundry.sh)，并且只在本地 fork 上运行。各课读取的都是无需账户的免费公共端点：Ethereum、Polygon、Base 和 Arbitrum 的 RPC，Binance 的行情数据，以及 Polymarket 和 Kalshi 的公开市场数据。用到 RPC 的课程可以通过 `RPC_URL` 换成别的端点。固定在某个区块上的课程，只有在公共端点还保留该区块状态时才能重跑。
+
+## 检查
 
 ```bash
-python3 lessons/05-paying-for-position/payments.py
+make check
 ```
 
-```bash
-python3 lessons/06-pool-vs-exchange/markout.py
-```
-
-```bash
-python3 lessons/09-long-tail-census/census.py
-```
-
-```bash
-python3 lessons/09-long-tail-census/census.py --save lessons/10-fork-check/data/candidates.json
-```
-
-```bash
-~/.foundry/bin/forge test --root lessons/10-fork-check -vv
-```
-
-```bash
-python3 lessons/11-three-hop-cycles/cycles.py --save lessons/11-three-hop-cycles/data/candidates.json
-```
-
-```bash
-~/.foundry/bin/forge test --root lessons/11-three-hop-cycles -vv
-```
-
-以上命令都使用免费的 Ethereum 公共 RPC 端点。设置 `RPC_URL` 可以换用其他端点。
-
-```bash
-python3 lessons/07-yes-no-sum/yes_no.py
-```
-
-```bash
-python3 lessons/08-outcome-sum/outcome_sum.py
-```
-
-第 7 课和第 8 课读取 Polymarket 的公开市场列表和订单簿，无需账户。两课都不会下单。
+这条命令运行每一课的离线测试，检查协议事实和 Markdown 链接，并编译 Solidity 项目，不访问任何端点。新增或更正课程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 许可证
 
