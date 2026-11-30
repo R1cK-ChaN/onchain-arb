@@ -28,6 +28,13 @@ class BlockAccountingTest(unittest.TestCase):
                     account_block(self.block, self.receipts, before, before + tips + payment), (tips, payment)
                 )
 
+    def test_mined_floor_revert_pays_only_the_tip(self):
+        # Bob alone in local block 26499332, one wei above his 75% bid's net profit.
+        block = {"miner": RECIPIENT, "baseFeePerGas": hex(10**9), "withdrawals": []}
+        receipt = {"from": BOB, "gasUsed": hex(181_632), "effectiveGasPrice": hex(2 * 10**9), "status": "0x0"}
+        before, after = 881_109_000_000_001, 1_062_741_000_000_001
+        self.assertEqual(account_block(block, [receipt], before, after), (181_632_000_000_000, 0))
+
     def test_recipient_debits_and_withdrawals_require_adjustments(self):
         with self.assertRaises(ValueError):
             account_block(self.block, [{**self.receipts[0], "from": RECIPIENT}], 0, 0)

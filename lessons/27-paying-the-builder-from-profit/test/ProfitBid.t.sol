@@ -54,6 +54,24 @@ contract ProfitBidTest {
         _loses(ALICE, 7500);
     }
 
+    function test_ExactBreakEvenRevertsAndOneWeiProfitSucceeds() public {
+        new OpenGap{value: 5 ether}();
+        vm.prank(BOB);
+        require(WETH.transfer(ALICE, 5 ether));
+        vm.prank(ALICE);
+        require(WETH.approve(address(arb), 10 ether));
+
+        uint256 breakEven = 9_138_540_382_957_862_545;
+        vm.expectRevert(abi.encodeWithSelector(ProfitBid.NotProfitable.selector, breakEven, breakEven));
+        vm.prank(ALICE);
+        arb.roundTrip(breakEven, 7500, 0);
+
+        vm.prank(ALICE);
+        (uint256 kept, uint256 paid) = arb.roundTrip(breakEven - 1, 7500, 0);
+        require(kept == 1 && paid == 0, "expected one wei of profit");
+        require(WETH.balanceOf(ALICE) == 10 ether + 1, "incorrect WETH balance");
+    }
+
     function test_OneWeiAboveNetRollsEverythingBack() public {
         new OpenGap{value: 5 ether}();
         uint256 gross = _quote() - INPUT;

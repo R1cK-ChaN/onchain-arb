@@ -42,9 +42,10 @@ kept    = gross - payment
 
 The caller gets its principal and `kept` in WETH. The contract unwraps
 `payment` and sends that much ETH to `block.coinbase` in the same call
-(PF-8, PF-109, PF-12). A loss, a net gain below the caller's floor, or a
-rejected ETH payment reverts both swaps. The floor is in WETH wei after the
-bid and before gas. [Round-trip contract](src/ProfitBid.sol).
+(PF-8, PF-109, PF-12). Both swaps revert if the trade breaks even or loses
+WETH, if the caller keeps less than the floor, or if the recipient rejects
+the ETH payment. The floor is in WETH wei after the bid and before gas.
+[Round-trip contract](src/ProfitBid.sol).
 
 To measure the payment from the outside, the test restores the same local
 parent and mines each order in its own child block. It sets the fee
@@ -62,14 +63,15 @@ remainder = recipientBalance(child) - recipientBalance(parent) - priority
 ## Observed on a fork of block 26499325
 
 On the untouched fork, 4.4 WETH would have returned
-4.091702291730446172 WETH. The call reverted and paid zero ETH. After the
+4.091702291730446172 WETH. The call reverted with no direct payment. After the
 local sale, the same input earned **0.325845573456188517 WETH** before the
 bid and gas. After either winner traded, the second searcher's 4.4 WETH
 would have returned only 4.116919752749864180 WETH. Its call reverted too.
 
 The rows are three versions of **local block 26499332**, each mined on
-local parent **26499331**. Each transaction pays a 1 gwei priority fee per
-gas, with a 1 gwei base fee. All amounts in the table are in wei.
+local parent **26499331**. Both searchers set their floor to zero in all
+three rows. Each transaction pays a 1 gwei priority fee per gas, with a
+1 gwei base fee. All amounts in the table are in wei.
 
 | Order and share offered | WETH kept (wei) | ETH balance gain (wei) | Priority fees (wei) | Remainder (wei) |
 |---|---:|---:|---:|---:|
@@ -77,18 +79,32 @@ gas, with a 1 gwei base fee. All amounts in the table are in wei.
 | Alice 25%, then Bob 75% | 244,384,180,092,141,388 | 81,793,081,364,047,129 | 331,688,000,000,000 | 81,461,393,364,047,129 |
 | Bob 75%, then Alice 25% | 81,461,393,364,047,130 | 244,715,868,092,141,387 | 331,688,000,000,000 | 244,384,180,092,141,387 |
 
-![In three versions of local block 26499332, only the first searcher earned the profit. Bob's 0% bid paid the fee recipient nothing directly. Alice's 25% bid paid about a quarter of the profit, and Bob's 75% bid paid about three quarters.](figures/profit-split.svg)
-
-At the 75% bid, a floor of **81,461,393,364,047,130 WETH wei** succeeded.
-Raising it by one wei reverted the trade and left the fee recipient's
-balance unchanged.
+![With a zero floor in three versions of local block 26499332, only the first searcher earned the profit. Bob's 0% bid paid the fee recipient nothing directly. Alice's 25% bid paid about a quarter of the profit, and Bob's 75% bid paid about three quarters.](figures/profit-split.svg)
 
 Bob's successful transaction used **155,008 gas** with a zero bid and
 **171,485 gas** with a 75% bid. Paying added **16,477 gas** on this fork.
 These are whole-receipt figures for the same contract, sender and starting state.
 They include the change in calldata and the transfer to an already-funded
 address with no code. The second transaction used **160,203 gas** in each
-child.
+child in the table.
+
+In the Forge test, Alice's 75% bid succeeded at a floor of
+**81,461,393,364,047,130 WETH wei**. One wei higher, her call reverted.
+The fee recipient's balance was the same before and after that call.
+
+In a separate check, Bob's 75% bid was the only transaction in each of two
+children of local parent **26499331**. At the exact floor his transaction
+succeeded. At **81,461,393,364,047,131 WETH wei** its receipt had status
+`0x0`. The direct payment was zero. The fee recipient's balance rose by
+**181,632,000,000,000 wei** from the priority fee on **181,632 gas** at
+1 gwei per gas (PF-6).
+
+On the post-sale reserves, an input of **9,138,540,382,957,862,545 WETH wei**
+and an input one wei smaller had the same quote. The first swap quoted
+15,475,914,204 micro-USDC. The return swap quoted the larger input in WETH.
+With a 75% bid and a zero floor, the break-even call reverted with
+`NotProfitable`. The smaller trade kept one wei of profit and paid zero
+wei to the fee recipient.
 
 ## Reading the result
 
@@ -107,9 +123,11 @@ block value alongside tips (PF-12). Here placing Bob first pays more. A
 builder chooses transactions and their order for a whole block, then bids
 through a relay for a proposer to select its block (PF-11).
 
-The included loser pays gas and sends no direct payment. Under the default
-bundle rule, a revert makes the bundle ineligible. A dropped bundle has no
-receipt and pays neither gas nor the bid (PF-12).
+The floor protects the WETH kept before gas. When Bob missed his floor,
+the recipient still earned the priority fee, just as it did on the losing
+transactions in the table. Under the default bundle rule, a revert makes
+the bundle ineligible. A dropped bundle has no receipt and pays neither
+gas nor the bid (PF-12).
 [Protocol facts](../../docs/protocol-facts.md).
 
 ## What this lesson cannot tell
@@ -130,9 +148,11 @@ python3 -m unittest discover -s lessons/27-paying-the-builder-from-profit -v
 ~/.foundry/bin/forge build --offline --root lessons/27-paying-the-builder-from-profit
 ```
 
-The build uses a locally installed Solidity 0.8.30. After the first run has
-filled `data/`, replay the fork tests and all three mined blocks without a
-public RPC connection:
+The Python test `test_mined_floor_revert_pays_only_the_tip` uses the receipt
+fields and balances recorded from Bob's single reverted transaction.
+The build uses a locally installed Solidity 0.8.30. Once the first run
+fills `data/`, the following command replays the fork tests and the three
+zero-floor blocks offline.
 
 ```bash
 python3 lessons/27-paying-the-builder-from-profit/measure.py --offline

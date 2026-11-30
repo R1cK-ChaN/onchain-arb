@@ -17,14 +17,14 @@ def profit_split():
     parts = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="360" height="304" viewBox="0 0 360 304"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
   <title id="title">{title}</title>
-  <desc id="desc">Only the first searcher earns a profit. Its bid determines the share paid directly to the fee recipient, in addition to priority fees.</desc>
+  <desc id="desc">Both searchers set a zero profit floor. Only the first earns a profit. Its bid determines the share paid directly to the fee recipient, in addition to priority fees.</desc>
   <style>
     :root {{ color-scheme: light dark; color: CanvasText; background-color: Canvas; }}
     .paid {{ fill: #168579; }}
     .kept {{ fill: none; stroke: #6e7f91; stroke-width: 1.5; }}
   </style>
   <text x="12" y="26" font-size="21" font-weight="bold">{title}</text>
-  <text x="12" y="49">Three orderings of local block {LOCAL_BLOCK:,}</text>
+  <text x="12" y="49">Local block {LOCAL_BLOCK:,}, zero profit floor</text>
   <rect x="12" y="68" width="16" height="11" class="paid"/>
   <text x="35" y="79">Direct payment (ETH)</text>
   <rect x="204" y="68" width="16" height="11" class="kept"/>
