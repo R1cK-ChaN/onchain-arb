@@ -14,7 +14,7 @@ def run_report(books, **fee_fields):
         "question": "Sample market",
         "conditionId": "condition",
         "version": "v2",
-        "positionIds": ["YES", "NO"],
+        "positionIds": ["1", "2"],
         "acceptingOrders": True,
         "enableOrderBook": True,
         "feesEnabled": False,
@@ -23,8 +23,8 @@ def run_report(books, **fee_fields):
     polls = []
     for i, (yes, no) in enumerate(books, start=1):
         polls.append([
-            dict(yes, asset_id="YES", timestamp=str(i), hash=f"YES-{i}"),
-            dict(no, asset_id="NO", timestamp=str(i), hash=f"NO-{i}"),
+            dict(yes, asset_id="1", timestamp=str(i), hash=f"YES-{i}"),
+            dict(no, asset_id="2", timestamp=str(i), hash=f"NO-{i}"),
         ])
     with patch.object(yes_no, "fetch_json", side_effect=[[listing], *polls]):
         markets = yes_no.pick_markets(1)

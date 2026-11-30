@@ -18,11 +18,13 @@ docs/protocol-facts.md.
 
 import argparse
 import json
+import math
 import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 GAMMA_URL = "https://gamma-api.polymarket.com"
@@ -47,8 +49,13 @@ def to_micro(text):
 
 
 def levels(side):
-    """One side of a book as {price: size}."""
-    return {to_micro(level["price"]): to_micro(level["size"]) for level in side}
+    """Prices with shares available on one side of the book, and their sizes."""
+    available = {}
+    for level in side:
+        size = to_micro(level["size"])
+        if size > 0:
+            available[to_micro(level["price"])] = size
+    return available
 
 
 def mirror_differences(yes, no):
@@ -108,6 +115,20 @@ def quantile(values, q):
     return ordered[max(rank, 1) - 1]
 
 
+def retry_delay(header, attempt):
+    delay = 1 + attempt
+    if header:
+        try:
+            seconds = int(header)
+        except ValueError:
+            try:
+                seconds = parsedate_to_datetime(header).timestamp() - time.time()
+            except (ValueError, TypeError, OverflowError):
+                return delay
+        delay = max(delay, seconds)
+    return delay
+
+
 def fetch_json(url, payload=None, cache_path=None):
     body = None if payload is None else json.dumps(payload).encode()
     request = urllib.request.Request(
@@ -126,7 +147,10 @@ def fetch_json(url, payload=None, cache_path=None):
         except (urllib.error.URLError, TimeoutError) as error:
             if attempt == 3:
                 raise RuntimeError(f"{url} failed: {error}") from None
-            time.sleep(1 + attempt)
+            retry_after = None
+            if isinstance(error, urllib.error.HTTPError) and error.code == 429:
+                retry_after = (error.headers or {}).get("Retry-After")
+            time.sleep(retry_delay(retry_after, attempt))
 
 
 def fee_rate(market):
@@ -183,9 +207,12 @@ def pick_markets(count, cache_dir=None):
             continue
         if not isinstance(ids, list) or len(ids) != 2:
             continue
-        if any(type(token) not in (str, int) or not str(token).strip() for token in ids):
+        if any(type(token) not in (str, int) for token in ids):
             continue
-        yes, no = map(str, ids)
+        ids = [str(token) for token in ids]
+        if not all(token.isascii() and token.isdecimal() for token in ids):
+            continue
+        yes, no = (token.lstrip("0") or "0" for token in ids)
         if yes == no:
             continue
         markets[condition] = {
@@ -213,7 +240,9 @@ def observe(markets, polls, interval, cache_dir=None):
         for market in markets:
             yes, no = books.get(market["yes"]), books.get(market["no"])
             if any(
-                not book or not book.get("timestamp") or not book.get("hash") for book in (yes, no)
+                not book or not book.get("timestamp")
+                or not isinstance(book.get("hash"), str) or not book["hash"].strip()
+                for book in (yes, no)
             ):
                 skipped["missing"] += 1
                 continue
@@ -359,6 +388,8 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.markets <= 250:
         parser.error("--markets must be between 1 and 250 (one request carries all books)")
+    if args.polls < 1 or not math.isfinite(args.interval) or args.interval <= 0:
+        parser.error("--polls must be positive and --interval must be finite and positive")
 
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     cache_dir = Path(__file__).resolve().parent / "data" / run_id

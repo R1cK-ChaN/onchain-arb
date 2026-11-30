@@ -29,13 +29,15 @@ python3 lessons/07-yes-no-sum/yes_no.py --markets 50 --polls 300
 1. Reads the listing in descending order of 24-hour volume until enough
    eligible markets are found or the listing ends. Each market must accept
    orders and list two distinct outcome IDs for its supported version
-   (PF-14). YES and NO here mean the first and second outcomes, including
-   markets that use team names.
+   (PF-14). The script ignores leading zeros when comparing decimal IDs.
+   YES and NO here mean the first and second outcomes, including markets
+   that use team names.
 2. Reads all selected books in one batch per poll. It compares the two books
-   of a market only when both have a state hash and the same millisecond
+   of a market only when both have a nonblank state hash and the same millisecond
    timestamp (PF-14). Within each market, the timestamp and both hashes
    identify a distinct pair state.
-3. Adds the two best asks whenever both exist, and does the same for bids.
+3. Uses only price levels with positive size. It adds the two best asks
+   whenever both exist, and does the same for bids.
    It compares each sum with 1 pUSD. When both sums exist it also compares
    their distance from 1 with the YES spread. Each poll counts once per
    market, including repeated states.
@@ -125,9 +127,12 @@ unavailable for a like-for-like replay.
 - PF-16 specifies fee precision and leaves the rounding direction above
   the minimum open. We did not check settlement rounding, the USDC/pUSD
   exchange rate or the gas cost of a merge.
-- A fresh run reads a new window. The raw responses for the 11:45 UTC
-  sample are cached locally in `data/20261130T114533.653042Z/` and excluded
-  from Git.
+- The raw listing and books for the November 30 11:45 UTC window
+  (`data/20261130T114533.653042Z/`) were unavailable for replay. The window
+  recorded no ask sum below 1 pUSD. The summary gives no individual sizes
+  for the 43 shallow ask pairs and cannot show whether empty levels affected
+  prices or depth. It also omits the token IDs and state hashes. The script
+  did not record rate-limit headers.
 - Each comparison concerns one binary market. It does not test whether
   prices across several markets with mutually exclusive outcomes sum to 1.
 

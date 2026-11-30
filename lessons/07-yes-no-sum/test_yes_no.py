@@ -6,6 +6,7 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from yes_no import (
     MICRO, fetch_json, measure, mirror_differences, observe, quantile, taker_fee, to_micro,
@@ -56,6 +57,16 @@ class MirrorTest(unittest.TestCase):
 
 
 class MeasureTest(unittest.TestCase):
+    def test_zero_size_asks_do_not_set_the_pair_price(self):
+        side = book(bids=[], asks=[("0.30", "0"), ("0.60", "100")])
+        result = measure(side, side)
+        self.assertEqual(result["ask_sum"], 1_200_000)
+        self.assertEqual(result["pair_size"], 100 * MICRO)
+
+    def test_only_zero_size_bids_leave_no_pair_quote(self):
+        side = book(bids=[("0.60", "0")], asks=[])
+        self.assertIsNone(measure(side, side))
+
     def test_on_a_mirrored_book_both_sums_miss_one_by_the_spread(self):
         result = measure(YES, NO)
         self.assertEqual(result["yes_spread"], 20_000)
@@ -95,6 +106,19 @@ class MeasureTest(unittest.TestCase):
 
 
 class ObserveTest(unittest.TestCase):
+    def test_blank_hash_on_either_book_skips_the_pair(self):
+        side = book(bids=[("0.60", "100")], asks=[("0.70", "100")])
+        for yes_hash, no_hash in [(" ", " "), ("y", " "), (" ", "n"), (123, "n")]:
+            with self.subTest(yes_hash=yes_hash, no_hash=no_hash):
+                batch = [
+                    dict(side, asset_id="Y", timestamp="10", hash=yes_hash),
+                    dict(side, asset_id="N", timestamp="10", hash=no_hash),
+                ]
+                with patch("yes_no.fetch_json", return_value=batch):
+                    measured, skipped = observe([{"yes": "Y", "no": "N"}], polls=1, interval=0)
+                self.assertEqual(measured, [])
+                self.assertEqual(skipped["missing"], 1)
+
     def test_only_a_change_to_no_still_counts_as_a_distinct_pair_state(self):
         yes = dict(YES, asset_id="Y", timestamp="1000", hash="y")
         no = dict(NO, asset_id="N", timestamp="1000", hash="n1")
@@ -160,6 +184,23 @@ class QuantileTest(unittest.TestCase):
 
 
 class FetchTest(unittest.TestCase):
+    def test_429_honors_retry_after_seconds_and_http_date(self):
+        url = "https://example.invalid/books"
+        for header, delay in [
+            ("120", 120), ("Thu, 01 Jan 1970 00:02:00 GMT", 120),
+            ("Thu, 01 Jan 1970 00:00:00 GMT", 1), ("invalid", 1), (None, 1),
+        ]:
+            with self.subTest(header=header):
+                headers = {"Retry-After": header} if header is not None else {}
+                limited = HTTPError(url, 429, "rate limited", headers, None)
+                with (
+                    patch("yes_no.urllib.request.urlopen", side_effect=[limited, BytesIO(b"[]")]),
+                    patch("yes_no.time.time", return_value=0),
+                    patch("yes_no.time.sleep") as sleep,
+                ):
+                    self.assertEqual(fetch_json(url), [])
+                    sleep.assert_called_once_with(delay)
+
     def test_cache_preserves_raw_response(self):
         raw = b'[ { "rate": 0.1234567890123456789 } ]\n'
         with TemporaryDirectory() as directory:

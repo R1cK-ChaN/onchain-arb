@@ -2,10 +2,11 @@
 
 import io
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from yes_no import fee_rate, fetch_json, pick_markets
+from yes_no import fee_rate, fetch_json, main, pick_markets
 
 
 class FeeMetadataTest(unittest.TestCase):
@@ -43,8 +44,8 @@ def listing(condition, **fields):
         "conditionId": condition,
         "question": "Will it happen?",
         "version": "v2",
-        "clobTokenIds": '["old-yes","old-no"]',
-        "positionIds": ["new-yes", "new-no"],
+        "clobTokenIds": '["11","12"]',
+        "positionIds": ["21", "22"],
         "feesEnabled": False,
         **fields,
     }
@@ -57,13 +58,15 @@ class MarketVersionTest(unittest.TestCase):
             selected = pick_markets(2)
         self.assertEqual(
             [(market["yes"], market["no"]) for market in selected],
-            [("new-yes", "new-no"), ("old-yes", "old-no")],
+            [("21", "22"), ("11", "12")],
         )
 
-    def test_null_id_in_either_version_skips_the_market(self):
+    def test_invalid_id_in_either_version_skips_the_market(self):
         for fields in (
             {"positionIds": [None, "23"]},
             {"version": "v1", "clobTokenIds": '["11",null]'},
+            {"positionIds": ["+1", "1"]},
+            {"positionIds": ["１", "1"]},
         ):
             with self.subTest(fields=fields):
                 rows = [listing("bad", **fields), listing("good")]
@@ -92,9 +95,44 @@ class MarketVersionTest(unittest.TestCase):
                     selected = pick_markets(1)
                 self.assertEqual([m["condition"] for m in selected], ["binary"])
 
+    def test_decimal_id_aliases_cannot_supply_both_outcomes(self):
+        for fields in (
+            {"positionIds": ["01", "1"]},
+            {"version": "v1", "clobTokenIds": '[1,"01"]'},
+        ):
+            with self.subTest(fields=fields):
+                rows = [listing("alias", **fields), listing("binary", positionIds=["00", "002"])]
+                with patch("yes_no.fetch_json", return_value=rows):
+                    selected = pick_markets(1)
+                self.assertEqual(
+                    [(m["condition"], m["yes"], m["no"]) for m in selected],
+                    [("binary", "0", "2")],
+                )
+
     def test_exhausted_listing_counts_a_repeated_condition_once(self):
         row = listing("one")
         with patch("yes_no.fetch_json", side_effect=[[row, row], []]) as fetch:
             selected = pick_markets(2)
         self.assertEqual([m["condition"] for m in selected], ["one"])
         fetch.assert_called_once()
+
+
+class PollSettingsTest(unittest.TestCase):
+    def test_invalid_poll_settings_stop_before_discovery(self):
+        cases = [["--polls", "-1"], ["--polls", "0"]]
+        cases.extend(["--polls", "2", "--interval", v] for v in ("nan", "inf", "0", "-1"))
+        for args in cases:
+            with self.subTest(args=args):
+                with (
+                    patch("sys.argv", ["yes_no.py", *args]),
+                    patch("yes_no.Path.mkdir") as mkdir,
+                    patch("yes_no.fetch_json", side_effect=[[listing("one")], [], []]) as fetch,
+                    patch("yes_no.time.sleep"),
+                    redirect_stdout(io.StringIO()),
+                    redirect_stderr(io.StringIO()),
+                    self.assertRaises(SystemExit) as error,
+                ):
+                    main()
+                self.assertEqual(error.exception.code, 2)
+                fetch.assert_not_called()
+                mkdir.assert_not_called()
