@@ -144,6 +144,23 @@ test('English fallback articles link to the English lesson section from either l
   }
 });
 
+test('a translation that links to an English section opens the English page', (t) => {
+  const { root, store, read } = courseFixture(t);
+  store('lessons/01-source/README.md', '# Source\n\n[Method](../02-target/README.md#what-it-does)');
+  store('lessons/01-source/README.zh.md',
+    '# 来源\n\n[方法](../02-target/README.md#what-it-does) [整课](../02-target/README.md) [步骤](../02-target/README.zh.md#实验步骤)');
+  store('lessons/02-target/README.md', '# Target\n\n## What it does');
+  store('lessons/02-target/README.zh.md', '# 目标\n\n## 实验步骤');
+  store('docs/notes.md', '# Notes');
+  sync(root);
+  const body = read('site/src/content/docs/zh-cn/lessons/01-source.md');
+  assert.deepEqual(linkTargets(body, 'zh-cn/lessons/01-source/').map(decodeURIComponent), [
+    'lessons/02-target/#what-it-does',
+    'zh-cn/lessons/02-target/',
+    'zh-cn/lessons/02-target/#实验步骤',
+  ]);
+});
+
 test('Chinese protocol fact links and the missing entry list follow the translated headings', (t) => {
   const { root, store, read } = courseFixture(t);
   const lesson = 'lessons/01-example';

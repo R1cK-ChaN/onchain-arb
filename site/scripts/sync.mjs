@@ -47,7 +47,11 @@ function resolveLink(url, source, route, { references, missingFacts }) {
   if (targetRoute !== undefined) {
     // Starlight also serves English sources at Chinese URLs. Pin links to the source language.
     const original = route === targetRoute && path.endsWith('.md');
-    const targetChinese = path.endsWith('.zh.md') || (reference && !reference.en) || (chinese && !original);
+    // A fragment written in ASCII names a heading of the English text: translated headings have other anchors.
+    const englishSection = targetRoute !== factsRoute && !path.endsWith('.zh.md') &&
+      target.hash.length > 1 && /^[\x00-\x7f]*$/.test(decodeURIComponent(target.hash));
+    const targetChinese = path.endsWith('.zh.md') || (reference && !reference.en) ||
+      (chinese && !original && !englishSection);
     if (targetRoute === factsRoute) {
       return factsLink(target.hash, targetChinese, missingFacts, { search: target.search });
     }
