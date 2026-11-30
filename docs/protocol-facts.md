@@ -252,6 +252,45 @@ caller's WETH balance and sends the caller `wad` wei of ETH.
   On a local fork of block 26499325, withdrawing 244384180092141387 units
   reduced WETH's ETH balance by that many wei. The calling contract sent
   the same amount on to the test fee recipient.
+### PF-113
+
+Under Ethereum's Osaka rules, an ordinary call transaction with an empty
+access list pays a base of 21,000 gas. Let `t` be the number of zero bytes
+in the calldata plus four times the number of nonzero bytes. For the plain
+calls in lesson 28, receipt gas is `21,000 + max(4*t + net_execution, 10*t)`.
+Net execution is execution gas after subtracting the applied refund.
+PF-6 gives the price paid for that gas.
+
+- **Source:** [EIP-7623](https://eips.ethereum.org/EIPS/eip-7623)
+  (regular calldata charge and floor).
+- **Checked:** 2026-11-30
+
+### PF-114
+
+Warmth lasts for one transaction. The sender, destination, precompiles and
+block fee recipient start warm. For the calls and account probes in lesson
+28, a cold account costs 2,500 gas more than a warm one. An `SLOAD` on a
+cold slot costs 2,000 more than a warm read. An `SSTORE` to a cold slot pays
+2,100 in addition to the write charge. Storage warmth follows the account
+that owns the slot, including during a `DELEGATECALL`.
+
+- **Source:** [EIP-2929](https://eips.ethereum.org/EIPS/eip-2929)
+  (accessed addresses and storage keys),
+  [EIP-3651](https://eips.ethereum.org/EIPS/eip-3651) (warm fee recipient).
+- **Checked:** 2026-11-30
+
+### PF-115
+
+An `SSTORE` that restores an originally nonzero slot can earn a refund.
+The refund depends on the slot's original, current and new values.
+The applied refund is capped at one fifth of gas spent before refunds.
+On the lesson 28 fork of block 26,499,325, each pair restored its swap
+lock and contributed 2,800 gas to the applied refund.
+
+- **Source:** [EIP-2200](https://eips.ethereum.org/EIPS/eip-2200)
+  (restoring the original value), [EIP-2929](https://eips.ethereum.org/EIPS/eip-2929)
+  (write and warm-read gas), [EIP-3529](https://eips.ethereum.org/EIPS/eip-3529)
+  (refund limit). The two lock writes were checked in the local baseline trace.
 - **Checked:** 2026-11-30
 
 ## Polymarket
