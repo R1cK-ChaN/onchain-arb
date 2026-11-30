@@ -506,6 +506,8 @@ transaction in this lesson.
 
 - **Source:** [EIP-1559, specification](https://eips.ethereum.org/EIPS/eip-1559#specification),
   [EIP-3529, refund cap](https://eips.ethereum.org/EIPS/eip-3529#specification).
+- **Checked:** 2026-11-30
+
 ### PF-80
 
 Uniswap V2 pairs emit `Swap` with four unsigned amounts in the data, in
@@ -1209,6 +1211,8 @@ price or customer transaction list.
 - **Source:** [Controller event](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/IExpressLaneAuction.sol#L106-L121),
   [initial assignment](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L354-L371)
   and [transfer logic](https://github.com/OffchainLabs/nitro-contracts/blob/67487333202561b74492d07de62a4f56be28560e/src/express-lane-auction/ExpressLaneAuction.sol#L522-L559).
+- **Checked:** 2026-11-30
+
 ## Binance
 
 ### PF-84

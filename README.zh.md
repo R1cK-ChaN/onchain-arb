@@ -25,6 +25,7 @@
 | 17 | [Base 上的静默调用与套利成交](lessons/17-probes-on-base/) | Python 3 | 可运行 |
 | 18 | [各结果的价格之和贴着手续费带吗？](lessons/18-fee-band-by-category/) | Python 3 | 可运行 |
 | 20 | [YES 和 NO 的订单簿什么时候对不上](lessons/20-mirror-exceptions/) | Python 3 | 可运行 |
+| 22 | [交易所对池子套利留下的痕迹](lessons/22-cex-dex-footprints/) | Python 3 | 可运行 |
 | 23 | [谁赢得了 Arbitrum 的快车道？](lessons/23-timeboost-rounds/) | Python 3 | 可运行 |
 | 24 | [买入接近确定的 Polymarket 结果](lessons/24-near-certain-prices/) | Python 3 | 可运行 |
 | 25 | [同一事件在两个平台上](lessons/25-same-event-two-venues/) | Python 3 | 可运行 |
