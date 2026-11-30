@@ -93,6 +93,8 @@ All token amounts are in each token's smallest unit. All WETH amounts are in wei
 - At the original input, 0 tokens gained. Across 3,210 route and input combinations, 216 gained, 4 broke even, and 431 completed at a loss. 4 tokens had a gain before gas. 1 cleared the census gas allowance of 26203628124940 wei at this block.
 - In the USDC control, both routes returned 11548501876064715 wei from 10000000000000000 wei.
 
+![At block 26499575, neither pool paid the buyer at any tested size for 14 of 28 tokens. No token gained WETH at the census input. At smaller inputs, 4 gained before gas and 1 cleared the census gas allowance.](figures/payouts-and-gains.svg)
+
 ### Where the tokens arrived
 
 Each column counts tokens. A failed call returned no accepted transfer. An unfunded wallet had no tokens to send. A zero means a successful call left the recipient's balance unchanged.
@@ -259,6 +261,8 @@ results in the tables use actual receipts and WETH repayments at each size.
   not checked.
 
 ## Offline checks
+
+Regenerate the figure with `python3 lessons/14-why-tokens-refuse/figures.py`.
 
 ```bash
 lesson=lessons/14-why-tokens-refuse
