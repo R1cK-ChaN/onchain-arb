@@ -305,14 +305,22 @@ def position_account(candidate, block_events, opening, closing, swept=()):
                        collected[1] - sum(e.amount1 for e in burns)]
 
     reasons = []
-    if mint.liquidity != burn.liquidity:
+    if mint.liquidity != sum(e.liquidity for e in burns):
         reasons.append("minted and burned liquidity differ")
-    if any(mint.index < e.index < burn.index for e in changes):
-        reasons.append("intervening liquidity change at the same key")
-    principal_delta = None if reasons else [burn.amount0 - mint.amount0, burn.amount1 - mint.amount1]
+    if any(e.kind == "Mint" and mint.index < e.index < burn.index for e in changes):
+        reasons.append("additional mint at the same key")
+    principal_delta = None
+    if not reasons and len(burns) == 1:
+        principal_delta = [burn.amount0 - mint.amount0, burn.amount1 - mint.amount1]
 
+    net = sum(_liquidity_delta(e) for e in changes)
+    if opening is None and closing is not None:
+        # Only liquidity can be reconstructed from the block's edits.
+        opening = (closing[0] - net, None, None)
+    elif opening is not None and closing is not None and closing[0] != opening[0] + net:
+        reasons.append("position liquidity disagrees with block state")
     if opening is None:
-        reasons.append("parent position state unavailable")
+        reasons.append("position state unavailable")
     else:
         liquidity, owed0, owed1 = opening
         for e in same_key:
@@ -328,16 +336,17 @@ def position_account(candidate, block_events, opening, closing, swept=()):
                 elif owed0 is not None:
                     owed0 -= e.amount0
                     owed1 -= e.amount1
-        if liquidity != 0 or owed0 != 0 or owed1 != 0:
+        if owed0 is None:
+            reasons.append("opening amounts owed unknown")
+        elif liquidity != 0 or owed0 != 0 or owed1 != 0:
             reasons.append("position had prior liquidity or amounts owed")
     if min(above_principal) < 0:
         reasons.append("collections did not cover burned principal in both tokens")
     if not collects:
         reasons.append("no collection in this window")
-    if closing is not None and opening is not None:
-        net = sum(_liquidity_delta(e) for e in changes)
-        if closing[0] != opening[0] + net:
-            reasons.append("position liquidity disagrees with block state")
+    fees = None if reasons else above_principal
+    if len(burns) > 1:
+        reasons.append("principal valuation requires a single burn")
     return dict(collects=collects, collected=collected, collect_less_burn=above_principal,
-                principal_delta=principal_delta, fees=None if reasons else above_principal,
+                principal_delta=principal_delta, fees=fees,
                 closing_owed=None if closing is None else list(closing[1:]), reasons=reasons)

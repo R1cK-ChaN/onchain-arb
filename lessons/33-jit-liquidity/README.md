@@ -7,18 +7,18 @@ In Ethereum blocks **20,000,000–20,002,047**, 102 positions in the five busies
 From the repository root, with Python 3.10 or later:
 
 ```bash
-python3 lessons/33-jit-liquidity/scan.py --first 20000000 --last 20002047 --top 5
+python3 lessons/33-jit-liquidity/scan.py
 ```
 
-The command selects the published Ethereum mainnet window, including both endpoints. `--top` selects the number of pools by swap count. The script reads the free public dRPC endpoint. It checks finality, asks for logs in batches of 100 blocks, batches contract reads with Multicall3 (PF-22), and backs off on rate limits. It saves the RPC evidence and a per-position JSON report under the ignored `data/` directory. A cold run needs historical pool state and transaction traces.
+The defaults are `--first 20000000 --last 20002047 --top 5`. Both endpoint blocks are included. The script ranks pools by swap count. It reads the free public dRPC endpoint, checks finality, asks for logs in batches of 100 blocks, batches contract reads with Multicall3 (PF-22), and backs off on rate limits. It saves the RPC evidence and a per-position JSON report under the ignored `data/` directory. A cold run needs historical pool state and transaction traces.
 
 ## What it does
 
 1. Count Swap logs by emitter. In descending count order, verify each contender's token pair and fee with the canonical factory at the final block. Break ties by ascending pool address. See PF-55, PF-75 and PF-275.
-2. Order pool logs by block and log index. For one owner and tick range, count the Mint that opens an empty liquidity balance and the first Burn that returns it to zero. Partial burns belong to that same position. Require an enclosed same-pool Swap whose transaction sender differs from both the opening and closing senders. Check candidate-block logs against receipts. Use the parent liquidity, or work back from the ending liquidity through all the block's edits. An earlier Initialize in the same pool also establishes an empty starting account. Skip pairs whose opening or closure cannot be established. See PF-82, PF-179, PF-270, PF-271 and PF-296.
-3. Sum collections from the mint until the next liquidity change after closure, or block end. Subtract the principal credited by the burns. For a single mint and burn, value the signed change in principal at the price just after the last enclosed swap. Assign collected fees only when the opening account and the intervening edits allow it. Inferring opening liquidity alone leaves the old amounts owed unknown. All amounts are integers in raw token units. See PF-56 and PF-272.
+2. Order pool logs by block and log index. For one owner and tick range, count the Mint that opens an empty liquidity balance and the first Burn that returns it to zero. Require an enclosed same-pool Swap whose transaction sender differs from both the opening and closing senders. Check the pool logs against receipts for every transaction listed in each candidate block. Use the parent liquidity, or work back from the ending liquidity through all the block's edits. An earlier Initialize in the same pool also establishes an empty starting account. Skip pairs whose opening or closure cannot be established. See PF-82, PF-179, PF-270, PF-271 and PF-296.
+3. For a single deposit into an empty account, sum the collections through the next liquidity change after closure, or block end. Once collections cover the principal credited by all burns in both tokens, the excess is collected fees. This also works for a split burn. If the parent read is missing, the ending liquidity can prove the position opened at zero. To attribute fees, the scanner also needs evidence of zero amounts owed at opening, such as a prior traced collection that emptied both balances with no later credits before the mint. For a single mint and burn, value the signed change in principal at the price just after the last enclosed swap. All amounts are integers in raw token units. See PF-56 and PF-272.
 4. Add fees to the change in principal in each token. Convert the combined amount to WETH and round down once for these WETH pools. Deduct the full receipt gas and net ETH paid to the fee recipient for each distinct mint, burn and collect transaction, including a separate zero-liquidity burn that updates fees. When several positions share a receipt, report their combined remainder and charge it once. Keep the whole-block recipient balance reconciliation separate. See PF-1, PF-6, PF-271 and PF-274.
-5. Rebuild the pool from its parent state and earlier logs. Replay each traced swap with its direction, signed amount and price limit. Check input, output, ending price, tick and active liquidity against the Swap event. Measure the minted share at entry and at each paid step. Remove the mint and replay the same call. Carry the alternate state forward while the calls are verified and fill the same fixed input or output. If a fill changes, later swaps start at their observed pre-swap prices. Label those comparisons conditional and exclude them from the better, worse and equal counts. See PF-56 through PF-58, PF-75 and PF-273.
+5. Rebuild the pool from its parent state and earlier logs. Replay each traced swap with its direction, signed amount and price limit. Check input, output, ending price, tick and active liquidity against the Swap event. Measure the deposit's share at entry and at each verified paid step. After a partial burn of a single deposit, use its remaining liquidity. Removing the deposit would leave that burn unfunded, so the scanner reports only the observed share for those swaps. Where the comparison is possible, remove the mint and replay the same call. Carry the alternate state forward while the calls are verified and fill the same fixed input or output. If a fill changes, later swaps start at their observed pre-swap prices. Label those comparisons conditional and exclude them from the better, worse and equal counts. See PF-56 through PF-58, PF-75 and PF-273.
 
 ## Observed
 
@@ -33,7 +33,7 @@ The window covers **2,048 consecutive blocks from 20,000,000 through 20,002,047*
 | PEW / WETH, 0.30% | 847 | 11 | 13 |
 | **Total** | **5,785** | **102** | **123** |
 
-All 103 candidate mint/burn pairs enclosed a swap from an external sender. At block 20,000,864 the same owner opened and closed one range at logs 9 and 60, then reopened and closed it at logs 69 and 98. Pairing mint 9 with burn 98 crossed the first closure. The repaired scan excluded that pair and confirmed **102 positions in 97 blocks**. This matches the original report's 102 for the same window. The repair found no additional fee-update transaction to charge here. Every position's receipts and all measurable remainders matched the saved report. [Original observation](https://github.com/R1cK-ChaN/onchain-arb/blob/e3bb9b964455eb2de72a7983c470567b3c4bb695/lessons/33-jit-liquidity/README.md).
+All 103 candidate mint/burn pairs enclosed a swap from an external sender. At block 20,000,864 the same owner opened and closed one range at logs 9 and 60, then reopened and closed it at logs 69 and 98. Pairing mint 9 with burn 98 crossed the first closure. The offline replay confirmed **102 positions in 97 blocks**. All 97 candidate blocks had complete receipts in the cache. All 102 positions closed in a single burn, and none had a separate fee-update transaction. Each position's receipts and all measurable remainders matched the saved report. [Original observation](https://github.com/R1cK-ChaN/onchain-arb/blob/e3bb9b964455eb2de72a7983c470567b3c4bb695/lessons/33-jit-liquidity/README.md).
 
 At block 20,000,171, two positions enclosed swap 28. One supplied no liquidity during that fill and collected zero fees. Removing each mint separately gave **124 comparisons for the 123 distinct swaps** in the window.
 
@@ -45,7 +45,7 @@ At block 20,000,171, two positions enclosed swap 28. One supplied no liquidity d
 
 Of the 96 positions with an individual remainder, 62 were negative and 34 positive. Among the 75 whose liquidity provider (LP) transactions also swapped in the same pool, 48 were negative and 27 positive. Among the other 21, 14 were negative and 7 positive. The six positions with shared receipts formed three pairs. Charging each receipt once gave a positive remainder for the pairs in blocks 20,000,171 and 20,000,864 and a negative remainder for the pair in block 20,001,680.
 
-![Position remainders in blocks 20,000,000–20,002,047. Of the 96 positions with individual costs, 62 had a negative remainder and 34 a positive remainder. Six more shared receipts in pairs.](figures/position-outcomes.svg)
+![Position remainders after full transaction costs, blocks 20,000,000–20,002,047. When an LP transaction also swapped in the pool, 48 positions were negative and 27 positive. Without a same-pool swap, 14 were negative and 7 positive. Three pairs shared costs, one negative and two positive.](figures/position-outcomes.svg)
 
 ## Reading the result
 
@@ -79,13 +79,13 @@ python3 -B lessons/33-jit-liquidity/figures.py
 python3 -B -m unittest discover -s lessons/33-jit-liquidity -v
 ```
 
-The tests cover split burns, reused ranges with a missing parent read, new pool initialization, separate fee-update receipts and shared costs. A two-swap test checks the observed-price fallback after a changed fill.
+The tests cover an omitted swap in the receipt fallback, split burns, reused ranges with a missing parent read, new pool initialization, separate fee-update receipts and shared costs. A two-swap test checks that a later comparison restarted at the observed price is counted as conditional.
 
 With the RPC cache present, rebuild the report and compare the published tables byte for byte. This scan made zero network requests.
 
 ```bash
 cd lessons/33-jit-liquidity
-python3 -B scan.py --first 20000000 --last 20002047 --top 5 --offline
+python3 -B scan.py --offline
 python3 -B ledger.py data/report-20000000-20002047-top5.json | cmp - observations.md
 ```
 

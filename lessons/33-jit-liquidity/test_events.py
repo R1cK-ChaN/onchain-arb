@@ -191,12 +191,21 @@ class PositionAccountingTests(unittest.TestCase):
             return swept_collections(logs, {collect.tx: [call]})
 
         maximum = (1 << 128) - 1
-        for swept in [proof(maximum, maximum), proof(11, 237)]:
-            self.assertEqual(swept, {(collect.block, collect.index)})
-            self.assertEqual(position_account(candidate, logs, (0, 0, 0), (0, 0, 0), swept)["fees"], [0, 6])
-        for ambiguous in [proof(10, 237), proof(11, 236), swept_collections(logs, {})]:
-            self.assertEqual(ambiguous, set())
-            self.assertIsNone(position_account(candidate, logs, (0, 0, 0), (0, 0, 0), ambiguous)["fees"])
+        end = (0, 0, 0)
+        for parent in [end, None]:
+            for swept in [proof(maximum, maximum), proof(11, 237)]:
+                with self.subTest(parent=parent, swept=swept):
+                    self.assertEqual(swept, {(collect.block, collect.index)})
+                    self.assertTrue(completed_cycle(candidate, logs, parent, end))
+                    self.assertEqual(position_account(candidate, logs, parent, end, swept)["fees"], [0, 6])
+            for ambiguous in [proof(10, 237), proof(11, 236), swept_collections(logs, {})]:
+                self.assertEqual(ambiguous, set())
+                self.assertIsNone(position_account(candidate, logs, parent, end, ambiguous)["fees"])
+
+        # A new burn can credit the key again after a proven sweep.
+        intervening = [replace(first[0], index=38), replace(first[2], index=39)]
+        self.assertIsNone(position_account(candidate, logs + intervening, None, end,
+                                           proof(maximum, maximum))["fees"])
 
     def test_position_keys_against_cast_keccak(self):
         vectors = [
@@ -229,7 +238,7 @@ class PositionAccountingTests(unittest.TestCase):
         self.assertEqual(account["collects"], [logs[-1]])
         self.assertEqual(account["reasons"], [])
 
-    def test_split_burn_subtracts_all_burned_principal(self):
+    def test_split_burn_attributes_collected_fees_after_subtracting_all_principal(self):
         mint, swap, burn, collect = example()
         partial = replace(burn, index=25, liquidity=60, amount0=6, amount1=138)
         finish = replace(burn, liquidity=40, amount0=4, amount1=92)
@@ -237,7 +246,8 @@ class PositionAccountingTests(unittest.TestCase):
         candidate = next(c for c in find_candidates(logs) if c.burn == finish)
         account = position_account(candidate, logs, (0, 0, 0), (0, 0, 0))
         self.assertEqual(account["collect_less_burn"], [0, 6])
-        self.assertIsNone(account["fees"])
+        self.assertEqual(account["fees"], [0, 6])
+        self.assertIsNone(account["principal_delta"])
 
     def test_split_collections_with_poke_and_later_unrelated_activity(self):
         mint, swap, burn, collect = example()

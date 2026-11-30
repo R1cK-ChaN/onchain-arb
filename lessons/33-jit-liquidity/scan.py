@@ -15,7 +15,7 @@ from events import (
 )
 from replay import compare_episode
 
-FIRST, LAST, TOP = 20_002_048, 20_002_247, 5
+FIRST, LAST, TOP = 20_000_000, 20_002_047, 5
 
 
 def mark(amounts, price, token):

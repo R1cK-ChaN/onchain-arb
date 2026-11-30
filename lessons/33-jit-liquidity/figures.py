@@ -12,17 +12,20 @@ OUTCOMES = (
 
 
 def position_outcomes():
-    title = "Position remainders after full transaction costs"
+    title = "Remainders with and without a same-pool LP swap"
+    groups = " ".join(
+        f"{label} accounted for {negative} positions with negative remainders and {positive} with positive remainders."
+        for label, negative, positive in OUTCOMES
+    )
     parts = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="500" height="267" viewBox="0 0 500 267"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="16">
   <title id="title">{title}</title>
-  <desc id="desc">In blocks 20,000,000–20,002,047, 48 positions had negative remainders and 27 had positive
-  remainders when an LP transaction also swapped in the pool. Without such a swap the counts were 14 and 7.
+  <desc id="desc">Ethereum blocks 20,000,000–20,002,047. {groups}
   Six other positions shared receipts in three pairs. One pair had a negative remainder and two were positive.</desc>
   <style>
     :root {{ color-scheme: light dark; color: CanvasText; background-color: Canvas; }}
   </style>
-  <text x="12" y="27" font-size="21" font-weight="bold">{title}</text>
+  <text x="12" y="27" font-size="19" font-weight="bold">{title}</text>
   <text x="12" y="51">Ethereum blocks 20,000,000–20,002,047</text>
   <text x="260" y="82" text-anchor="end" font-weight="bold">Negative</text>
   <text x="280" y="82" font-weight="bold">Positive</text>"""]

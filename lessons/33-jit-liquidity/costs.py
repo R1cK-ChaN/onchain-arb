@@ -56,7 +56,7 @@ def block_residual(block, receipts, balance_before, balance_after):
 
 
 def fetch_cost_block(rpc, number, required_hashes=()):
-    """Read a pinned header and receipts. Only a complete block gets a residual."""
+    """Read receipts for every transaction in the pinned block."""
     tag = hex(number)
     block = rpc.call("eth_getBlockByNumber", [tag, False])
     if quantity(block["number"]) != number:
@@ -83,7 +83,8 @@ def fetch_cost_block(rpc, number, required_hashes=()):
 
     for r in rows:
         add_receipt(r)
-    for h in sorted(required - indexed.keys()):
+    # A transaction omitted by the pool log filter must still be checked.
+    for h in sorted(set(expected) - indexed.keys()):
         r = rpc.call("eth_getTransactionReceipt", [h])
         if r["transactionHash"].lower() != h:
             raise ValueError("unexpected receipt transaction hash")

@@ -3,6 +3,9 @@ import unittest
 from costs import (
     block_residual, fetch_cost_block, flat_frames, recipient_flows, swap_call, transaction_costs,
 )
+from events import BURN, MINT, SWAP, decode_log, find_candidates
+from scan import analyze_block
+from test_events import raw
 
 
 MINER = "0x" + "11" * 20
@@ -137,14 +140,35 @@ class CostsTest(unittest.TestCase):
             ("eth_getBalance", [MINER, "0x3f"]), ("eth_getBalance", [MINER, "0x40"]),
         ])
 
-    def test_batch_unavailable_reads_only_position_transactions(self):
-        b = dict(block(), number="0x40", transactions=[TX, "another transaction"])
+    def test_receipt_fallback_detects_omitted_swap_transaction(self):
+        number = 20_001_540
+        ticks = [1, -120, 60]
+        mint = raw(MINT, 14, ticks, [2, 100, 20, 200])
+        swaps = [raw(SWAP, i, [2, 3], [-11, 41, 1 << 96, 1000, -5]) for i in (31, 37, 42)]
+        burn = raw(BURN, 69, ticks, [100, 10, 230])
+        logs = [dict(log, blockNumber=hex(number), blockHash=BLOCK) for log in [mint, *swaps, burn]]
+        receipts = {
+            log["transactionHash"]: dict(receipt(), transactionHash=log["transactionHash"],
+                                         blockNumber=hex(number), transactionIndex=hex(i), logs=[log])
+            for i, log in enumerate(logs)
+        }
+        for swap in swaps:
+            receipts[swap["transactionHash"]]["from"] = "0x" + "66" * 20
+        header = dict(block(), number=hex(number), transactions=list(receipts), gasUsed=hex(32 * len(logs)))
+        filtered = [log for log in logs if log["logIndex"] != hex(42)]
+        candidates = find_candidates(map(decode_log, filtered))
+        visible_receipts = [receipts[log["transactionHash"]] for log in filtered]
+        for batch in ({}, {"eth_getBlockReceipts": visible_receipts}):
+            with self.subTest(batch_available=bool(batch)):
+                rpc = FakeRpc(eth_getBlockByNumber=header,
+                              eth_getTransactionReceipt=lambda params: receipts[params[0]], **batch)
+                with self.assertRaisesRegex(ValueError, "pool log scan and receipts disagree"):
+                    analyze_block(rpc, number, filtered, candidates, {mint["address"]: {}})
+
+    def test_individual_receipt_must_match_pinned_index(self):
+        b = dict(block(), number="0x40")
         r = dict(receipt(), blockNumber="0x40", transactionIndex="0x0")
-        rpc = FakeRpc(eth_getBlockByNumber=b, eth_getTransactionReceipt=r)
-        self.assertEqual(fetch_cost_block(rpc, 64, [TX]), (b, {TX: r}, None))
-        self.assertEqual(rpc.calls[-1], ("eth_getTransactionReceipt", [TX]))
-        self.assertEqual(len(rpc.calls), 3)
-        rpc.replies["eth_getTransactionReceipt"] = dict(r, transactionIndex="0x1")
+        rpc = FakeRpc(eth_getBlockByNumber=b, eth_getTransactionReceipt=dict(r, transactionIndex="0x1"))
         with self.assertRaisesRegex(ValueError, "pinned block"):
             fetch_cost_block(rpc, 64, [TX])
 

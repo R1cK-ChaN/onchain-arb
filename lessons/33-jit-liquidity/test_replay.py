@@ -6,11 +6,21 @@ from math import isqrt
 
 from events import Event
 from replay import TickWindow, compare_episode, compare_swap
+from scan import summarize
 from v3_math import MAX_TICK, Q96, Pool, quote, sqrt_at_tick, swap_step
 
 
 def encode(words):
     return "0x" + "".join(f"{v % (1 << 256):064x}" for v in words)
+
+
+def summarize_position(mint, rows):
+    position = dict(block=mint.block, pool=mint.pool, mint={"owner": mint.owner},
+                    mint_tx_sender="lp", burn_tx_sender="lp", marked={"remainder_wei": None},
+                    lp_tx_same_pool_swap_logs=[], costs={"shared_hashes": []},
+                    swaps=[dict(event={"index": i}, outside_lp_senders=True, comparison=row)
+                           for i, row in rows.items()])
+    return summarize([position])
 
 
 class StateRpc:
@@ -102,7 +112,7 @@ class ReplayTest(unittest.TestCase):
         second = replace(first, index=20, tx="second", amount0=8_000, amount1=-7_988,
                          sqrt_price=79169017660262791774557624257, tick=-15)
         events = [mint, first, second]
-        limit = sqrt_at_tick(-100)
+        limit = sqrt_at_tick(-500)
         args = {first.index: (False, 600, sqrt_at_tick(5)), second.index: (True, 8_000, limit)}
         rows = compare_episode(rpc, events, mint, [first, second], args)
         opening = rows[first.index]
@@ -114,13 +124,17 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(fallback["baseline"], "observed pre-swap price")
         self.assertEqual(fallback["path_reason"], "alternate filled amount changed at log 12")
         self.assertEqual((fallback["no_jit_start_tick"], fallback["comparisons"][0]["no_jit_output"]),
-                         (1, 4_542))
+                         (1, 7_924))
+        self.assertEqual(fallback["comparisons"][0]["extra_output"], 64)
         # The same fixed call from the first alternate ending state has a different output.
         alternate = case["no_jit_sqrt_price"], case["no_jit_tick"], case["no_jit_liquidity"]
         carried = compare_swap(rpc, events, mint, second, amount_specified=8_000,
                                price_limit=limit, alternate_start=alternate)
         self.assertEqual((carried["no_jit_start_tick"], carried["comparisons"][0]["no_jit_output"]),
-                         (5, 4_713))
+                         (5, 7_928))
+
+        self.assertEqual(summarize_position(mint, rows)["external_swap_position_comparisons"],
+                         {"exact input, different fills": 1, "unverified or conditional": 1})
 
     def test_traced_exact_output_measures_input_for_same_output(self):
         pool = Pool(Q96, 0, 1_000_000, 10, 500, {0: 1 << 1}, {10: 10_000})
@@ -202,9 +216,34 @@ class ReplayTest(unittest.TestCase):
             self.assertIn("differs", case["reason"])
             self.assertNotIn("no_jit_output", case)
 
-    def test_same_position_intervening_burn_cannot_be_attributed(self):
-        burn = replace(self.mint, kind="Burn", index=9, liquidity=1)
-        result = compare_swap(self.rpc, [self.mint, burn, self.swap], self.mint, self.swap)
+    def test_partial_burn_leaves_a_measurable_paid_step(self):
+        init = Event("Initialize", "pool", 50, 1, "init", tick=0, sqrt_price=Q96)
+        mint = replace(self.mint, lower=-1000, upper=1000)
+        base = replace(mint, index=2, tx="other-mint", owner="other", liquidity=900_000)
+        partial = replace(mint, kind="Burn", index=9, tx="partial", liquidity=60_000)
+        close = replace(partial, index=20, tx="close", liquidity=40_000)
+        # Fee of one raw unit leaves 599 of the 600 token1 input to move the price.
+        swap = replace(self.swap, amount0=-598, amount1=600, liquidity=940_000,
+                       sqrt_price=Q96 + (599 << 96) // 940_000, tick=12)
+        events = [init, base, mint, partial, swap, close]
+        args = {swap.index: (False, 600, sqrt_at_tick(100))}
+        rows = compare_episode(StateRpc(), events, mint, [swap], args)
+        row = rows[swap.index]
+        self.assertEqual(row["steps"], [dict(start_tick=0, share=[40_000, 940_000],
+                                             gross_input=600, output=598)])
+        self.assertEqual(row["start_share"], [40_000, 940_000])
+        case, = row["comparisons"]
+        self.assertTrue(case["verified"])
+        self.assertNotIn("no_jit_input", case)
+        self.assertIn("burn", case["reason"])
+        summary = summarize_position(mint, rows)
+        self.assertEqual(summary["positions_active_in_verified_paid_steps"], 1)
+        self.assertEqual(summary["external_swap_position_comparisons"], {"unverified or conditional": 1})
+
+    def test_burn_after_another_deposit_has_ambiguous_minted_share(self):
+        top_up = replace(self.mint, index=9, liquidity=1)
+        burn = replace(self.mint, kind="Burn", index=10, liquidity=1)
+        result = compare_swap(self.rpc, [self.mint, top_up, burn, self.swap], self.mint, self.swap)
         self.assertIn("ambiguous", result["reason"])
         self.assertIsNone(result["start_share"])
 

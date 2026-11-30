@@ -11,7 +11,7 @@ from unittest.mock import patch
 from chain import CacheMiss, FACTORY, WETH, Rpc, decode_batch, pool_ranking, word
 from costs import Frame
 from events import BURN, COLLECT, MINT, SWAP, decode_log, find_candidates
-from scan import analyze_block, distribution, mark, marked_result, shared_accounts, summarize
+from scan import analyze_block, distribution, main, mark, marked_result, shared_accounts, summarize
 from test_events import POOL, raw
 
 
@@ -20,6 +20,14 @@ def address(n):
 
 
 class SampleTest(unittest.TestCase):
+    def test_offline_cli_defaults_to_published_window(self):
+        with (tempfile.TemporaryDirectory() as tmp, patch("scan.DATA", Path(tmp)),
+              patch("sys.argv", ["scan.py", "--offline"]), patch("sys.stdout", new_callable=io.StringIO),
+              patch("scan.Rpc") as rpc, patch("scan.scan", return_value={"summary": {}}) as run):
+            main()
+            rpc.assert_called_once_with(True)
+            run.assert_called_once_with(rpc.return_value, 20_000_000, 20_002_047, 5)
+
     def test_separate_fee_update_charges_full_receipt_and_recipient_payment(self):
         ticks = [1, -120, 60]
         mint = raw(MINT, 10, ticks, [2, 100, 20, 200])

@@ -76,19 +76,21 @@ class TickWindow:
         self.swap = swap
         self.left = zero_for_one
         self.empty = initialized_here
-        supplied = mint.liquidity if mint.lower <= start.tick < mint.upper else 0
         self.observed = start
+        self.without = None
+        self.frontier = start.tick
+        self.versions = [(start, changes(prefix))]
+        if mint is None:
+            return
+        supplied = mint.liquidity if mint.lower <= start.tick < mint.upper else 0
         if alternate_start is None:
             alternate_start = start.sqrt_price_x96, start.tick, start.liquidity - supplied
         price, tick, liquidity = alternate_start
         self.without = replace(start, sqrt_price_x96=price, tick=tick, liquidity=liquidity,
                                bitmap={}, liquidity_net={})
         self.frontier = max(tick, start.tick) if zero_for_one else min(tick, start.tick)
-        self.versions = (
-            (self.observed, changes(prefix)),
-            (self.without, changes(e for e in prefix if e.index != mint.index)),
-        )
-        if not 0 <= self.without.liquidity < 1 << 128 or supplied > start.liquidity:
+        self.versions.append((self.without, changes(e for e in prefix if e.index != mint.index)))
+        if not 0 <= self.without.liquidity < 1 << 128:
             raise ValueError("invalid active liquidity without mint")
 
     def load(self, word):
@@ -161,6 +163,24 @@ def swap_direction(swap):
     return None
 
 
+def remaining_mint(prefix, mint):
+    """Track the opening deposit of a completed cycle that started with zero liquidity."""
+    remaining = mint.liquidity
+    topped_up = False
+    for event in prefix:
+        if event.index <= mint.index or event.position != mint.position or not event.liquidity:
+            continue
+        if event.kind == "Mint":
+            topped_up = True
+        elif event.kind == "Burn":
+            if topped_up:
+                raise ValueError("burn after another deposit makes the remaining minted share ambiguous")
+            remaining -= event.liquidity
+            if remaining < 0:
+                raise ValueError("burn exceeds the opening deposit")
+    return remaining
+
+
 def compare_swap(rpc, events, mint, swap, *, amount_specified=None, price_limit=None,
                  alternate_start=None, zero_for_one=None):
     """Compare a single pool call from its observed pre-swap price.
@@ -188,19 +208,21 @@ def compare_swap(rpc, events, mint, swap, *, amount_specified=None, price_limit=
                          and e.index < swap.index), key=lambda e: e.index)
         if mint not in prefix:
             raise ValueError("selected mint is absent from the pool prefix")
-        for e in prefix:
-            if (e.index > mint.index and e.kind == "Burn" and e.liquidity
-                    and (e.lower, e.upper, e.owner) == (mint.lower, mint.upper, mint.owner)):
-                raise ValueError("intervening burn makes the remaining minted share ambiguous")
+        remaining = remaining_mint(prefix, mint)
         start, empty = starting_pool(rpc, prefix, swap)
-        window = TickWindow(rpc, swap, start, prefix, mint, left, empty, alternate_start)
-        supplied = mint.liquidity if mint.lower <= start.tick < mint.upper else 0
+        supplied = remaining if mint.lower <= start.tick < mint.upper else 0
+        if supplied > start.liquidity:
+            raise ValueError("minted share exceeds active liquidity")
+        # Removing only the opening mint leaves its partial burn unfunded.
+        removable = mint if remaining == mint.liquidity else None
+        window = TickWindow(rpc, swap, start, prefix, removable, left, empty, alternate_start)
         result["start_share"] = [supplied, start.liquidity]
         result["start_tick"] = start.tick
         result["start_sqrt_price"] = start.sqrt_price_x96
-        result["no_jit_start_sqrt_price"] = window.without.sqrt_price_x96
-        result["no_jit_start_tick"] = window.without.tick
-        result["no_jit_start_liquidity"] = window.without.liquidity
+        if window.without is not None:
+            result["no_jit_start_sqrt_price"] = window.without.sqrt_price_x96
+            result["no_jit_start_tick"] = window.without.tick
+            result["no_jit_start_liquidity"] = window.without.liquidity
         amounts = [amount_specified] if traced else [spent] + ([-received] if received else [])
         for amount in amounts:
             mode = "exact input" if amount > 0 else "exact output"
@@ -214,10 +236,13 @@ def compare_swap(rpc, events, mint, swap, *, amount_specified=None, price_limit=
                     raise ValueError("with-mint replay differs from the Swap event")
                 case["verified"] = True
                 result["steps"] = [
-                    dict(start_tick=tick, share=[mint.liquidity if mint.lower <= tick < mint.upper else 0,
+                    dict(start_tick=tick, share=[remaining if mint.lower <= tick < mint.upper else 0,
                                                  liquidity], gross_input=step_in, output=step_out)
                     for tick, liquidity, step_in, step_out in actual.steps
                 ]
+                if window.without is None:
+                    case["reason"] = "intervening burn requires the removed mint"
+                    continue
                 alt = window.quote(window.without, amount, price_limit)
                 case.update(no_jit_input=alt.amount_in_used, no_jit_output=alt.amount_out,
                             no_jit_sqrt_price=alt.sqrt_price_x96, no_jit_tick=alt.tick,
