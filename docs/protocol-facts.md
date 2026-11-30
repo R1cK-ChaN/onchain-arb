@@ -1199,6 +1199,22 @@ See also PF-19.
   09:26:56 UTC.
 - **Checked:** 2026-11-30
 
+### PF-290
+
+For a positive-fee Uniswap V3 pool, an exact-input quote of one input atom
+locates the first liquid price in that direction. The input available after
+the fee rounds down to zero (PF-57). The swap can cross a tick at its current
+price and traverse an empty range without spending input (PF-58). At the
+first liquid range of nonzero width, the step consumes the atom as a fee
+and leaves the price at the start of that range. QuoterV2 returns zero output
+and that ending square-root price. If the swap finds no liquidity before
+its limit, the quoter rejects the zero-delta callback.
+
+- **Source:** [SwapMath.computeSwapStep](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/SwapMath.sol),
+  [UniswapV3Pool.swap](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L640-L730)
+  and [QuoterV2 callback](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/lens/QuoterV2.sol#L40-L83).
+- **Checked:** 2026-11-30
+
 ## Polymarket
 
 These entries are about Polymarket, whose order book is kept off-chain by an
@@ -1846,17 +1862,22 @@ PF-66 describes Base's header timestamp precision.
 ### PF-189
 
 On Base, GasPriceOracle at `0x420000000000000000000000000000000000000F`
-exposes two inputs to the fee calculation in PF-64.
-`getL1FeeUpperBound` takes the unsigned serialized transaction length in
+provides inputs to the fee calculation in PF-64. Fjord introduced
+`getL1FeeUpperBound` at mainnet timestamp 1720627201 (July 10, 2024,
+16:00:01 UTC). It takes the unsigned serialized transaction length in
 bytes and returns an upper-bound estimate for the L1 fee in wei.
-`getOperatorFee` takes the execution gas used and returns the operator
-fee in wei at that state.
+Isthmus introduced the operator fee and `getOperatorFee` at mainnet
+timestamp 1746806401 (May 9, 2025, 16:00:01 UTC). The method takes the
+execution gas used and returns the operator fee in wei.
 
-- **Source:** [Base network fees](https://docs.base.org/specifications/transactions/network-fees#querying-the-l1-fee)
-  and [GasPriceOracle implementation](https://github.com/ethereum-optimism/optimism/blob/develop/packages/contracts-bedrock/src/L2/GasPriceOracle.sol).
-  At Base block 64122122 the oracle returned 1,092,508,114 wei for 300
-  unsigned bytes and a zero operator fee for 150,000 gas.
-- **Checked:** 2026-11-30
+- **Source:** Base's [Fjord activation](https://docs.base.org/upgrades/fjord/overview),
+  [Fjord oracle changes](https://docs.base.org/upgrades/fjord/predeploys),
+  [Isthmus activation](https://docs.base.org/upgrades/isthmus/overview) and
+  [Isthmus oracle changes](https://docs.base.org/upgrades/isthmus/predeploys).
+  At Base block 20000000 the L1 estimate for 300 unsigned bytes was
+  427,331,056,379 wei. At block 64122122 it was 1,092,508,114 wei, with
+  a zero operator fee for 150,000 gas.
+- **Checked:** 2026-11-30 (added the activation times and verified the pre-Isthmus quote).
 
 ## Arbitrum
 
