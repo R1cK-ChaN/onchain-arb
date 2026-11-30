@@ -8,7 +8,7 @@ from fractions import Fraction
 from pathlib import Path
 
 DATA = Path(__file__).resolve().parent / "data"
-WIDTH = {"sample": 4, "token": 8, "idle": 8, "payout": 9, "outgoing": 8, "watch": 8, "trip": 7, "control": 3}
+WIDTH = {"sample": 4, "gasUnits": 1, "token": 8, "idle": 8, "payout": 9, "outgoing": 8, "watch": 8, "trip": 7, "control": 3}
 LINE = re.compile(r"^\s*(" + "|".join(WIDTH) + r"): 0x([0-9a-fA-F]+)\s*$")
 
 
@@ -143,7 +143,7 @@ class Case:
 
 def parse(lines):
     cases = []
-    header = control = None
+    header = control = gas_units = None
     passed = set()
     for line in lines:
         for name in ("test_CensusSample()", "test_USDCControl()"):
@@ -160,6 +160,8 @@ def parse(lines):
             control = words
         elif key == "sample":
             header = words
+        elif key == "gasUnits":
+            gas_units = words[0]
         elif key == "token":
             cases.append(Case(f"0x{words[0]:040x}", bool(words[1]), *words[2:]))
         elif key == "idle":
@@ -171,8 +173,7 @@ def parse(lines):
         elif key == "watch":
             before, after = readings(words[1:5])
             peer_after = readings(words[6:])[0]
-            peer_change = difference(peer_after, after) if label(words[5]) == "ok" else None
-            cases[-1].watch = bool(words[0]), difference(after, before), peer_change
+            cases[-1].watch = bool(words[0]), difference(after, before), difference(peer_after, after)
         elif key == "trip":
             cases[-1].trips.append(Trip(*words[:2], label(words[2]), words[3], label(words[4]), *words[5:]))
     if (len(passed) != 2 or not control or not header or header[0] != control[0] or control[2] <= control[1]
@@ -180,7 +181,7 @@ def parse(lines):
         raise ValueError("need both passing fork tests and a complete, distinct census sample")
     for case in cases:
         case.validate()
-    return header, control, cases
+    return [*header, gas_units], control, cases
 
 
 def signed(value):
@@ -266,14 +267,17 @@ def receipt_rows(cases):
 
 
 def render(header, control, cases):
-    block, _, base_fee, _ = header
+    block, _, base_fee, _, gas_units = header
     groups = Counter(tuple(bool(payout.largest) for payout in case.payouts) for case in cases)
     outcomes = Counter("gain" if trip.net > 0 else "even" if trip.net == 0 else "loss"
                        for case in cases for trip in case.trips if trip.status == "ok")
     attempts = sum(len(case.trips) for case in cases)
     gains = sum(any(trip.status == "ok" and trip.net > 0 for trip in case.trips) for case in cases)
-    gas = base_fee * 177_185
-    clears_gas = sum(any(trip.status == "ok" and trip.net > gas for trip in case.trips) for case in cases)
+    gas_result = "Census gas units were not recorded for this sample."
+    if gas_units is not None:
+        gas = base_fee * gas_units
+        clears_gas = sum(any(trip.status == "ok" and trip.net > gas for trip in case.trips) for case in cases)
+        gas_result = f"{clears_gas} cleared the census gas allowance of {gas} wei at this block."
     funded = [case for case in cases if case.watch]
     readable = sum(None not in case.idle for case in cases)
     mismatch = sum(any(value is not None and value != reserve for value, reserve in
@@ -300,8 +304,7 @@ def render(header, control, cases):
         f"{sum(case.outgoing[2][0].status == 'ok' for case in funded)} delivered tokens to the peer.",
         f"- At the original input, {census_gains} tokens gained. Across {attempts:,} route and input combinations, "
         f"{outcomes['gain']} gained, {outcomes['even']} broke even, "
-        f"and {outcomes['loss']} completed at a loss. {gains} tokens had a gain before gas. "
-        f"{clears_gas} cleared the census gas allowance of {gas} wei at this block.",
+        f"and {outcomes['loss']} completed at a loss. {gains} tokens had a gain before gas. {gas_result}",
         f"- In the USDC control, both routes returned {control[2]} wei from {control[1]} wei.", "",
         "### Where the tokens arrived", "",
         "Each column counts tokens. A failed call returned no accepted transfer. An unfunded wallet had no "
@@ -318,9 +321,10 @@ def render(header, control, cases):
     lines.extend(table(["#", "Token", "C", "Reserve gap C / D", "Idle C / D", "Largest C", "Largest D"], pool_rows(cases)))
     lines += ["", "### Receipts and sales", "",
               "Percentages are the change in the recipient's balance divided by the amount requested, "
-              "rounded down to two decimal places. The two sell columns give the transfer share and sale outcome. "
+              "truncated toward zero to two decimal places. Inequality signs distinguish a tiny credit from zero "
+              "and a small excess from exactly 100%. The two sell columns give the transfer share and sale outcome. "
               "An `@` marks the smaller raw amount used when the full wallet failed. The watch column shows the change "
-              "at the untouched pool during the funding buy and during the measured transfer to the peer. "
+              "at the untouched pool during the funding buy and across the selected peer transfer attempt. "
               "A dash marks a missing measurement. Tokens absent here had no accepted payout to measure.", ""]
     lines.extend(table(["#", "C → buyer", "D → buyer", "Funding pool", "Buyer → C / sell", "Buyer → D / sell",
                         "Buyer → peer", "Untouched pool, buy / peer"], direction_rows(cases)))

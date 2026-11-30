@@ -1,6 +1,6 @@
 pragma solidity 0.8.30;
 
-import {Probe, Token} from "../src/Probe.sol";
+import {Pair, Probe, Token} from "../src/Probe.sol";
 
 interface Factory {
     function getPair(address token, address weth) external view returns (address);
@@ -64,6 +64,31 @@ abstract contract SizeSearch is Probe {
             }
         }
     }
+
+    function receiptRank(bytes32 status) private pure returns (uint256) {
+        if (status == OK) return 2;
+        if (status == "zero-credit" || status == "decrease") return 1;
+        return 0;
+    }
+
+    function outgoing(Pool memory venue, bool peer, uint256 wallet)
+        internal
+        returns (Leg memory chosen, Sale memory chosenSale)
+    {
+        for (uint256 size = wallet; size > 0; size = size < 16 ? 1 : size / 16) {
+            uint256 snapshot = vm.snapshotState();
+            Leg memory leg = move(venue.token, peer ? PEER : address(venue.pair), size);
+            Sale memory sale;
+            if (!peer) sale = sell(venue, leg);
+            undo(snapshot);
+            bool worked = leg.status == OK && (peer || sale.status == OK);
+            if (size == wallet || worked || receiptRank(leg.status) > receiptRank(chosen.status)) {
+                chosen = leg;
+                chosenSale = sale;
+            }
+            if (worked || size == 1) break;
+        }
+    }
 }
 
 contract RefusalsTest is SizeSearch {
@@ -120,6 +145,9 @@ contract RefusalsTest is SizeSearch {
             "bad sample"
         );
         emit log_named_bytes("sample", abi.encode(block.number, block.timestamp, block.basefee, tokens.length));
+        if (vm.keyExistsJson(sample, ".gasUnits")) {
+            emit log_named_bytes("gasUnits", abi.encode(vm.parseJsonUint(sample, ".gasUnits")));
+        }
         for (uint256 index = 0; index < tokens.length; ++index) {
             uint256 snapshot = vm.snapshotState();
             measure(pool(sushi[index], tokens[index]), pool(uni[index], tokens[index]), inputs[index], predicted[index]);
@@ -206,25 +234,6 @@ contract RefusalsTest is SizeSearch {
         emit log_named_bytes("watch", abi.encode(cheapSource, beforeBuy, afterBuy, peer.status, afterPeer));
     }
 
-    function outgoing(Pool memory venue, bool peer, uint256 wallet)
-        private
-        returns (Leg memory chosen, Sale memory chosenSale)
-    {
-        for (uint256 size = wallet; size > 0; size = size < 16 ? 1 : size / 16) {
-            uint256 snapshot = vm.snapshotState();
-            Leg memory leg = move(venue.token, peer ? PEER : address(venue.pair), size);
-            Sale memory sale;
-            if (!peer) sale = sell(venue, leg);
-            undo(snapshot);
-            bool worked = leg.status == OK && (peer || sale.status == OK);
-            if (size == wallet || worked || (chosen.status != OK && leg.status == OK)) {
-                chosen = leg;
-                chosenSale = sale;
-            }
-            if (worked || size == 1) break;
-        }
-    }
-
     function trip(Pool memory cheap, Pool memory dear, uint256 input, bool viaWallet)
         private
         returns (Sale memory sale, uint256 asked, bytes32 stage)
@@ -279,6 +288,11 @@ contract RefusalsTest is SizeSearch {
 
 contract ReceiptFixture {
     mapping(address => uint256) private credits;
+    uint256 private immutable limit;
+
+    constructor(uint256 maxTransfer) {
+        limit = maxTransfer;
+    }
 
     function balanceOf(address owner) external view returns (uint256) {
         return credits[owner] + block.number + block.timestamp;
@@ -286,7 +300,7 @@ contract ReceiptFixture {
 
     function transfer(address to, uint256 amount) external returns (bool) {
         require(msg.sender == tx.origin, "expected ordinary sender");
-        if (amount > 100) return false;
+        if (amount > limit) return false;
         credits[to] += amount / 2;
         return true;
     }
@@ -331,7 +345,7 @@ contract SearchTest is SizeSearch {
     }
 
     function test_SeparateShortZeroAndRefusedTransfers() public {
-        Token token = Token(address(new ReceiptFixture()));
+        Token token = Token(address(new ReceiptFixture(100)));
         Leg memory short = move(token, PEER, 100);
         require(short.status == OK && short.afterAmount - short.beforeAmount == 50, "short receipt");
         Leg memory zero = move(token, PEER, 1);
@@ -339,8 +353,47 @@ contract SearchTest is SizeSearch {
         require(move(token, PEER, 101).status == "token-refused", "returned false");
     }
 
+    function test_OutgoingKeepsSmallerZeroCredit() public {
+        Pool memory venue;
+        venue.token = Token(address(new ReceiptFixture(1)));
+        for (uint256 target = 0; target < 2; ++target) {
+            bool peer = target == 1;
+            (Leg memory leg, Sale memory sale) = outgoing(venue, peer, 16);
+            require(leg.asked == 1 && leg.status == "zero-credit", "16-unit refusal hid accepted 1-unit transfer");
+            require(leg.beforeAmount == leg.afterAmount, "recipient balance changed");
+            require(peer || sale.status == "zero-credit", "wrong sale");
+        }
+    }
+
+    function getReserves() external pure returns (uint112, uint112, uint32) {
+        return (1, 1000, 0);
+    }
+
+    function test_OutgoingPrefersPositiveCreditEvenWhenTheSaleFails() public {
+        Pool memory venue;
+        venue.pair = Pair(address(this));
+        venue.wethFirst = true;
+        venue.token = Token(address(new ReceiptFixture(16)));
+        (Leg memory leg, Sale memory sale) = outgoing(venue, false, 256);
+        require(leg.asked == 16 && leg.status == OK && leg.afterAmount - leg.beforeAmount == 8, "lost positive credit");
+        require(sale.status != OK, "unexpected sale");
+    }
+
+    function test_DustUsesTheOutputAssetOfEachLeg() public {
+        Pool memory venue;
+        // One wei into row 7's cheap pool at Ethereum block 26,499,575.
+        uint256 tokens = quote(1, 559_903_090_621_938_760, 14_559_945_439_097_102);
+        Leg memory bought = buy(venue, 1, tokens, BUYER);
+        require(tokens == 0 && bought.asked == 0 && bought.status == "dust", "buy dust is zero token output");
+
+        venue.pair = Pair(address(this));
+        venue.wethFirst = true;
+        Sale memory sale = sell(venue, Leg(OK, 1, 1000, 1001));
+        require(sale.usable == 1 && sale.status == "dust" && sale.back == 0, "sell dust is zero WETH output");
+    }
+
     function test_EmptyStepCanDetectDriftAndRestoresTheClock() public {
-        Token token = Token(address(new ReceiptFixture()));
+        Token token = Token(address(new ReceiptFixture(100)));
         uint256 before = read(token, PEER).amount;
         uint256 snapshot = vm.snapshotState();
         emptyStep();

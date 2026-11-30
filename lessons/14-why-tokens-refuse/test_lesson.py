@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from prepare import prepare
-from report import parse, percent, receipt_class, render
+from report import direction_rows, parse, percent, receipt_class, render
 
 
 def record(name, *fields):
@@ -36,6 +36,24 @@ def fork_log():
 
 
 class ReportTest(unittest.TestCase):
+    def test_watch_uses_other_pool_readings_across_peer_attempt(self):
+        for status, known, balance, expected in (
+            ("zero-credit", 1, 120, "+10 / +20"),
+            ("token-refused", 1, 100, "+10 / 0"),
+            ("ok", 0, 0, "+10 / —"),
+        ):
+            with self.subTest(status=status):
+                lines = fork_log()
+                lines[4] = record("payout", 99, 1, 1, "pair-transfer", 0, "ok", 1, 0, 1)
+                lines[6:6] = [
+                    record("outgoing", 0, "ok", 1, 0, 1, "ok", 1, 1),
+                    record("outgoing", 1, "ok", 1, 0, 1, "ok", 1, 1),
+                    record("outgoing", 2, status, 1, 0, int(status == "ok"), "", 0, 0),
+                    record("watch", 1, 1, 90, 1, 100, status, known, balance),
+                ]
+                cases = parse(lines)[2]
+                self.assertEqual(next(direction_rows(cases))[-1], expected)
+
     def test_unknown_inventory_zero_receipt_and_unfunded_wallet_stay_distinct(self):
         header, control, cases = parse(fork_log())
         case = cases[0]
@@ -70,6 +88,7 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(percent(10**20 + 1, 10**20), ">100%")
         self.assertEqual(percent(1, 3), "33.33%")
         self.assertEqual(percent(-1, 2), "-50%")
+        self.assertEqual(percent(-1, 3), "-33.33%")
 
 
 class PrepareTest(unittest.TestCase):

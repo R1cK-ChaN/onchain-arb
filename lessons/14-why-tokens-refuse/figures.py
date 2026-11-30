@@ -1,17 +1,17 @@
 from pathlib import Path
 
 
-# README.md, "Observed at block 26499575": pools that credited the buyer,
+# README.md, "Observed at block 26527315": pools that credited the buyer,
 # tokens with a round-trip gain, and tokens that cleared the census gas allowance.
-BLOCK = 26_499_575
+BLOCK = 26_527_315
 PAYOUTS = (
     ("Both pools", 11),
     ("Cheaper pool only", 1),
     ("Dearer pool only", 2),
-    ("Neither pool", 14),
+    ("Neither pool", 13),
 )
 GAINS = (("At the census input", 0), ("At a smaller input", 4))
-CLEARED_ALLOWANCE = 1
+CLEARED_ALLOWANCE = 0
 
 
 def payout_and_gains():

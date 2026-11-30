@@ -19,16 +19,7 @@ sys.dont_write_bytecode = bytecode_setting
 sys.path.pop(0)
 
 
-def prepare(candidates, output, rpc):
-    block = candidates["block"]
-    tokens = candidates["tokens"]
-    if not (len(set(tokens)) == len(tokens) == len(candidates["inputs"]) == len(candidates["predicted"])):
-        raise ValueError("candidate arrays must match and tokens must be unique")
-    if output.exists():
-        cached = json.loads(output.read_text())
-        same_input = all(cached.get(key) == candidates[key] for key in ("block", "tokens", "inputs", "predicted"))
-        if same_input and all(len(cached.get(venue, [])) == len(tokens) for venue in ("sushi", "uni")):
-            return
+def resolve_pairs(tokens, block, rpc):
     factories = (SUSHISWAP_FACTORY, UNISWAP_FACTORY)
     calls = [(factory, GET_PAIR + word(token) + word(WETH)) for token in tokens for factory in factories]
     results = rpc.eth_calls(calls, block)
@@ -37,9 +28,32 @@ def prepare(candidates, output, rpc):
     pairs = [decode_address(result) for result in results]
     if ZERO_ADDRESS in pairs:
         raise ValueError("missing candidate pool")
+    return pairs[::2], pairs[1::2]
+
+
+def prepare(candidates, output, rpc, gas_units=None):
+    block = candidates["block"]
+    tokens = candidates["tokens"]
+    if not (len(set(tokens)) == len(tokens) == len(candidates["inputs"]) == len(candidates["predicted"])):
+        raise ValueError("candidate arrays must match and tokens must be unique")
+    sample = dict(candidates)
+    if gas_units is not None:
+        if "gasUnits" in sample and gas_units != sample["gasUnits"]:
+            raise ValueError("--gas-units differs from gasUnits in the candidate file")
+        sample["gasUnits"] = gas_units
+    if "gasUnits" in sample and (type(sample["gasUnits"]) is not int or not 0 <= sample["gasUnits"] < 2**256):
+        raise ValueError("gas units must be an unsigned 256-bit integer")
+    cached = json.loads(output.read_text()) if output.exists() else {}
+    same_input = all(cached.get(key) == sample[key] for key in ("block", "tokens", "inputs", "predicted"))
+    if same_input and all(venue in cached and len(cached[venue]) == len(tokens) for venue in ("sushi", "uni")):
+        sample.update(sushi=cached["sushi"], uni=cached["uni"])
+        if sample == cached:
+            return
+    else:
+        sample["sushi"], sample["uni"] = resolve_pairs(tokens, block, rpc)
     output.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(mode="w", dir=output.parent, delete=False) as temporary:
-        json.dump(dict(candidates, sushi=pairs[::2], uni=pairs[1::2]), temporary, indent=1)
+        json.dump(sample, temporary, indent=1)
         temporary.write("\n")
     Path(temporary.name).replace(output)
 
@@ -47,9 +61,10 @@ def prepare(candidates, output, rpc):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidates", type=Path, nargs="?", default=DATA / "candidates.json")
+    parser.add_argument("--gas-units", type=int, help="gas units used to select the candidates in lesson 9")
     args = parser.parse_args()
     candidates = json.loads(args.candidates.read_text())
-    prepare(candidates, DATA / "sample.json", Rpc("https://eth.drpc.org"))
+    prepare(candidates, DATA / "sample.json", Rpc("https://eth.drpc.org"), args.gas_units)
     print(f"Prepared {len(candidates['tokens'])} tokens at block {candidates['block']} in data/sample.json")
 
 
