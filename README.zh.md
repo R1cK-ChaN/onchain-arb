@@ -21,6 +21,7 @@
 | 11 | [三池环的投入量与排名](lessons/11-three-hop-cycles/) | Python 3, Foundry | 可运行 |
 | 12 | [按论文口径计算 LVR](lessons/12-lvr-by-the-book/) | Python 3 | 可运行 |
 | 13 | [在 Polygon fork 上转换 NO 份额](lessons/13-negrisk-convert-on-fork/) | Python 3, Foundry | 可运行 |
+| 14 | [代币为什么拒绝转账](lessons/14-why-tokens-refuse/) | Python 3, Foundry | 可运行 |
 | 17 | [Base 上的静默调用与套利成交](lessons/17-probes-on-base/) | Python 3 | 可运行 |
 
 各课用到的协议事实见 [docs/protocol-facts.md](docs/protocol-facts.md)。
