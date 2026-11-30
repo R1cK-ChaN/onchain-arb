@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="320" viewBox="0 0 360 320"
+    role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="16">
+  <title id="title">Modeled WETH/USDC after gas</title>
+  <desc id="desc">Each range covers the modeled net change in the better direction.
+  Even the best result for each chain pair was a loss. The right-hand line marks break-even.</desc>
+  <style>
+    :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
+    .range { fill: none; stroke: #168579; stroke-width: 3; }
+  </style>
+  <text x="12" y="26" font-size="22" font-weight="bold">Modeled WETH/USDC after gas</text>
+  <text x="12" y="50">0.1 WETH per leg, better direction</text>
+  <text x="12" y="73" font-size="15">30 Nov 2026, 05:00–11:00 UTC · 73 targets</text>
+  <path d="M14 96h24 M14 91v10 M38 91v10" class="range"/>
+  <text x="47" y="101">Worst to best</text>
+  <circle cx="179" cy="96" r="5"/>
+  <text x="192" y="101">Median</text>
+  <path d="M338 115V267H32" fill="none" stroke="currentColor"/>
+  <text x="12" y="134" font-weight="bold">Ethereum / Base</text>
+  <path d="M62.97 149H169.37 M62.97 144v10 M169.37 144v10" class="range"/>
+  <circle cx="96.00" cy="149" r="5"/>
+  <text x="177.37" y="154">best −0.137768</text>
+  <text x="12" y="184" font-weight="bold">Ethereum / Arbitrum</text>
+  <path d="M59.96 199H180.16 M59.96 194v10 M180.16 194v10" class="range"/>
+  <circle cx="90.73" cy="199" r="5"/>
+  <text x="188.16" y="204">best −0.128951</text>
+  <text x="12" y="234" font-weight="bold">Base / Arbitrum</text>
+  <path d="M122.45 249H179.20 M122.45 244v10 M179.20 244v10" class="range"/>
+  <circle cx="134.13" cy="249" r="5"/>
+  <text x="187.20" y="254">best −0.129740</text>
+  <path d="M32.00 267v5" stroke="currentColor"/>
+  <text x="32.00" y="290" text-anchor="middle" font-size="15">−0.25</text>
+  <path d="M93.20 267v5" stroke="currentColor"/>
+  <text x="93.20" y="290" text-anchor="middle" font-size="15">−0.20</text>
+  <path d="M154.40 267v5" stroke="currentColor"/>
+  <text x="154.40" y="290" text-anchor="middle" font-size="15">−0.15</text>
+  <path d="M215.60 267v5" stroke="currentColor"/>
+  <text x="215.60" y="290" text-anchor="middle" font-size="15">−0.10</text>
+  <path d="M276.80 267v5" stroke="currentColor"/>
+  <text x="276.80" y="290" text-anchor="middle" font-size="15">−0.05</text>
+  <path d="M338.00 267v5" stroke="currentColor"/>
+  <text x="338.00" y="290" text-anchor="middle" font-size="15">0</text>
+  <text x="185" y="312" text-anchor="middle">Combined net change (USDC)</text>
+</svg>

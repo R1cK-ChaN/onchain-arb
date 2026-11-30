@@ -97,8 +97,6 @@ basis points, over the same 73 targets. The percentiles use nearest rank.
 | Ethereum / Arbitrum | 0.010 / 1.074 / 3.066 / 5.649 | −9.987 / −8.924 / −6.935 / −4.354 | 0/73 | 0 |
 | Base / Arbitrum | 0.006 / 0.504 / 2.149 / 2.655 | −9.992 / −9.494 / −7.851 / −7.345 | 0/73 | 0 |
 
-![The three chain pairs stay below zero after swap fees at all 73 targets. Ethereum and Arbitrum come closest at 10:50 UTC.](figures/gaps.svg)
-
 For 0.1 WETH per leg, the table shows the change in USDC across both chains,
 in the better direction at each target. It assumes zero bridging cost.
 
@@ -107,6 +105,8 @@ in the better direction at each target. It assumes zero bridging cost.
 | Ethereum / Base | −0.152001 | −0.224698 | −0.197712 | −0.137768 | 0/73 |
 | Ethereum / Arbitrum | −0.149947 | −0.227156 | −0.202016 | −0.128951 | 0/73 |
 | Base / Arbitrum | −0.160278 | −0.176101 | −0.166562 | −0.129740 | 0/73 |
+
+![For 0.1 WETH per leg, every chain pair showed a modeled loss after gas at all 73 targets. The smallest loss was 0.128951 USDC between Ethereum and Arbitrum.](figures/after-gas.svg)
 
 ## Reading the result
 
@@ -122,6 +122,8 @@ Depth mattered little at this size. Across the window, the largest
 difference between a size quote and its fee-only spot value was under
 0.07 bp on either leg in any pool. Each pool still charged its swap fee.
 Even the widest observed gap fell short before gas.
+
+![The three chain pairs stay below zero after swap fees at all 73 targets. Ethereum and Arbitrum come closest at 10:50 UTC.](figures/gaps.svg)
 
 The chart shows each target separately. There was no positive sampled
 stretch to time. A gap could open and close between the five-minute
@@ -154,6 +156,8 @@ Run the tests from the repository root.
 L=lessons/31-gaps-across-chains
 python3 -B -m unittest discover -s "$L" -v
 ```
+
+Run `python3 -B "$L/figures.py"` to regenerate the after-gas figure from the table and the spot-gap figure if the samples are cached.
 
 The tests need no chain data. They cover rightmost time matches, timestamp
 ties, Base's subsecond boundary, token order, the exact two-fee break-even

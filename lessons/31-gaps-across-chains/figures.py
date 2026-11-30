@@ -1,4 +1,4 @@
-"""Draw the three cross-chain spot gaps from a saved gaps.py sample file."""
+"""Draw the after-gas results in the README and the spot gaps from saved samples."""
 
 import argparse
 import json
@@ -7,12 +7,58 @@ from datetime import datetime, timezone
 from itertools import combinations
 from pathlib import Path
 
-from analysis import compare
-
 LESSON = Path(__file__).resolve().parent
 DEFAULT_SAMPLES = LESSON / "data" / "samples-1796014800-1796036400-300.json"
-OUTPUT = LESSON / "figures" / "gaps.svg"
+FIGURES = LESSON / "figures"
 CHAINS = ("ethereum", "base", "arbitrum")
+
+# README.md, "Observed on November 30, 2026, 05:00–11:00 UTC".
+# For 0.1 WETH per leg, worst / median / best after gas, in micro-USDC.
+AFTER_GAS = (
+    ("Ethereum / Base", -224_698, -197_712, -137_768),
+    ("Ethereum / Arbitrum", -227_156, -202_016, -128_951),
+    ("Base / Arbitrum", -176_101, -166_562, -129_740),
+)
+
+
+def after_gas_svg():
+    def x(micro_usdc):
+        # The common axis spans -0.25 to 0 USDC.
+        return 338 + 306 * micro_usdc / 250_000
+
+    parts = ['''<svg xmlns="http://www.w3.org/2000/svg" width="360" height="320" viewBox="0 0 360 320"
+    role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="16">
+  <title id="title">Modeled WETH/USDC after gas</title>
+  <desc id="desc">Each range covers the modeled net change in the better direction.
+  Even the best result for each chain pair was a loss. The right-hand line marks break-even.</desc>
+  <style>
+    :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
+    .range { fill: none; stroke: #168579; stroke-width: 3; }
+  </style>
+  <text x="12" y="26" font-size="22" font-weight="bold">Modeled WETH/USDC after gas</text>
+  <text x="12" y="50">0.1 WETH per leg, better direction</text>
+  <text x="12" y="73" font-size="15">30 Nov 2026, 05:00–11:00 UTC · 73 targets</text>
+  <path d="M14 96h24 M14 91v10 M38 91v10" class="range"/>
+  <text x="47" y="101">Worst to best</text>
+  <circle cx="179" cy="96" r="5"/>
+  <text x="192" y="101">Median</text>
+  <path d="M338 115V267H32" fill="none" stroke="currentColor"/>''']
+    for row, (pair, worst, median, best) in enumerate(AFTER_GAS):
+        y = 149 + 50 * row
+        left, right = x(worst), x(best)
+        best_label = f"{best / 1_000_000:.6f}".replace("-", "−")
+        parts.append(f'  <text x="12" y="{y - 15}" font-weight="bold">{pair}</text>')
+        parts.append(f'  <path d="M{left:.2f} {y}H{right:.2f} '
+                     f'M{left:.2f} {y - 5}v10 M{right:.2f} {y - 5}v10" class="range"/>')
+        parts.append(f'  <circle cx="{x(median):.2f}" cy="{y}" r="5"/>')
+        parts.append(f'  <text x="{right + 8:.2f}" y="{y + 5}">best {best_label}</text>')
+
+    for tick in range(-250_000, 1, 50_000):
+        label = f"−{abs(tick) / 1_000_000:.2f}" if tick else "0"
+        parts.append(f'  <path d="M{x(tick):.2f} 267v5" stroke="currentColor"/>')
+        parts.append(f'  <text x="{x(tick):.2f}" y="290" text-anchor="middle" font-size="15">{label}</text>')
+    parts.append('  <text x="185" y="312" text-anchor="middle">Combined net change (USDC)</text>')
+    return "\n".join([*parts, "</svg>", ""])
 
 
 def ticks(values):
@@ -28,6 +74,8 @@ def ticks(values):
 
 
 def gaps_svg(samples):
+    from analysis import compare
+
     targets = [row["target"] for row in samples]
     if len(targets) < 2 or any(b <= a for a, b in zip(targets, targets[1:])):
         raise ValueError("the figure requires at least two strictly increasing sample times")
@@ -92,20 +140,27 @@ def gaps_svg(samples):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("samples", nargs="?", type=Path, default=DEFAULT_SAMPLES,
-                        help="JSON file saved by gaps.py")
-    parser.add_argument("--check", action="store_true", help="check the published SVG against the samples")
+    parser.add_argument("samples", nargs="?", type=Path, help="JSON file saved by gaps.py for the spot-gap figure")
+    parser.add_argument("--check", action="store_true", help="verify both figures using the README data and saved samples")
     args = parser.parse_args()
-    if not args.samples.is_file():
-        parser.exit(1, f"Missing {args.samples}. Run gaps.py for this sample window first.\n")
-    result = gaps_svg(json.loads(args.samples.read_text())).encode()
-    if args.check:
-        if not OUTPUT.exists() or OUTPUT.read_bytes() != result:
-            parser.exit(1, "The figure differs from the samples. Run figures.py to regenerate it.\n")
-        print(f"{OUTPUT.name} matches {args.samples.name}")
-    else:
-        OUTPUT.parent.mkdir(exist_ok=True)
-        OUTPUT.write_bytes(result)
+    samples = args.samples or DEFAULT_SAMPLES
+    outputs = {"after-gas.svg": after_gas_svg()}
+    if samples.is_file():
+        outputs["gaps.svg"] = gaps_svg(json.loads(samples.read_text(encoding="utf-8")))
+    elif args.samples or args.check:
+        parser.exit(1, f"Missing {samples}. The spot-gap figure requires saved samples.\n")
+
+    if not args.check:
+        FIGURES.mkdir(exist_ok=True)
+    for name, svg in outputs.items():
+        path = FIGURES / name
+        expected = svg.encode("utf-8")
+        if args.check:
+            if not path.is_file() or path.read_bytes() != expected:
+                parser.exit(1, f"{name} differs. Run figures.py with the same inputs to regenerate it.\n")
+            print(f"{name} matches")
+        else:
+            path.write_bytes(expected)
 
 
 if __name__ == "__main__":
