@@ -1,9 +1,10 @@
 # Lesson 26: four ways to fund the same round trip
 
-Lesson 3 paid WETH into Uniswap before taking out USDC. Lesson 4 took the
-same USDC first and paid Uniswap from the proceeds. This lesson adds two
-outside lenders. The price gap, both swaps and the trade size stay the same.
-Only the source of funds changes.
+In lesson 3, the trader paid WETH to Uniswap before Uniswap sent USDC to
+SushiSwap. In lesson 4, the flash-swap trader took USDC first and paid
+Uniswap with WETH from SushiSwap. Those trades used different amounts.
+This lesson compares both routes with loans from Aave and Balancer. All
+four trials use the same starting reserves and trade size.
 
 ## Run it
 
@@ -30,9 +31,10 @@ four-route comparison. The smaller-gap test always uses block 26527187.
 The test wraps locally supplied ETH and sells 5 WETH into the SushiSwap
 WETH/USDC pool, just as in lessons 3 and 4. WETH becomes cheaper there.
 Each of the four trials starts just after that sale and uses the
-4.411703929376820811 WETH input recorded in lesson 4. It sells WETH on
-Uniswap V2 and buys it back with USDC on SushiSwap. The self-funded trader starts with the input.
-The other trader starts with zero WETH and zero USDC.
+4.411703929376820811 WETH input from lesson 4's fork of block 26499359.
+It sells WETH on Uniswap V2 and buys it back with USDC on SushiSwap.
+The self-funded trader starts with the input. The other trader starts
+with zero WETH and zero USDC.
 [Lesson 3](../03-atomic-arb/) and [lesson 4](../04-flash-swap/).
 
 | Funding | What arrives first | How the trade settles |
@@ -80,10 +82,10 @@ outside that measurement. [Foundry gas snapshots](https://getfoundry.sh/referenc
 
 ## Reading the result
 
-The three lenders can let the trader spend the money without posting
-collateral because each still controls whether the transaction completes.
-The three unpaid trials at block 26527187 show where each lender checked
-repayment.
+Each lender can advance funds without collateral because a failed
+repayment check rolls back its swap or loan and the trades made inside
+that call. The three unpaid trials at block 26527187 show where each
+lender checked repayment.
 
 - **Uniswap** sent USDC to the trader before calling it back. In the
   callback, the trader sent that USDC to SushiSwap, made the second swap
@@ -94,7 +96,8 @@ repayment.
 - **Aave** lent WETH. The trader made both swaps in the callback and had
   enough WETH to repay, but returned without approving the Pool. The Pool
   called `transferFrom` for principal plus premium. WETH9 reverted with
-  empty data. [PF-104](../../docs/protocol-facts.md#pf-104).
+  empty data. The test contract caught the failed borrower call and
+  continued to check the reserves and balances. [PF-104](../../docs/protocol-facts.md#pf-104).
 - **Balancer** lent WETH. The trader made both swaps in the callback and
   returned without repaying the Vault. The Vault compared its WETH balance
   with the one recorded before the loan. The missing principal triggered
@@ -105,11 +108,13 @@ After each revert, both pools had their post-sale reserves, the lenders
 had their pre-loan WETH balances and the borrower held neither token.
 The earlier 5 WETH sale remained in place.
 
-A separate test repeated the 5 WETH experiment on the same fork with the
-Vault fee getter set to 1 basis point. The Vault rounded the fee up to
-441,170,392,937,683 wei of WETH. The collector's WETH balance rose by
-exactly that amount, and the Vault ended with its starting WETH balance.
-The table uses the block's observed rate of zero.
+Two tests set the Vault fee getter to 1 basis point on the same fork.
+In the 5 WETH sale experiment, the Vault rounded the loan fee up to
+441,170,392,937,683 wei of WETH. The collector received that amount and
+the Vault ended with its starting WETH balance. On a loan of 1 wei of
+WETH, the fee rounded up to 1 wei. The recipient returned the principal
+alone and the Vault reverted with `BAL#602`. The table uses the block's
+observed rate of zero.
 
 A small gap pays only if the gain after both swap fees covers the lender
 fee **and** gas. A fork test at block 26527187 kept the same input and
@@ -134,12 +139,16 @@ and does not optimize it for each lender. Gas was measured for the
 From the lesson directory, with Solidity 0.8.30 already installed:
 
 ```bash
+python3 -B -m unittest discover -v
 ~/.foundry/bin/forge fmt --check
 ~/.foundry/bin/forge test --offline --match-contract FundingMathTest -vv
 ```
 
 The pure test replays the smaller sale from the recorded reserves and
 checks which lender fee the gain covers. The four funding trials, three
-unpaid trials, smaller-gap execution and nonzero Vault fee test use the fork.
+unpaid trials, smaller-gap execution and both nonzero Vault fee tests use
+the fork.
 
-Run `python3 figures.py` from this directory to regenerate the figure.
+Run `python3 figures.py` from this directory to regenerate the figure. The
+Python tests compare the plotted values with both README tables and check
+that the regenerated SVG matches the saved file byte for byte.

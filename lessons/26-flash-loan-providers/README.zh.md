@@ -2,7 +2,7 @@
 
 # 第 26 课：同一笔往返交易的四种资金来源
 
-第 3 课先向 Uniswap 支付 WETH，再取出 USDC。第 4 课先取出同样多的 USDC，用兑换所得偿付 Uniswap。本课再加入两个外部出借方。价差、两次兑换和交易规模都相同，只有资金来源不同。
+第 3 课中，交易者先向 Uniswap 支付 WETH，Uniswap 再把 USDC 转给 SushiSwap。第 4 课中，交易者通过闪电兑换先拿到 USDC，再用从 SushiSwap 换回的 WETH 偿付 Uniswap。两课的交易金额不同。本课把这两种做法与向 Aave、Balancer 借款的做法放在一起比较。四组实验的起始储备和交易规模都相同。
 
 ## 运行方法
 
@@ -20,7 +20,7 @@ FORK_BLOCK=26527187 ~/.foundry/bin/forge test --threads 1 \
 
 ## 实验步骤
 
-与第 3、4 课一样，测试把本地提供的 ETH 封装成 WETH，再向 SushiSwap 的 WETH/USDC 池子卖出 5 WETH。这个池子里的 WETH 随之变便宜。四种资金来源的对比都从这笔卖出刚完成时的状态开始，投入第 4 课记录的 4.411703929376820811 WETH，在 Uniswap V2 卖出 WETH，再用 USDC 到 SushiSwap 买回 WETH。使用自有资金的交易者一开始就持有这笔 WETH。另一名交易者的 WETH 和 USDC 初始余额都为零。见[第 3 课](../03-atomic-arb/)和[第 4 课](../04-flash-swap/)。
+与第 3、4 课一样，测试把本地提供的 ETH 封装成 WETH，再向 SushiSwap 的 WETH/USDC 池子卖出 5 WETH。这个池子里的 WETH 随之变便宜。四组实验都从这笔卖出刚完成时的状态开始，沿用第 4 课在区块 26499359 的 fork 上投入的 4.411703929376820811 WETH，在 Uniswap V2 卖出 WETH，再用 USDC 到 SushiSwap 买回 WETH。使用自有资金的交易者一开始就持有这笔 WETH。另一名交易者的 WETH 和 USDC 初始余额都为零。见[第 3 课](../03-atomic-arb/)和[第 4 课](../04-flash-swap/)。
 
 | 资金来源 | 最先到手的资金 | 如何结算 |
 |---|---|---|
@@ -50,15 +50,15 @@ FORK_BLOCK=26527187 ~/.foundry/bin/forge test --threads 1 \
 
 ## 如何解读结果
 
-三个出借方都能决定整笔交易能否完成，因此都可以让交易者先使用资金，无须提供抵押品。在区块 26527187 的三组不还款实验中，可以看到各个出借方在哪一步检查还款。
+交易者向这三个出借方借款都无须提供抵押品。还款检查一旦失败，这次闪电兑换或贷款就会回滚，在这次调用中完成的交易也会一并撤销。区块 26527187 的三组不还款实验显示了各个出借方在哪一步检查还款。
 
 - **Uniswap** 先把 USDC 转给交易者，再调用交易者的回调。交易者在回调中把这笔 USDC 转给 SushiSwap，完成第二次兑换，随后直接返回，没有支付 WETH。最初的 Uniswap 兑换此时以 `UniswapV2: INSUFFICIENT_INPUT_AMOUNT` 回滚。如果收到了输入，池子还会检查扣除手续费后的两项余额的乘积。见 [PF-7](../../docs/protocol-facts.md#pf-7) 和 [PF-9](../../docs/protocol-facts.md#pf-9)。
-- **Aave** 借出 WETH。交易者在回调中完成两次兑换，手里的 WETH 足以还款，但返回前没有给 Pool 授权。Pool 调用 `transferFrom` 扣取本金和借款费时，WETH9 回滚，未返回错误数据。见 [PF-104](../../docs/protocol-facts.md#pf-104)。
+- **Aave** 借出 WETH。交易者在回调中完成两次兑换，手里的 WETH 足以还款，但返回前没有给 Pool 授权。Pool 调用 `transferFrom` 扣取本金和借款费时，WETH9 回滚，未返回错误数据。外层的测试合约捕获了借款调用的失败，随后继续核对池子储备和各方余额。见 [PF-104](../../docs/protocol-facts.md#pf-104)。
 - **Balancer** 借出 WETH。交易者在回调中完成两次兑换，随后直接返回，没有向 Vault 还款。Vault 将当前的 WETH 余额与放款前记录的余额比较。本金未到账，触发了 `BAL#515`。成功还款还需付清借款费。见 [PF-105](../../docs/protocol-facts.md#pf-105)。
 
 每次回滚后，两个池子的储备都恢复到卖出后的水平，出借方的 WETH 余额恢复到放款前的水平，借款方的两种代币余额仍为零。之前卖出 5 WETH 的交易仍然有效。
 
-另一个测试在同一 fork 上重做了卖出 5 WETH 的实验，让 Vault 查询费率时得到 1 个基点。Vault 将借款费向上取整，得到 441,170,392,937,683 wei 的 WETH。费用收取合约的 WETH 余额恰好增加了这么多，Vault 的 WETH 余额则回到放款前的水平。表中使用的是该区块实际读到的零费率。
+另有两个测试在同一 fork 上让 Vault 查询费率时得到 1 个基点。在卖出 5 WETH 的实验中，Vault 将借款费向上取整，得到 441,170,392,937,683 wei 的 WETH。费用收取合约收到了这笔费用，Vault 的 WETH 余额回到放款前的水平。另一次只借了 1 wei 的 WETH，费用向上取整后也是 1 wei。借款方只还了本金，Vault 以 `BAL#602` 回滚。表中使用的是该区块实际读到的零费率。
 
 如果价差很小，扣除两次兑换手续费后的收益必须能支付借款费**和** gas，交易才有利可图。在区块 26527187 的 fork 上，另一组测试保持投入量相同，把模拟卖出的规模减到 2.5 WETH。按两次兑换的报价，收益为 0.001884119428790362 WETH。还没扣 gas，Aave 的借款费就已比收益高出 0.000321732535898049 WETH。交易者合约在发起第二次兑换前以 `no WETH profit` 回滚。从同样的卖出后储备出发，使用 Balancer 零费率贷款的交易者还清了本金，实际留下的收益与报价相符。例如，假设每单位 gas 的价格为 1 gwei，按上面测得的 192,151 gas 计算，成本就是 0.000192151 ETH。按这个价格和用量，即使价差较小，收益仍能覆盖 Balancer 路径的成本。见 [PF-6](../../docs/protocol-facts.md#pf-6)。
 
@@ -71,10 +71,11 @@ FORK_BLOCK=26527187 ~/.foundry/bin/forge test --threads 1 \
 已安装 Solidity 0.8.30 时，从本课目录运行以下命令。
 
 ```bash
+python3 -B -m unittest discover -v
 ~/.foundry/bin/forge fmt --check
 ~/.foundry/bin/forge test --offline --match-contract FundingMathTest -vv
 ```
 
-纯函数测试根据记录的储备重演规模较小的那笔卖出，检查所得收益能覆盖哪些出借方的借款费。四种资金来源的对比、三组不还款实验，以及小价差和 Vault 非零费率的测试都在本地 fork 上运行。
+纯函数测试根据记录的储备重演规模较小的那笔卖出，检查所得收益能覆盖哪些出借方的借款费。四种资金来源的对比、三组不还款实验、小价差实验和两组 Vault 非零费率测试都在本地 fork 上运行。
 
-在本课目录运行 `python3 figures.py` 即可重新生成插图。
+在本课目录运行 `python3 figures.py` 即可重新生成插图。Python 测试会将图中的数值与中英文观测表逐项核对，并逐字节比较重新生成的 SVG 和仓库中的文件。

@@ -4,6 +4,7 @@ pragma solidity 0.8.30;
 import {
     FundingComparison,
     Funding,
+    IERC20,
     IPair,
     IFeeCollector,
     V2Math,
@@ -133,8 +134,7 @@ contract FundingComparisonTest is FundingFork {
     }
 
     function test_BalancerPaysRoundedFeeToCollector() public {
-        // Override only the rate getter. The forked Vault computes and collects the fee.
-        vm.mockCall(address(collector), abi.encodeCall(IFeeCollector.getFlashLoanFeePercentage, ()), abi.encode(1e14));
+        _setVaultFeeToOneBasisPoint();
         uint256 expectedFee = 441_170_392_937_683; // One basis point of PRINCIPAL, rounded up to wei.
         borrower.run(Funding.Balancer, PRINCIPAL, true);
         _assertLenderBalances(0, expectedFee);
@@ -188,6 +188,34 @@ contract FundingComparisonTest is FundingFork {
         vm.expectRevert(bytes("BAL#515"));
         borrower.run(Funding.Balancer, PRINCIPAL, false);
         _assertRollback();
+    }
+
+    function test_VaultRefusesPrincipalWithoutFee() public {
+        _setVaultFeeToOneBasisPoint();
+        IERC20[] memory tokens = new IERC20[](1);
+        tokens[0] = WETH;
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = 1 wei;
+        uint256 balanceBefore = WETH.balanceOf(address(this));
+
+        vm.expectRevert(bytes("BAL#602"));
+        VAULT.flashLoan(address(this), tokens, amounts, "");
+        _assertLenderBalances(0, 0);
+        require(WETH.balanceOf(address(this)) == balanceBefore, "recipient balance after revert");
+    }
+
+    // This test recipient returns the entire principal and pays no fee.
+    function receiveFlashLoan(IERC20[] calldata, uint256[] calldata amounts, uint256[] calldata fees, bytes calldata)
+        external
+    {
+        require(msg.sender == address(VAULT), "expected Vault callback");
+        require(fees[0] == 1 wei, "expected fee rounded up to one wei");
+        require(WETH.transfer(address(VAULT), amounts[0]), "return principal");
+    }
+
+    function _setVaultFeeToOneBasisPoint() private {
+        // Override only the rate getter. The forked Vault computes and checks the fee.
+        vm.mockCall(address(collector), abi.encodeCall(IFeeCollector.getFlashLoanFeePercentage, ()), abi.encode(1e14));
     }
 
     function _assertRollback() private view {
