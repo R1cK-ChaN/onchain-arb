@@ -786,6 +786,18 @@ transaction cannot execute between two logs of the same transaction.
 - **Source:** [Ethereum execution specification](https://github.com/ethereum/execution-specs/blob/master/src/ethereum/forks/osaka/fork.py), `apply_body` and `process_transaction`.
 - **Checked:** 2026-11-30
 
+### PF-179
+
+Ethereum numbers logs from zero across all receipts in a block. A receipt's
+`logsBloom` includes bits for each log's emitting address and topics. It is
+zero exactly when the receipt has no logs. Repeated logs can set the same
+bits, so the bloom cannot give the log count. The header's bloom combines
+the receipt blooms with bitwise OR. A receipt read by transaction hash
+includes the block hash, transaction index and logs.
+
+- **Source:** Geth v1.16.5 [log indexing](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/types/receipt.go#L353-L375) and [bloom construction](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/types/bloom9.go#L99-L125), and the Ethereum execution API [receipt schema](https://github.com/ethereum/execution-apis/blob/main/src/schemas/receipt.yaml).
+- **Checked:** 2026-11-30
+
 ## Polymarket
 
 These entries are about Polymarket, whose order book is kept off-chain by an
