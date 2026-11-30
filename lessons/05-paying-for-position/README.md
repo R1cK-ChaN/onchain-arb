@@ -33,6 +33,8 @@ For each block, read the fee recipient's balance at its parent and at the
 block itself. Multicall3 batches balance reads that share a block hash
 (PF-22). The receipts give the priority fees (PF-6), and the block lists
 withdrawals to the recipient (PF-10). All terms are in integer wei.
+The script rejects a block if the receipts' gas use does not add up to the
+header's `gasUsed`, or if any effective gas price is below the block's base fee.
 
 ```
 residual = closing balance - opening balance - priority fees - withdrawals
@@ -137,5 +139,12 @@ replayed, so the difference cannot be attributed to the accounting fix.
 ```bash
 python3 -B -m unittest discover -s lessons/05-paying-for-position
 ```
+
+For blocks 26527294..26527309, the saved totals reproduce the adjusted
+balance residual. The raw receipts and RPC responses were unavailable for
+this audit. We could not check individual gas prices, compare receipt gas
+totals with block headers, or recover response IDs and rate-limit replies.
+The smallest percentage published for this window was 2.6% (113 of 4,277
+later transactions), above the formatter's `<0.1%` threshold.
 
 Regenerate the figure with `python3 lessons/05-paying-for-position/figures.py`.

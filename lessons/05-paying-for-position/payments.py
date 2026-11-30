@@ -17,6 +17,7 @@ import time
 import urllib.error
 import urllib.request
 from collections import Counter
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 DEFAULT_RPC_URL = "https://ethereum-rpc.publicnode.com"
@@ -26,14 +27,29 @@ DATA = Path(__file__).resolve().parent / "data"
 MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11"  # PF-22
 
 
+def retry_delay(header, attempt):
+    delay = 2 ** (attempt + 1)
+    if not header:
+        return delay
+    try:
+        seconds = int(header)
+    except ValueError:
+        try:
+            seconds = parsedate_to_datetime(header).timestamp() - time.time()
+        except (ValueError, TypeError, OverflowError):
+            return delay
+    return max(delay, seconds)
+
+
 class Rpc:
     def __init__(self, url):
         self.url = url
         self.next_id = 1
 
     def call(self, method, params):
+        request_id = self.next_id
         body = json.dumps(
-            {"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params}
+            {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
         ).encode()
         self.next_id += 1
         request = urllib.request.Request(
@@ -41,20 +57,30 @@ class Rpc:
             data=body,
             headers={"Content-Type": "application/json", "User-Agent": "onchain-arb-lesson"},
         )
-        # The public endpoint refuses some requests at random; a retry usually works.
         for attempt in range(4):
+            retry_after = None
             try:
                 with urllib.request.urlopen(request, timeout=60) as response:
                     reply = json.load(response)
-                break
             except urllib.error.HTTPError as error:
-                detail = error.read()[:300].decode(errors="replace")
-                if attempt == 3:
-                    raise RuntimeError(f"{method} failed: HTTP {error.code} {detail}") from None
-                time.sleep(2 ** (attempt + 1))
-        if "error" in reply:
-            raise RuntimeError(f"{method} failed: {reply['error']}")
-        return reply["result"]
+                with error:
+                    detail = error.read(300).decode(errors="replace")
+                reason = f"HTTP {error.code} {detail}"
+                if error.headers:
+                    retry_after = error.headers.get("Retry-After")
+            else:
+                reply_id = reply.get("id") if isinstance(reply, dict) else None
+                if type(reply_id) is not int or reply_id != request_id:
+                    raise RuntimeError(f"{method} failed: response ID does not match request {request_id}")
+                if "error" not in reply:
+                    return reply["result"]
+                reason = reply["error"]
+                message = str(reason).lower()
+                if not any(marker in message for marker in ("too many requests", "rate limit", "429")):
+                    raise RuntimeError(f"{method} failed: {reason}")
+            if attempt == 3:
+                raise RuntimeError(f"{method} failed: {reason}")
+            time.sleep(retry_delay(retry_after, attempt))
 
 
 def balances_at(rpc, block_hash, addresses):
@@ -144,16 +170,18 @@ def account_block(block, receipts, balance_before, balance_after):
 
     transactions = []
     sent_to = Counter()
-    execution_burned = blob_burned = priority_total = recipient_fees = 0
+    gas_total = blob_burned = priority_total = recipient_fees = 0
     for tx in block["transactions"]:
         receipt = receipt_by_hash[tx["hash"]]
         gas_used = int(receipt["gasUsed"], 16)
         price = int(receipt["effectiveGasPrice"], 16)
+        if price < base_fee:
+            raise ValueError("effective gas price below base fee")
         priority = gas_used * (price - base_fee)
         blob_fee = 0
         if tx.get("type") == "0x3" or receipt.get("blobGasUsed") is not None:
             blob_fee = int(receipt["blobGasUsed"], 16) * int(receipt["blobGasPrice"], 16)
-        execution_burned += gas_used * base_fee
+        gas_total += gas_used
         blob_burned += blob_fee
         priority_total += priority
         if tx["from"].lower() == recipient:
@@ -172,6 +200,9 @@ def account_block(block, receipts, balance_before, balance_after):
             }
         )
 
+    if gas_total != int(block["gasUsed"], 16):
+        raise ValueError("receipt gas total does not match the block")
+
     # PF-10: a withdrawal amount is in gwei.
     withdrawn = sum(
         int(w["amount"], 16) * 10**9
@@ -186,7 +217,7 @@ def account_block(block, receipts, balance_before, balance_after):
         "recipient": recipient,
         "label": printable(bytes.fromhex(block["extraData"][2:])),
         "transactions": transactions,
-        "burned": execution_burned + blob_burned,
+        "burned": gas_total * base_fee + blob_burned,
         "blob_burned": blob_burned,
         "priority": priority_total,
         "residual": residual,
@@ -229,7 +260,11 @@ def eth(wei, places=4):
 
 
 def share(part, whole):
-    return f"{part / whole:.1%}" if whole else "n/a"
+    if not whole:
+        return "n/a"
+    if 0 < part * 1000 < whole:
+        return "<0.1%"
+    return f"{part / whole:.1%}"
 
 
 def main():

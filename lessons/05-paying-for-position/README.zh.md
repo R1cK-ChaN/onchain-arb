@@ -22,6 +22,7 @@ python3 lessons/05-paying-for-position/payments.py --blocks 16 --to-block 265273
 ## 脚本做什么
 
 对每个区块，分别读取费用接收方在父区块结束时和本区块结束时的余额。同一个区块哈希下的余额用 Multicall3 批量读取（PF-22）。回执可以用来算优先费（PF-6），区块里列出了发往这个地址的提款（PF-10）。式中各项都用整数 wei 计算。
+如果回执中的 gas 用量之和与区块头的 `gasUsed` 不符，或有一笔交易的有效 gas 价格低于本区块的基础费，脚本就会报错。
 
 ```
 residual = closing balance - opening balance - priority fees - withdrawals
@@ -81,5 +82,7 @@ residual = closing balance - opening balance - priority fees - withdrawals
 ```bash
 python3 -B -m unittest discover -s lessons/05-paying-for-position
 ```
+
+用区块 26527294..26527309 留存的汇总金额，可以复算出报告中的余额余数。本次审计没有原始回执或 RPC 响应可供回放，因此无法逐笔核对有效 gas 价格、逐块核对 gas 用量，也无法查证响应 ID 或限流记录。这个窗口已公布的占比中，最小的是后续位置的 2.6%（4,277 笔中有 113 笔），高于显示为 `<0.1%` 的范围。
 
 运行 `python3 lessons/05-paying-for-position/figures.py` 可重新生成这张图。

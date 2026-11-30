@@ -5,7 +5,7 @@ Run: python3 -m unittest discover -s lessons/05-paying-for-position
 
 import unittest
 
-from payments import account_block, position_stats, printable
+from payments import account_block, position_stats, printable, share
 
 GWEI = 10**9
 ETH = 10**18
@@ -28,11 +28,12 @@ def receipt(tx_hash, gas_used, price, status=1):
     }
 
 
-def block(transactions, withdrawals=()):
+def block(transactions, gas_used, withdrawals=()):
     return {
         "number": hex(100),
         "miner": BUILDER,
         "baseFeePerGas": hex(BASE_FEE),
+        "gasUsed": hex(gas_used),
         "extraData": "0x" + b"test builder".hex(),
         "transactions": transactions,
         "withdrawals": list(withdrawals),
@@ -40,6 +41,13 @@ def block(transactions, withdrawals=()):
 
 
 class AccountBlockTest(unittest.TestCase):
+    def test_rejects_inconsistent_receipt(self):
+        header = block([tx("0x01", ALICE, PROPOSER)], 21_000)
+        header["baseFeePerGas"] = hex(5)
+        for gas_used, price in ((1, 7), (21_000, 4)):
+            with self.subTest(gas_used=gas_used, price=price), self.assertRaises(ValueError):
+                account_block(header, [receipt("0x01", gas_used, price)], 0, 42_000)
+
     def test_residual_equals_known_payment_when_all_outflows_are_accounted_for(self):
         # Alice pays a 2 gwei tip on 100,000 gas: 0.0002 ETH of priority fee.
         # A searcher pays no tip but its contract sends the builder 0.5 ETH.
@@ -60,7 +68,7 @@ class AccountBlockTest(unittest.TestCase):
         before = 10 * ETH
         after = before + priority + direct - builder_spent
 
-        result = account_block(block(transactions), receipts, before, after)
+        result = account_block(block(transactions, 421_000), receipts, before, after)
 
         self.assertEqual(result["priority"], priority)
         self.assertEqual(result["residual"], direct)
@@ -72,7 +80,7 @@ class AccountBlockTest(unittest.TestCase):
     def test_block_without_direct_payment_balances_to_zero(self):
         transactions = [tx("0x01", ALICE, PROPOSER)]
         receipts = [receipt("0x01", 50_000, BASE_FEE + GWEI)]
-        result = account_block(block(transactions), receipts, 0, 50_000 * GWEI)
+        result = account_block(block(transactions, 50_000), receipts, 0, 50_000 * GWEI)
         self.assertEqual(result["residual"], 0)
 
     def test_withdrawal_to_the_fee_recipient_is_not_a_payment(self):
@@ -80,21 +88,21 @@ class AccountBlockTest(unittest.TestCase):
             {"address": BUILDER, "amount": hex(3 * GWEI)},  # PF-10: amount is in gwei
             {"address": ALICE, "amount": hex(7 * GWEI)},
         ]
-        result = account_block(block([], withdrawals), [], 0, 3 * GWEI * GWEI)
+        result = account_block(block([], 0, withdrawals), [], 0, 3 * GWEI * GWEI)
         self.assertEqual(result["residual"], 0)
 
     def test_reverted_recipient_transfer_pays_only_fees(self):
         transactions = [tx("0x01", BUILDER, PROPOSER, ETH)]
         receipts = [receipt("0x01", 35_000, BASE_FEE, status=0)]
         before = 10 * ETH
-        result = account_block(block(transactions), receipts, before, before - 35_000 * BASE_FEE)
+        result = account_block(block(transactions, 35_000), receipts, before, before - 35_000 * BASE_FEE)
         self.assertEqual((result["residual"], result["passed_on"], result["sent_to"]), (0, 0, {}))
 
     def test_successful_self_transfer_pays_only_fees(self):
         transactions = [tx("0x01", BUILDER, "0x" + BUILDER[2:].upper(), ETH)]
         receipts = [receipt("0x01", 21_000, BASE_FEE)]
         before = 10 * ETH
-        result = account_block(block(transactions), receipts, before, before - 21_000 * BASE_FEE)
+        result = account_block(block(transactions, 21_000), receipts, before, before - 21_000 * BASE_FEE)
         self.assertEqual((result["residual"], result["passed_on"], result["sent_to"]), (0, 0, {}))
 
     def test_successful_contract_creation_records_endowment_at_created_address(self):
@@ -102,7 +110,7 @@ class AccountBlockTest(unittest.TestCase):
         receipts = [dict(receipt("0x01", 80_000, BASE_FEE), contractAddress=PROPOSER)]
         before = 10 * ETH
         after = before - ETH - 80_000 * BASE_FEE
-        result = account_block(block(transactions), receipts, before, after)
+        result = account_block(block(transactions, 80_000), receipts, before, after)
         self.assertEqual(result["residual"], 0)
         self.assertEqual(result["sent_to"], {PROPOSER: ETH})
         self.assertEqual(result["passed_on"], ETH)
@@ -116,7 +124,7 @@ class AccountBlockTest(unittest.TestCase):
                 charged.update(blobGasUsed=hex(131_072), blobGasPrice=hex(7))
                 before = 10 * ETH
                 after = before - fees if sender == BUILDER else before
-                result = account_block(block(transactions), [charged], before, after)
+                result = account_block(block(transactions, 21_000), [charged], before, after)
                 self.assertEqual((result["residual"], result["burned"]), (0, 210_000_000_917_504))
                 self.assertEqual(result["blob_burned"], 917_504)
                 self.assertEqual(result["priority"], 0)
@@ -125,7 +133,7 @@ class AccountBlockTest(unittest.TestCase):
         # A contract recipient receives 5 ETH and sends 3 ETH during Alice's call.
         transactions = [tx("0x01", ALICE, BUILDER, 5 * ETH)]
         receipts = [receipt("0x01", 60_000, BASE_FEE)]
-        result = account_block(block(transactions), receipts, 0, 2 * ETH)
+        result = account_block(block(transactions, 60_000), receipts, 0, 2 * ETH)
         self.assertEqual(result["residual"], 2 * ETH)
         self.assertEqual(result["direct"], result["residual"])
         self.assertEqual((result["passed_on"], result["sent_to"]), (0, {}))
@@ -155,6 +163,14 @@ class PositionStatsTest(unittest.TestCase):
         self.assertEqual(rest, {"count": 2, "zero": 1})
         self.assertEqual((in_fee_order, pairs), (2, 4))  # 5>=0 and 3>=0
         self.assertEqual(dict(senders), {"s": 1, "b": 1})
+
+
+class ShareTest(unittest.TestCase):
+    def test_small_positive_share_is_distinct_from_zero(self):
+        self.assertEqual(share(1, 10_000), "<0.1%")
+        self.assertEqual(share(0, 10_000), "0.0%")
+        self.assertEqual(share(10, 10_000), "0.1%")
+        self.assertEqual(share(0, 0), "n/a")
 
 
 class PrintableTest(unittest.TestCase):
