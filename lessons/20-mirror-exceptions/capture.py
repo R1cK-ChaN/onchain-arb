@@ -80,32 +80,52 @@ def fetch(url, payload, now_ns):
         time.sleep(delay)
 
 
+def listed_markets(page_size):
+    offset = 0
+    while True:
+        query = urlencode({
+            "active": "true", "closed": "false", "order": "volume24hr",
+            "ascending": "false", "limit": page_size, "offset": offset,
+        })
+        listed, meta = fetch(f"{GAMMA}/markets?{query}", None, lambda: 0)
+        if not isinstance(listed, list):
+            raise RuntimeError(f"Market selection failed: {meta.get('error', 'expected a list')}")
+        yield from listed
+        if not listed or len(listed) < page_size:
+            return
+        offset += len(listed)
+
+
 def pick_markets(count):
-    query = urlencode({
-        "active": "true", "closed": "false", "order": "volume24hr",
-        "ascending": "false", "limit": count * 3,
-    })
-    listed, meta = fetch(f"{GAMMA}/markets?{query}", None, lambda: 0)
-    if not isinstance(listed, list):
-        raise RuntimeError(f"Market selection failed: {meta.get('error', 'expected a list')}")
-    markets = []
-    for market in listed:
+    markets = {}
+    for market in listed_markets(min(count * 3, 100)):
         if not (market.get("enableOrderBook") and market.get("acceptingOrders")):
+            continue
+        condition = market.get("conditionId")
+        if not condition or condition in markets:
             continue
         version = market.get("version")
         if version == "v2":
-            ids = market.get("positionIds") or []
+            ids = market.get("positionIds")
         elif version == "v1":
-            ids = json.loads(market.get("clobTokenIds") or "[]")
+            try:
+                ids = json.loads(market.get("clobTokenIds"))
+            except (TypeError, ValueError):
+                continue
         else:
             continue
-        if isinstance(ids, list) and len(ids) == 2 and None not in ids:
-            markets.append({
-                "question": market["question"], "condition": market["conditionId"],
-                "yes": str(ids[0]), "no": str(ids[1]),
-            })
+        if not isinstance(ids, list) or len(ids) != 2:
+            continue
+        if any(type(token) not in (str, int) or not str(token).strip() for token in ids):
+            continue
+        yes, no = map(str, ids)
+        if yes == no:
+            continue
+        markets[condition] = {
+            "question": market["question"], "condition": condition, "yes": yes, "no": no,
+        }
         if len(markets) == count:
-            return markets
+            return list(markets.values())
     raise RuntimeError(f"Only {len(markets)} of {count} requested binary markets were listed")
 
 
@@ -125,7 +145,9 @@ def read_books(tokens, batch, now_ns):
     for book in rows:
         if not isinstance(book, dict) or book.get("asset_id") not in tokens:
             return {}, {**meta, "error": "Unexpected book or asset_id"}
-        if not (book.get("hash") and str(book.get("timestamp")).isdigit()
+        state_hash = book.get("hash")
+        if not (isinstance(state_hash, str) and state_hash.strip()
+                and str(book.get("timestamp")).isdigit()
                 and all(isinstance(book.get(side), list) for side in ("bids", "asks"))):
             return {}, {**meta, "error": "Missing book depth or state"}
         if book["asset_id"] in books:

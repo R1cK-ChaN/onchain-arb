@@ -28,16 +28,20 @@ trigger books when available and reports a range for any unknown subset count.
 
 ## What it does
 
-The script picks the first 50 eligible binary markets in Gamma's descending
-24-hour volume ranking. Each must accept orders and have two outcome IDs
-in the field for its listed version (PF-14). The cohort stays fixed for the
-whole run. YES and NO mean the first and second outcomes, including markets
-where the outcomes have team names.
+The script reads Gamma's listing in descending order of 24-hour volume.
+It follows pages until it has 50 eligible binary markets with distinct
+condition IDs. Each must accept orders and have two valid outcome IDs in
+the field for its listed version (PF-14). The recorder skips rows whose
+IDs cannot be read or are identical after conversion to strings. The
+cohort stays fixed for the whole run. YES and NO mean the first and second
+outcomes, including markets where the outcomes have team names.
 
 One batch request reads all 100 outcome books. For each returned pair, the
 script compares the mirrored sizes at every price (PF-15). It keeps prices and
 sizes as integers in millionths. A missing price has zero size. It records
-each outcome's timestamp and hash (PF-14). Every complete pair is screened.
+each outcome's timestamp and hash (PF-14). If any book's hash is missing,
+blank or not a string, the recorder discards that response. It compares
+only pairs with both books present.
 The lesson 7 subset requires equal timestamps. Both books must have bids,
 or both must have asks. A pair with three sides can qualify. A YES bid and
 its mirrored NO ask alone cannot supply either sum.
@@ -145,6 +149,13 @@ available to recompute its subset under the current rule.
 [09:12 window](https://github.com/R1cK-ChaN/onchain-arb/blob/052e46455cc5c8d7a871cb2dce274b1eb1295a17/lessons/20-mirror-exceptions/README.md#observed-on-november-30-2026) · [10:04 window](https://github.com/R1cK-ChaN/onchain-arb/blob/976120cbb13665f4cfbe75ff24ad35dd6abc7808/lessons/20-mirror-exceptions/README.md#observed-on-november-30-2026)
 
 ## What this lesson cannot tell
+
+In the November 30 window from 11:54 to 11:59 UTC, the report counted
+3,800 requested pairs over 76 scans, counting each condition ID once per
+scan. The first listing page therefore supplied 50 distinct conditions.
+The original listing and `review-window.jsonl` were unavailable for this
+check. The published totals cannot show whether a market used the same
+position ID for both outcomes or whether a book carried a blank hash.
 
 Polling can miss a change between requests. The first sighting can come after
 the discrepancy began, and follow-ups can end before it clears. Each hash

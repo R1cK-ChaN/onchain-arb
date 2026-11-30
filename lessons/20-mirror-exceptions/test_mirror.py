@@ -9,6 +9,7 @@ import urllib.error
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 import capture
 import mirror
@@ -17,6 +18,14 @@ from evidence import classify, compare
 
 def level(price, size):
     return {"price": price, "size": size}
+
+
+def listing(condition, **fields):
+    return {
+        "conditionId": condition, "question": "Market?", "version": "v2",
+        "enableOrderBook": True, "acceptingOrders": True,
+        "positionIds": [f"{condition}-yes", f"{condition}-no"], **fields,
+    }
 
 
 def books(market, yes_ts, no_ts, shown="9"):
@@ -400,6 +409,63 @@ class ReplayTest(unittest.TestCase):
 
 
 class CaptureTest(unittest.TestCase):
+    def test_one_position_cannot_supply_both_books(self):
+        rows = [listing("C1", positionIds=[23, "23"]), listing("C1", positionIds=[23, 24])]
+        book = {"asset_id": "23", "timestamp": "10", "hash": "state-23",
+                "bids": [level("0.20", "100")], "asks": [level("0.30", "100")]}
+        with patch.object(capture, "fetch", return_value=(rows, {})):
+            market, = capture.pick_markets(1)
+        sample = capture.pair_sample(market, {"23": book}, {})
+        self.assertIsNone(sample["differences"])
+        self.assertEqual((market["yes"], market["no"]), ("23", "24"))
+
+    def test_repeated_condition_counts_once(self):
+        rows = [listing("C1"), listing("C1", question="Duplicate?"), listing("C2")]
+        with patch.object(capture, "fetch", return_value=(rows, {})):
+            markets = capture.pick_markets(2)
+        self.assertEqual([m["condition"] for m in markets], ["C1", "C2"])
+        self.assertEqual(markets[0]["question"], "Market?")
+
+    def test_page_after_ineligible_rows(self):
+        first = [listing("C1", acceptingOrders=False) for _ in range(3)]
+        pages = [(first, {}), ([listing("C2")], {})]
+        with patch.object(capture, "fetch", side_effect=pages) as fetch:
+            market, = capture.pick_markets(1)
+        self.assertEqual(market["condition"], "C2")
+        queries = [parse_qs(urlsplit(call.args[0]).query) for call in fetch.call_args_list]
+        self.assertEqual([query["offset"] for query in queries], [["0"], ["3"]])
+        self.assertEqual(queries[1], {**queries[0], "offset": ["3"]})
+
+    def test_malformed_v1_ids_do_not_hide_a_valid_row(self):
+        rows = [listing("C1", version="v1", clobTokenIds="broken"), listing("C1")]
+        with patch.object(capture, "fetch", return_value=(rows, {})):
+            market, = capture.pick_markets(1)
+        self.assertEqual((market["yes"], market["no"]), ("C1-yes", "C1-no"))
+
+    def test_short_last_page_reports_unique_market_count(self):
+        with patch.object(capture, "fetch", side_effect=[([listing("C1")] * 2, {})]):
+            with self.assertRaisesRegex(RuntimeError, "Only 1 of 2"):
+                capture.pick_markets(2)
+
+    def test_unidentified_books_cannot_trigger_followup(self):
+        market = {"yes": "m-yes", "no": "m-no"}
+        pair = books("m", 10, 10)
+        for state_hash in (" ", 123):
+            rows = [dict(book, hash=state_hash) for book in pair.values()]
+            for batch in (True, False):
+                reply = rows if batch else rows[0]
+                with self.subTest(state_hash=state_hash, batch=batch):
+                    tokens = ["m-yes", "m-no"] if batch else ["m-yes"]
+                    with patch.object(capture, "fetch", return_value=(reply, {})):
+                        result, meta = capture.read_books(tokens, batch, lambda: 0)
+                    self.assertEqual(result, {})
+                    self.assertIn("error", meta)
+                    self.assertIsNone(capture.pair_sample(market, result, meta)["differences"])
+
+        with patch.object(capture, "fetch", return_value=(list(pair.values()), {})):
+            result, meta = capture.read_books(["m-yes", "m-no"], True, lambda: 0)
+        self.assertEqual(capture.pair_sample(market, result, meta)["differences"], [BAD_LEVEL])
+
     def test_market_selection_uses_only_the_supported_versions_and_ids(self):
         common = {
             "enableOrderBook": True, "acceptingOrders": True, "question": "Market?",
@@ -410,6 +476,8 @@ class CaptureTest(unittest.TestCase):
             dict(common, version="v3"),
             common,
             dict(common, version="v2", positionIds=[None, "23"]),
+            dict(common, version="v2", positionIds=[" ", "23"]),
+            dict(common, version="v2", positionIds=[True, "23"]),
             dict(common, version="v1", clobTokenIds='["11",null]'),
         ):
             with self.subTest(invalid=invalid), patch.object(
