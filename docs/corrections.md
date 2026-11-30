@@ -15,7 +15,8 @@ The second independent audit checked the Chinese text against the English, compa
 The recurring problems were in what the text or figure said a measurement represented and in what the tests actually covered.
 In lesson 4 the translation described an older gas measurement as a rerun. In lesson 3 the figure needed to distinguish a loss quoted by the pools from the balance change after a revert. In lesson 13 the rounding test passed even if the wrong rounding rule was used.
 There were also incorrect counts on the same data and results measured again on different samples.
-Lesson 19's second audit replayed its 500-block recording and measured a shorter window. Lessons 30 through 35 also received their first independent audits.
+Lesson 19's second audit replayed its 500-block recording and measured a shorter window.
+Lessons 30 through 35 have now had two independent audits each. The second corrected how many Base matches fell in the second half of a block, found more liquidations inside swap callbacks, and established which Polymarket recording could still reproduce its fills.
 
 The third audit compared code copied between lessons. A repair in one lesson had often left the same defect in another. The most common cases were in the public-data readers. Copies of the RPC reader could accept a reply for a different request or retry too early when an HTTP 429 specified a retry date. Some Multicall3 readers also missed malformed replies or selected state by height alone. Among the Polymarket readers, the recurring problems were duplicate outcome IDs, missing book hashes and quotes with zero size. Other repairs checked receipt totals against block headers or whether a reference candle had closed. Most repairs changed no published number. Some saved inputs reproduced the result. Where only a summary survived, the dated entry says which checks were still possible.
 
@@ -1363,6 +1364,15 @@ The earlier Base minute was never rescanned, so the change in counts cannot be a
 The Ethereum comparison uses archived rows from a window that was never rescanned with the corrected receipt check.
 [Repair 4b6ecba](https://github.com/R1cK-ChaN/onchain-arb/commit/4b6ecbac0d82cd0d52944697fe03fbdeb2321d54)
 
+### Second audit · 2026-11-30
+
+Rereading every receipt in the same Base blocks, 64,255,484–64,255,783, reproduced 12 matches among 193 candidates. The earlier report put seven matches in the second half of their block. Six had more transactions before them than after them, and five had fewer. The match at position 34 of 67 in block 64,255,543 had 33 on each side.
+
+An unverified pool was the first reason for rejecting 105 candidates. Checking every recognized non-V4 swap emitter found an unverified emitter in 122 candidates, including 16 first rejected for an unresolved V4 route and one for an unsupported swap. In three of the 46 unresolved V4 receipts, the only log with a V4 signature came from an address other than the official manager.
+
+The backward receipt check now verifies each receipt's identity and checks its bloom against the presence of logs. The fee calculation selects the operator fee rule by block time and checks whether each ordinary receipt has the `daFootprintGasScalar` field when the schedule calls for it. The eight WETH loops still spent 53.42% of their combined gain on fees. Base and the archived Ethereum scan used different rules for the direction of a V2 trade between two loops. Neither found a losing opening loop, so this difference affected neither count.
+[Repair 68a6057](https://github.com/R1cK-ChaN/onchain-arb/commit/68a6057a5e4ad98930c291ec1107ecc0197ec4ac)
+
 ### Third audit · 2026-11-30
 
 The published Base tables contain only matches. Checking for a missing final log requires the bulk and individual receipts.
@@ -1381,6 +1391,13 @@ On November 30, 05:00–11:00 UTC, the smallest modeled loss after gas for 0.1 W
 The audit used a different hour, 11:15–12:15 UTC, with 31 targets. Its smallest loss was 0.141610 USDC.
 Both probes matched the stored price in all 93 pool states in that hour. The six-hour sample was later restored.
 [Repair 22abc36](https://github.com/R1cK-ChaN/onchain-arb/commit/22abc36c10570e88f87be83eba5219fd7a718bc3)
+
+### Second audit · 2026-11-30
+
+The audit replayed the restored November 30 window, 05:00–11:00 UTC, from cached quotes. All 219 pool states at the 73 targets had liquidity at the starting tick. Both directional probes returned the stored price in every state. The repair lets a probe starting at an empty tick continue to the first liquid range. No pair covered both swap fees at any target. At 0.1 WETH per leg the smallest loss after modeled gas was still 0.128951 USDC.
+
+The largest timestamp difference was one second between blocks selected for the same target. A table beside the figure now gives the marginal returns for every target. Reruns reuse the finalized head saved for each chain and end time. The reader validates each Multicall3 batch before caching it and fetches a fresh reply online if a cached one fails validation.
+[Repair f3ca1d7](https://github.com/R1cK-ChaN/onchain-arb/commit/f3ca1d7abbb9ada3e8baaa631be4959809b9b722)
 
 ### Third audit · 2026-11-30
 
@@ -1405,10 +1422,25 @@ Replay rejects a book older than an update already seen for that market.
 
 On November 30, the 11:32–12:02 UTC recording had 26 inferred fills.
 Replay reproduced its three-minute mean of −0.16400¢ per share. A different recording at 12:37–13:07 UTC gave 16 fills, 15 with later midpoints.
-Mean value per share at 30, 60 and 180 seconds changed from −0.11154¢, −0.07800¢ and −0.16400¢ to −0.16000¢, −0.23000¢ and −0.44000¢.
-The book requests in the new recording needed no retries and no update time went backwards.
+Mean value per share for the 30-, 60- and 180-second targets changed from −0.11154¢, −0.07800¢ and −0.16400¢ to −0.16000¢, −0.23000¢ and −0.44000¢.
+The second audit returned to the earlier recording. The later figures are retained here as reported because that recording was unavailable.
+The first audit reported no retries or backwards book times in that later window.
 The earlier recording lacked its full market listing and the minimum size for each poll.
 [Repair c3f298b](https://github.com/R1cK-ChaN/onchain-arb/commit/c3f298ba1703d28b3d3af811717536cee79ea71c)
+
+### Second audit · 2026-11-30
+
+The later November 30 report counted 485 YES trade messages in the file. Its recording and Gamma candidate list were missing, so the audit could not check how many messages fell inside the window, how markets were selected, or which fills and marks produced its means. The lesson now reports the earlier recording. Both samples covered 36 markets in 61 polls.
+
+| November 30 window (UTC) | Inferred fills | Fills marked at the 30 / 60 / 180 s targets | Mean value per YES share at those targets |
+|---|---:|---|---|
+| 12:37:05.219–13:07:05.463 (previous report) | 16 | 15 / 15 / 15 | −0.16000¢ / −0.23000¢ / −0.44000¢ |
+| 11:32:46.143–12:02:46.516 (replayed) | 26 | 26 / 25 / 25 | −0.11154¢ / −0.07800¢ / −0.16400¢ |
+
+All 211 messages in the replayed file fell inside the window on both clocks. Local receipt times were 205–664 ms later than venue timestamps, including an unknown offset between the clocks. For the 180 s target, books arrived 181.460–209.424 s after the trade timestamp. Moving only the trade timestamps 266 ms earlier reduced inferred fills from 26 to 25. The positive mean for bid–ask widths over 1¢ came from one fill in this window.
+
+One-sided, locked and crossed books now advance the latest known update time for their market even though they cannot supply orders or marks. Replaying the earlier file before and after this fix gave identical per-fill reports. The stream tests use a handmade frame. The disconnect test ends before the first saved poll.
+[Repair dbb8bc6](https://github.com/R1cK-ChaN/onchain-arb/commit/dbb8bc6450abdc2d669c173ac73ae53933633852)
 
 ### Third audit · 2026-11-30
 
@@ -1440,6 +1472,13 @@ After charging full transaction costs, 62 of the 96 individual remainders were n
 The repaired scan excluded a candidate that ran across a closure and reopening. It found no extra fee-update transaction to charge in this window. Every measurable remainder matched the saved report. Together the individual and paired remainders came to −1.736735077487788128 WETH.
 [Repair eadd536](https://github.com/R1cK-ChaN/onchain-arb/commit/eadd5367480c005ffbbca2bcd1e407e14f471bff)
 
+### Second audit · 2026-11-30
+
+The offline replay covered the same Ethereum blocks, 20,000,000–20,002,047. The scanner checked the pool logs against a receipt for every transaction in all 97 candidate blocks, so a missing swap in a candidate block could be detected. All 102 positions closed in a single burn. None had a separate fee-update transaction. The receipts and every measurable remainder matched the saved report.
+
+For a single deposit withdrawn in parts, the scanner uses the remaining liquidity to measure the deposit's share of later swaps. Removing the deposit would leave the partial burn unfunded, so those swaps have only an observed share. To attribute collected fees, the scanner needs evidence that nothing was owed at opening. Collections must cover the principal credited by all burns in both tokens before any excess counts as fees.
+[Repair 0b9ad9d](https://github.com/R1cK-ChaN/onchain-arb/commit/0b9ad9dc142de1c835e20e03df048344b2c80352)
+
 ## [Lesson 34 · Liquidation bonuses and payments to fee recipients](../lessons/34-liquidations/README.md)
 
 ### First audit · 2026-11-30
@@ -1461,6 +1500,15 @@ Tips and direct ETH payments came to $27,462.16, or 65.95% of the $41,640.23 mar
 The window was selected for liquidation activity. It cannot establish a typical payment share.
 [Repair 308dabc](https://github.com/R1cK-ChaN/onchain-arb/commit/308dabcd1eea460231cf4853c769f76322d00efb)
 
+### Second audit · 2026-11-30
+
+In the same blocks, 20460000–20460199, 36 transactions had no explicit flash-loan event. The Uniswap V3 callback selector found a Core liquidation inside a swap callback in 27 of them. Adding the PancakeSwap V3 selector raised the count to at least 29. Of those, 26 matched only Uniswap V3, 2 only PancakeSwap V3 and 1 both. The two additional transactions were at index 61 in block 20460189 and index 4 in block 20460190.
+
+All 46 receipts contained a log matching a `Swap` event. Any contract can emit that log, so confirming a swap takes evidence such as a pool call in the trace. At block 20460155 the USDC transfer after the Morpho repayment identified the destination. Its owner is unknown.
+
+The scanner now matches the transaction hash to the receipt and block slot, and checks the receipt's liquidation logs against the event scan. A null `stateDiff` leaves the balance check open while preserving traced payments and callback status. All 46 balance checks in this window agreed with the traces. Tips and direct payments still totaled $27,462.16, or 65.95% of the oracle-marked bonus.
+[Repair dd3f36c](https://github.com/R1cK-ChaN/onchain-arb/commit/dd3f36cb4a7b34e655e3a884e11db9069ce05101)
+
 ## [Lesson 35 · How fast does a gap close?](../lessons/35-how-fast-a-gap-closes/README.md)
 
 ### First audit · 2026-11-30
@@ -1472,6 +1520,13 @@ For blocks 16,805,000–16,805,499 the replay reproduced ten gaps, six visible a
 Four gaps closed in their opening block. In the next 500 blocks, 16,805,500–16,805,999, eight gaps opened and five closed in the opening block.
 Only three were visible at a block end. All eight closing transactions traded on just one watched pool of their pair, leaving the sender's profit unknown.
 [Repair e136fcd](https://github.com/R1cK-ChaN/onchain-arb/commit/e136fcd14eac38f9c260afb88798086070c8795b)
+
+### Second audit · 2026-11-30
+
+For the same Ethereum blocks, 16,805,500–16,805,999, the lesson corrected the finalized height that MEV Blocker reported at log collection from 26,528,272 to 26,528,720. The replay reused 569 `Sync` and 561 `Swap` logs already checked against dRPC. It fetched the eight closing receipts again from both providers. All 66 log records agreed, including the flags that mark a log as removed. Five of the eight gaps still closed in the block where they opened.
+
+A receipt is now rejected if either provider marks any log as removed. A run with a checked cache and matching boundary hashes can reuse the evidence without contacting dRPC. An empty cache triggers the full comparison. For a gap already open in the parent block, the opening position, reserves, input and gain are recorded as `null`. In the preceding window, the two swaps in transaction 115 of block 16,805,340 balanced in USDT and left the reported gross gain of 0.577908719408422105 WETH.
+[Repair 2ac056f](https://github.com/R1cK-ChaN/onchain-arb/commit/2ac056f0535209b4347a8d36f481c9cc24b57d0e)
 
 ## [Protocol facts](protocol-facts.md)
 
