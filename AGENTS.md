@@ -60,7 +60,7 @@ Several people or agents may work at once, each on its own branch.
   branch is merged.
 - **Protocol fact ids are handed out, not taken.** A task is given a range of
   ids and uses only those. Entries for Ethereum mainnet go directly above the
-  `## Polymarket` heading; entries for another chain or venue go in that
+  first venue heading (`## Binance`), in ascending id order; entries for another chain or venue go in that
   venue's section at the end of the file.
 - **Lesson numbers are handed out the same way.**
 - **Be gentle with the public endpoints.** They are shared and rate limited.
