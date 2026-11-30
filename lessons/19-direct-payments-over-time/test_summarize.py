@@ -9,13 +9,17 @@ import unittest
 from fractions import Fraction
 from pathlib import Path
 
+from record import resume
 from summarize import bootstrap, eth, local_candidate, read_rows, statistics
 
 
 def measured(number, label, address, burned, priority, direct):
     return dict(number=number, hash=hex(number), parent_hash=hex(number - 1),
                 timestamp=1000 + 12 * number, status="ok", label=label,
-                recipient=address, burned=burned, priority=priority, direct=direct)
+                extra_data="0x" + label.encode().hex(), transactions=2,
+                recipient=address, burned=burned, blob_burned=0, priority=priority,
+                balance_before=0, balance_after=priority + direct, withdrawn=0,
+                recipient_spent=0, direct=direct)
 
 
 def recording():
@@ -55,7 +59,7 @@ class SummaryTest(unittest.TestCase):
     def test_negative_remainders_remain_signed_and_amounts_keep_single_wei(self):
         big = 10**22
         rows = [measured(111, "Builder", "B", big + 3, 10, -1)]
-        result = statistics(rows, draws=20, seed=3)
+        result = statistics(read_rows(io.StringIO(lines(rows))), draws=20, seed=3)
         self.assertEqual(result["burned"], big + 3)
         self.assertEqual(eth(result["burned"]), "10000.000000000000000003")
         self.assertEqual(result["share"], Fraction(-1, 9))
@@ -69,6 +73,55 @@ class SummaryTest(unittest.TestCase):
                 read_rows(io.StringIO(lines(rows)))
         with self.assertRaisesRegex(ValueError, "line 2"):
             read_rows(io.StringIO(lines([first]) + '{"number":'))
+
+    def test_resume_and_report_reject_inconsistent_or_incomplete_amounts(self):
+        wei = 10**18
+        row = measured(100, "Builder", "A", 210_000, 0, wei + 2 * wei)
+        no_balance = row.copy()
+        del no_balance["balance_before"]
+        cases = [
+            (dict(row, direct=4 * wei), "direct"),
+            (no_balance, "balance_before"),
+            (dict(row, withdrawn=False), "withdrawn"),
+            (dict(row, recipient_spent=-1), "recipient_spent"),
+            (dict(row, blob_burned=row["burned"] + 1), "blob_burned"),
+        ]
+        for invalid, reason in cases:
+            data = lines([invalid]).encode()
+            for reader in (resume, read_rows):
+                with self.subTest(reader=reader.__name__, reason=reason):
+                    with self.assertRaisesRegex(ValueError, f"line 1: .*{reason}"):
+                        reader(io.BytesIO(data))
+
+    def test_legacy_cli_reports_execution_burn_only_and_resume_refuses_it(self):
+        rows = recording()
+        for row in rows:
+            row.pop("blob_burned", None)
+        data = lines(rows)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "legacy.jsonl"
+            path.write_text(data, encoding="utf-8")
+            output = subprocess.check_output(
+                [sys.executable, str(Path(__file__).with_name("summarize.py")),
+                 str(path), "--draws", "64"], text=True,
+            )
+        self.assertIn("Burn includes execution fees only", output)
+        total = next(line.split("\t") for line in output.splitlines() if line.startswith("All measured"))
+        self.assertEqual(total[5], "71.54%")
+        with self.assertRaisesRegex(ValueError, "line 1: .*new file"):
+            resume(io.BytesIO(data.encode()))
+        rows[1]["direct"] += 1
+        with self.assertRaisesRegex(ValueError, "line 2: .*direct"):
+            read_rows(io.StringIO(lines(rows)))
+
+    def test_rejects_mixed_burn_definitions_across_missing_height(self):
+        for legacy_index in (0, 2):
+            rows = recording()[1:4]
+            del rows[legacy_index]["blob_burned"]
+            with self.subTest(legacy_index=legacy_index), self.assertRaisesRegex(
+                ValueError, "line 3: .*mixed burn definitions"
+            ):
+                read_rows(io.StringIO(lines(rows)))
 
     def test_candidate_signatures_do_not_need_fee_data(self):
         for name in ("Nethermind", "besu/v24.1.1", "Geth-1.3.0", "Nethermind 1.0",
@@ -88,12 +141,14 @@ class SummaryTest(unittest.TestCase):
             )
         self.assertIn("100..105 inclusive: 6 heights, 5 measured, 1 missing", output)
         self.assertIn("Missing 102: balance unavailable", output)
+        self.assertIn("Burn includes execution and blob fees", output)
         groups = {line.split("\t")[0]: line.split("\t") for line in output.splitlines() if "\t" in line}
         self.assertEqual(groups['"A"'][1:2], ["2"])
         self.assertEqual(groups['"A"'][5], "90.00%")
         self.assertEqual(groups['"Builder"'][5], "83.64%")  # 92 / 110
-        self.assertIn("Top 1: 96.77% of positive direct payments", output)
-        self.assertIn("Blocks needed for half of positive direct payments: 1 of 5", output)
+        self.assertIn("Largest positive block remainder: 0.00000000000000009 ETH at block 101", output)
+        self.assertIn("Top 1: 96.77% of positive block remainders", output)
+        self.assertIn("Blocks needed for half of positive block remainders: 1 of 5", output)
         self.assertIn("Zero remainder: 1 of 2 matching measured blocks", output)
         self.assertIn("Nonzero candidate at 104: 1 wei", output)
 

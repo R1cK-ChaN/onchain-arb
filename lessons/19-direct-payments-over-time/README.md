@@ -1,9 +1,9 @@
 # Lesson 19: direct payments over time
 
-How much of a block producer's income is invisible in receipts? Lesson 5
-found 38.0% in one short window and 70.7% in another. This lesson keeps the
-balance evidence as new blocks arrive. It asks how much the answer changes
-when each block gets one vote, or when each wei gets one vote.
+How much of a fee recipient's measured income do priority fees leave
+unexplained? This lesson records the net balance remainder as new blocks
+arrive. It compares the median of the individual block shares with the
+remainder's share of total measured income across the window.
 
 ## Run it
 
@@ -28,6 +28,10 @@ on a gap, a malformed complete row, or a conflicting block hash. A fork
 conflict needs a separate recording of the replacement chain. A height that
 still fails measurement after retry gets its own `missing` row with the RPC
 or data error. That row stays in the recording and appears in the report.
+Both scripts check each measured row against its saved balances and fees.
+Older recordings lack `blob_burned`. The summarizer can still read them and
+labels their burn as execution-only. It rejects files that mix the two burn
+definitions. Use a new `--file` to record combined execution and blob burn.
 
 ## What it does
 
@@ -42,32 +46,36 @@ hash (PF-22). If they match, it reuses the balance. It batches the other
 reads with JSON-RPC, backs off on rate limits, and retries a failed pair one
 height at a time.
 
-For each block it saves the execution base fee burned, the priority fees and
-the following remainder, all in integer wei:
+For each block it saves the total execution and blob base fees burned, the
+blob part of that total, the priority fees and the following remainder, all
+in integer wei.
 
 ```text
-direct = balance_after - balance_before - priority - withdrawals + recipient_spent
+direct = balance_after - balance_before - priority - withdrawn + recipient_spent
 ```
 
-The terms follow lesson 5 (PF-6 and PF-10). For transactions signed by the
-recipient, the script counts fees actually paid, including blob fees. It
-adds outgoing value only on a successful transfer to a different address.
-The reported burn covers execution gas, as in lesson 5. The row retains
-the balances, deductions, block hashes, raw extraData and its printable text.
+As in lesson 5, every sender's blob fee counts toward block burn (PF-6).
+`withdrawn` is the ETH credited to this recipient by withdrawals (PF-10).
+For transactions signed by the recipient, `recipient_spent` counts fees
+actually paid, including blob fees. It adds the top-level value only on
+success and only when it goes to a different address (PF-123). The row
+retains the balances, deductions, block hashes, raw extraData and its
+printable text.
 [Lesson 5](../05-paying-for-position/) · [Protocol facts](../../docs/protocol-facts.md)
 
 The report uses two denominators. For the three-way split it uses burn plus
-priority plus direct. For the fee recipient's direct share it uses priority
-plus direct. The quartiles give equal weight to each block with positive
-recipient income. The whole-window share divides the sum of direct payments
-by the sum of recipient income. The script repeats both calculations for
+priority plus the remainder. Measured recipient income is priority plus
+the remainder. The quartiles give equal weight to each block with positive
+measured income. The whole-window share divides the sum of the remainders
+by the sum of measured income. The script repeats both calculations for
 each distinct extraData text and for each fee-recipient address.
 
 The 95% bootstrap interval uses 2,000 draws, with seed 19. Each draw samples
 as many whole blocks as the group contains, with replacement, then recomputes
 the ratio of sums. The endpoints are its 2.5th and 97.5th percentiles. A
 single-block group has no interval. Missing blocks have no amounts. Negative
-remainders stay in the totals, and concentration ranks positive payments.
+remainders stay in the totals. The concentration calculation ranks blocks
+with positive remainders and uses the sum of those remainders as its denominator.
 
 For the zero-remainder check, the default rule selects local-build candidates
 from the label before examining payments. It matches `Nethermind`, a
@@ -78,69 +86,77 @@ adds an exact label. The client settings were checked on 2026-11-30.
 [Nethermind configuration](https://docs.nethermind.io/fundamentals/configuration/#blocksextradata)
 · [Geth options](https://geth.ethereum.org/docs/fundamentals/command-line-options)
 
-## Observed on blocks 26527006–26527505
+## Observed on blocks 26527522–26527569
 
-All 500 consecutive blocks were measured, covering 127,401 transactions.
-Their timestamps ran from 08:50:35 to 10:30:35 UTC on 2026-11-30. The
-recorder started with recent blocks still available at the endpoint and then
-followed the head. It resumed the same file after an interruption. Its JSONL
-SHA-256 is `a7a11580f15db506c00c2ec7c304646c73a3c43a1b5fd64792d277638748b3c8`.
+The recorder measured all 48 consecutive blocks, covering 13,025 transactions.
+Their timestamps ran from 10:33:59 to 10:43:23 UTC on 2026-11-30. The run
+used `--start-block 26527522 --blocks 48` and saved the rows in
+`data/repair-26527522-26527569.jsonl` under this lesson. The JSONL
+SHA-256 is `2afe9c4e07b4f78af15f22bdb9eb71b38c9771172ecde68830aec315dadcc202`.
+All percentages below use the unrounded wei amounts.
 
-| Payment across the 500 blocks | ETH | Share of the three amounts |
+| Across the 48 blocks | ETH | Share of the three amounts |
 |---|---:|---:|
-| Execution base fee burned | 3.0193 | 21.66% |
-| Priority fees | 7.8199 | 56.11% |
-| Direct payments | 3.0979 | 22.23% |
+| Execution and blob base fees burned | 0.300394462451743376 | 36.16% |
+| Priority fees | 0.387351628914912367 | 46.62% |
+| Net balance remainder | 0.143101192225628881 | 17.22% |
 
-Direct payments supplied **28.37% of fee-recipient income** in this window.
-The 95% bootstrap interval was 17.40%–45.98%. The per-block median was
-12.63%, with the middle half of blocks between 2.31% and 35.79%. All 500
-blocks had positive recipient income.
+In 43 of these 48 blocks, blob fees contributed to the burn. Together they
+accounted for 398,669,256,982,528 wei of the burn shown above. The net
+remainder was **26.98%** of measured recipient income across the window.
+The 95% bootstrap interval was 15.46%–37.91%. All 48 blocks had positive
+measured income. Their median share was **5.19%**, with the middle half
+between 0.39% and 25.47%.
 
-![Across blocks 26527006–26527505, direct payments supplied 28.37% of total fee-recipient income. The median per-block share was 12.63%.](figures/direct-share.svg)
+![Across blocks 26527522–26527569, the net remainder was 26.98% of measured recipient income. The median per-block share was 5.19%.](figures/direct-share.svg)
 
 The four most frequent labels in the same window were as follows. The last
 three columns use fee-recipient income as the denominator.
 
-| extraData text | Blocks | Burned ETH | Priority ETH | Direct ETH | Direct share | Per-block median | 95% interval |
+| extraData text | Blocks | Burned ETH | Priority ETH | Remainder ETH | Remainder share | Per-block median | 95% interval |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Titan (titanbuilder.xyz) | 248 | 1.5798 | 2.2775 | 2.6650 | 53.92% | 28.21% | 46.79%–59.86% |
-| ✨ Quasar (quasar.win) ✨ | 81 | 0.5963 | 0.6284 | 0.0523 | 7.68% | 2.00% | 3.72%–12.63% |
-| BuilderNet | 58 | 0.4658 | 0.5093 | 0.1565 | 23.51% | 9.64% | 15.02%–31.04% |
-| Builder+ www.btcs.com/builder | 30 | 0.1247 | 0.2417 | 0.0625 | 20.54% | 3.61% | 8.84%–31.17% |
+| Titan (titanbuilder.xyz) | 14 | 0.089691 | 0.122651 | 0.123450 | 50.16% | 36.08% | 34.34%–61.77% |
+| ✨ Quasar (quasar.win) ✨ | 10 | 0.072707 | 0.080662 | 0.002998 | 3.58% | 2.11% | 1.51%–6.63% |
+| BuilderNet | 9 | 0.075670 | 0.074818 | 0.011758 | 13.58% | 12.38% | 7.09%–20.79% |
+| Builder+ www.btcs.com/builder | 5 | 0.024934 | 0.057541 | 0.000466 | 0.80% | 0.37% | 0.15%–1.36% |
 
-Grouping by address gave exactly the same first three rows. Titan used
-`0x4838b106fce9647bdf1e7877bf73ce8b0bad5f97`, Quasar used
-`0x396343362be2a4da1ce0c1c210945346fb82aa49`, and BuilderNet used
-`0xdadb0d80178819f2319190d340ce9a924f783711`. The Builder+ label covered
-three recipients with different results in these 500 blocks.
+Grouping by address gave the same first three rows. Each of those labels
+appeared with one recipient throughout the window. The five blocks labelled
+Builder+ had three different recipients.
 
-| Fee recipient with the Builder+ label | Blocks | Direct share of income |
+| Fee recipient with the Builder+ label | Blocks | Remainder share of income |
 |---|---:|---:|
-| `0x7122182f93c5a15f8a578874fc326ffaf26a7dde` | 11 | 30.44% |
-| `0x15566c4f33a9c279f9d3e1a5bb7589fc5a7158b1` | 11 | 8.33% |
-| `0x6adb3bab5730852eb53987ea89d8e8f16393c200` | 8 | 15.33% |
+| `0x15566c4f33a9c279f9d3e1a5bb7589fc5a7158b1` | 2 | 0.27% |
+| `0x6adb3bab5730852eb53987ea89d8e8f16393c200` | 2 | 1.27% |
+| `0x7122182f93c5a15f8a578874fc326ffaf26a7dde` | 1 | 0.93% |
 
-The full offline report covers all 27 labels and 41 recipients. Of the 500
-blocks, 433 had a positive remainder and 67 had zero. None had a negative
-remainder. All 43 blocks matching the preselected client signatures had a
-remainder of exactly zero wei, without adding any labels by hand.
+The report covers all 11 labels and 14 recipients in the window. Of the
+48 blocks, 40 had a positive remainder, 8 had zero and 0 had a negative
+remainder. All 5 blocks matching the default client signatures had a
+remainder of exactly zero wei.
 
 ## Reading the result
 
-The largest direct payment in this window was 0.16785 ETH at block
-26527078, or 5.42% of all direct payments. The five largest accounted for
-23.22%, the ten largest for 34.35%, and 24 of the 500 blocks supplied half.
-Large tips move the denominator too. Block 26527185 alone paid 1.9376 ETH
-in priority fees. Omitting just that block would raise the window's direct
-share from 28.37% to 34.50%.
+Block 26527522 had the largest net remainder in the 48-block window,
+0.027444616731872545 ETH. It accounted for 19.18% of the sum of positive
+block remainders. The top five blocks accounted for 64.48%, the top ten for
+79.60%, and four blocks supplied at least half. Priority fees can also move
+the window share. Block 26527548 had the largest priority fees, 0.0278 ETH.
+Removing that block's fees and remainder raises the share from 26.98% to 28.43%.
 
-Lesson 5 measured 38.0% over blocks 26499312–26499401 (90 blocks) and 70.7%
-over blocks 26499359–26499418 (60 blocks). Those windows share 43 blocks.
-The 500-block result was lower than both on the same income denominator.
-In this longer window the most frequent label, Titan, received over half
-its income directly, while Quasar received under a tenth. Both the mix of
-producers and individual large payments matter when comparing short windows.
+In the earlier 500 blocks (26527006–26527505), the window share was 28.37%
+and the median block share was 12.63%. Both windows give a higher share
+when weighted by income. The fee history for the earlier window shows
+0.005219964336603136 ETH in blob fees omitted from its published burn total.
+That omission affects the three-way split. Burn does not enter either
+income share. The earlier balance recording was not replayed.
+
+The repaired lesson 5 reports a 35.6% remainder share for blocks
+26527294–26527309. Its earlier figures of 38.0% (26499312–26499401) and
+70.7% (26499359–26499418) used a calculation that added back every
+recipient-signed transaction's face value and only its execution fees.
+Those two windows have not been replayed with the repaired calculation.
+[Lesson 5](../05-paying-for-position/) · [Earlier calculation](https://github.com/R1cK-ChaN/onchain-arb/blob/fb32353036533ec2749cb27cc3a174e7dd623f3b/lessons/05-paying-for-position/payments.py#L92)
 
 ## What this lesson cannot tell
 
@@ -155,8 +171,8 @@ Labels and addresses describe the observed blocks. They cannot authenticate
 a builder or prove which validator built locally. The bootstrap describes
 variation under independent resampling of these observed blocks. It does not
 capture dependence across nearby blocks or differences between times of day.
-This recording covers one 100-minute period. It did not measure a daily or
-weekly average.
+The first and last timestamps in this recording are 9 minutes 24 seconds
+apart. Daily and weekly averages were not measured.
 
 ## Offline checks
 
@@ -166,5 +182,7 @@ python3 lessons/19-direct-payments-over-time/figures.py
 ```
 
 The tests use made-up blocks, receipts and recordings. They check the wei
-accounting, interrupted appends, missing state, a changed block hash, rate
-limiting, the bootstrap denominator and a candidate with a nonzero remainder.
+accounting, inconsistent or incomplete rows, interrupted appends, missing
+state, a changed block hash, rate limiting, the bootstrap denominator, the
+block ranking and a candidate with a nonzero remainder. A separate test
+regenerates the figure and compares its bytes with the saved SVG.

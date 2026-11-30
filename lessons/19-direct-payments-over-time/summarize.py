@@ -103,19 +103,19 @@ def concentration(blocks):
     positive = sorted((b for b in blocks if b["direct"] > 0),
                       key=lambda b: (-b["direct"], b["number"]))
     if not positive:
-        print("No positive direct payment to rank.")
+        print("No positive block remainder to rank.")
         return
     total = sum(b["direct"] for b in positive)
     largest = positive[0]
-    print(f"Largest positive direct payment: {eth(largest['direct'])} ETH at block {largest['number']}")
+    print(f"Largest positive block remainder: {eth(largest['direct'])} ETH at block {largest['number']}")
     for count in sorted({min(k, len(positive)) for k in (1, 5, 10)}):
         top = sum(b["direct"] for b in positive[:count])
-        print(f"Top {count}: {pct(ratio(top, total))} of positive direct payments")
+        print(f"Top {count}: {pct(ratio(top, total))} of positive block remainders")
     cumulative = 0
     for count, block in enumerate(positive, start=1):
         cumulative += block["direct"]
         if 2 * cumulative >= total:
-            print(f"Blocks needed for half of positive direct payments: {count} of {len(blocks)} measured")
+            print(f"Blocks needed for half of positive block remainders: {count} of {len(blocks)} measured")
             break
 
 
@@ -130,7 +130,9 @@ def report(rows, draws, seed, local_labels):
         print("No measured blocks.")
         return
 
-    print("Amounts in ETH (% of the three amounts). Recipient income = priority + direct.")
+    fees = "execution and blob fees" if "blob_burned" in blocks[0] else "execution fees only"
+    print(f"Amounts in ETH (% of the three amounts). Burn includes {fees}.")
+    print("Direct = net balance remainder per block. Recipient income = priority + direct.")
     print(f"95% percentile bootstrap: {draws} independent whole-block resamples per group, seed {seed}.")
     header = ("group\tblocks\tburned\tpriority\tdirect\tdirect/income\t95% interval"
               "\tblock share Q1/median/Q3\tblocks with positive income")

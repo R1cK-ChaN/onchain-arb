@@ -1,15 +1,15 @@
-"""Draw the observed direct shares from the lesson README."""
+"""Draw the observed net remainder shares from the lesson README."""
 
 from pathlib import Path
 
 
-# README.md, "Observed on blocks 26527006–26527505", after the payment table.
-# All six percentages use fee-recipient income (priority plus direct).
-FIRST_BLOCK, LAST_BLOCK = 26527006, 26527505
-WINDOW_SHARE = 28.37
-BOOTSTRAP_LOW, BOOTSTRAP_HIGH = 17.40, 45.98
-BLOCK_MEDIAN = 12.63
-FIRST_QUARTILE, THIRD_QUARTILE = 2.31, 35.79
+# README.md, "Observed on blocks 26527522–26527569", after the amounts table.
+# All six percentages use measured income (priority plus net remainder).
+FIRST_BLOCK, LAST_BLOCK = 26527522, 26527569
+WINDOW_SHARE = 26.98
+BOOTSTRAP_LOW, BOOTSTRAP_HIGH = 15.46, 37.91
+BLOCK_MEDIAN = 5.19
+FIRST_QUARTILE, THIRD_QUARTILE = 0.39, 25.47
 
 
 def x(percent):
@@ -18,13 +18,13 @@ def x(percent):
 
 
 def direct_share():
-    title = f"Direct payments over {LAST_BLOCK - FIRST_BLOCK + 1} blocks"
+    title = f"Net remainder over {LAST_BLOCK - FIRST_BLOCK + 1} blocks"
     low, high = x(BOOTSTRAP_LOW), x(BOOTSTRAP_HIGH)
     first, third = x(FIRST_QUARTILE), x(THIRD_QUARTILE)
     parts = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="360" height="306" viewBox="0 0 360 306"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="16">
   <title id="title">{title}</title>
-  <desc id="desc">Direct payments supplied {WINDOW_SHARE:.2f}% of total fee-recipient income. The median of the per-block shares was {BLOCK_MEDIAN:.2f}%.</desc>
+  <desc id="desc">The net remainder was {WINDOW_SHARE:.2f}% of measured fee-recipient income. The median per-block share was {BLOCK_MEDIAN:.2f}%.</desc>
   <style>
     :root {{ color-scheme: light dark; color: CanvasText; background-color: Canvas; }}
   </style>
@@ -51,7 +51,7 @@ def direct_share():
         position = x(tick)
         parts.append(f'  <path d="M{position:g} 259v5" stroke="currentColor"/>')
         parts.append(f'  <text x="{position:g}" y="280" text-anchor="middle">{tick}</text>')
-    parts.append('  <text x="180" y="300" text-anchor="middle">Direct share of fee-recipient income (%)</text>')
+    parts.append('  <text x="180" y="300" text-anchor="middle">Net remainder / measured income (%)</text>')
     parts.append("</svg>")
     return "\n".join(parts) + "\n"
 

@@ -25,7 +25,7 @@ def account_block(block, receipts, before, after):
             or by_hash.keys() != {tx["hash"] for tx in transactions}):
         raise ValueError("receipt set does not match the block transactions")
 
-    gas_total = priority = recipient_spent = 0
+    gas_total = blob_burned = priority = recipient_spent = 0
     for tx in transactions:
         receipt = by_hash[tx["hash"]]
         if receipt["blockHash"] != block["hash"] or int(receipt["blockNumber"], 16) != number:
@@ -36,14 +36,16 @@ def account_block(block, receipts, before, after):
             raise ValueError("effective gas price below base fee")
         gas_total += gas
         priority += gas * (price - base_fee)  # PF-6
+        blob_fee = 0
+        if tx.get("type") == "0x3" or receipt.get("blobGasUsed") is not None:
+            blob_fee = int(receipt["blobGasUsed"], 16) * int(receipt["blobGasPrice"], 16)
+            blob_burned += blob_fee
         if tx["from"].lower() == recipient:
-            recipient_spent += gas * price
-            if int(tx["type"], 16) == 3:
-                recipient_spent += int(receipt["blobGasUsed"], 16) * int(receipt["blobGasPrice"], 16)
+            recipient_spent += gas * price + blob_fee
             status = int(receipt["status"], 16)
             if status not in (0, 1):
                 raise ValueError("unknown receipt status")
-            if status == 1 and (tx["to"] or "").lower() != recipient:
+            if status == 1 and (tx["to"] or "").lower() != recipient:  # PF-123
                 recipient_spent += int(tx["value"], 16)
     if gas_total != int(block["gasUsed"], 16):
         raise ValueError("receipt gas total does not match the block")
@@ -66,7 +68,8 @@ def account_block(block, receipts, before, after):
         "balance_after": after,
         "withdrawn": withdrawn,
         "recipient_spent": recipient_spent,
-        "burned": gas_total * base_fee,
+        "burned": gas_total * base_fee + blob_burned,
+        "blob_burned": blob_burned,
         "priority": priority,
         "direct": after - before - priority - withdrawn + recipient_spent,
     }

@@ -73,6 +73,27 @@ class MeasureTest(unittest.TestCase):
         priority = GAS * (3 + 1)
         row = account_block(block, receipts, WEI, WEI + priority - spent)
         self.assertEqual((row["direct"], row["recipient_spent"]), (0, spent))
+        self.assertEqual(row["burned"], GAS * 10 + 131072 * 3)
+
+    def test_third_party_blob_fee_is_burned(self):
+        blob = tx(1, SENDER, RECIPIENT, 0, tx_type=3)
+        block = header(blob)
+        block["withdrawals"] = []
+        paid = dict(receipt(blob, 8), blobGasUsed="0x20000", blobGasPrice="0x3")
+        priority = GAS * 3
+        row = account_block(block, [paid], WEI, WEI + priority)
+        self.assertEqual(row["burned"], 498_216)
+        self.assertEqual(row["blob_burned"], 393_216)
+        self.assertEqual((row["priority"], row["recipient_spent"], row["direct"]), (priority, 0, 0))
+
+    def test_incomplete_third_party_blob_receipt_is_rejected(self):
+        blob = tx(1, SENDER, RECIPIENT, 0, tx_type=3)
+        rpc = Mock()
+        rpc.call.return_value = header(blob)
+        for fields in ({"blobGasUsed": "0x20000"}, {"blobGasPrice": "0x3"}):
+            rpc.batch.return_value = [[dict(receipt(blob, 8), **fields)], "0x0", "0x0"]
+            with self.subTest(fields=fields), self.assertRaisesRegex(RuntimeError, "blobGas"):
+                measure(rpc, 100)
 
     def test_negative_remainder_is_preserved(self):
         row = account_block(header(), [], 10, 3 * 10**9 + 7)
