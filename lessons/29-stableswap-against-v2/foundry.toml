@@ -1,0 +1,9 @@
+[profile.default]
+test = "test"
+libs = []
+solc = "0.8.30"
+evm_version = "paris"
+optimizer = true
+optimizer_runs = 200
+isolate = true
+snapshots = "data/gas-snapshots"

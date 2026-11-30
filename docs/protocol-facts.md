@@ -413,6 +413,97 @@ during execution cannot fund this upfront check.
 
 - **Source:** [EIP-1559 specification](https://eips.ethereum.org/EIPS/eip-1559#specification),
   sender balance checks before `execute_transaction`.
+### PF-116
+
+Curve lists the Ethereum 3pool swap contract as
+`0xbEbc44782C7dB0a1A60Cb6fe97d0b483032FF1C7`. The coin index in
+`coins(uint256)` and `balances(uint256)` is 0 for DAI, 1 for USDC and
+2 for USDT (`0xdAC17F958D2ee523a2206206994597C13D831ec7`). The swap
+math uses these stored balances. The public views `A()` and `fee()`
+return the current amplification and swap fee. `get_dy(int128,int128,uint256)`
+quotes raw units of the second coin for raw units of the first.
+`exchange(int128,int128,uint256,uint256)` takes the same inputs and a
+minimum output, transfers the tokens and has no return value.
+
+- **Source:** [Curve deployment list, Base Pools](https://curve.readthedocs.io/ref-addresses.html#base-pools),
+  [verified 3pool contract and ABI](https://etherscan.io/address/0xbEbc44782C7dB0a1A60Cb6fe97d0b483032FF1C7#code).
+  Coin addresses, token decimals, stored balances, A and fee read at block
+  16805000. Both DAI/USDC exchange directions executed on a local fork.
+- **Checked:** 2026-11-30
+
+### PF-117
+
+This 3pool puts balances and swap inputs on an 18-decimal scale. Its
+`RATES / PRECISION` factors are 1 for DAI and 10^12 for both USDC and USDT.
+`A()` includes any ramp in force at the block timestamp. The invariant
+uses `Ann = 3 * A()`. The fee fraction is `fee() / 10^10`.
+
+- **Source:** [Verified 3pool contract](https://etherscan.io/address/0xbEbc44782C7dB0a1A60Cb6fe97d0b483032FF1C7#code)
+  (`RATES`, `_xp`, `_A`, `get_D`, `FEE_DENOMINATOR`). At block 16805000
+  the three ERC-20 `decimals()` calls returned 18, 6 and 6.
+- **Checked:** 2026-11-30
+
+### PF-118
+
+For three positive scaled balances `x`, let `S = sum(x)`. The continuous
+invariant satisfies `Ann*S = (Ann-1)*D + D^4/(27*product(x))`. The
+contract starts with `D = S`. Each iteration starts `P = D`, replaces
+`P` by `P*D // (3*x[k])` for each coin in index order, then replaces
+`D` by `(Ann*S + 3*P)*D // ((Ann-1)*D + 4*P)`.
+
+To price a swap, keep that D and add the scaled input to the input
+balance. Skip the output coin, sum the other two balances into `T`,
+and accumulate `c` from D in the same order as P above, skipping the
+output coin. Then `c = c*D // (3*Ann)` and `b = T + D // Ann`.
+Starting at `y = D`, update `y = (y*y + c) // (2*y + b - D)`.
+Both loops stop when consecutive values differ by at most one or after
+255 iterations. Each division in the updates rounds down.
+
+- **Source:** [Verified 3pool contract](https://etherscan.io/address/0xbEbc44782C7dB0a1A60Cb6fe97d0b483032FF1C7#code)
+  (`get_D`, `get_y`), [Curve's derivation of the invariant](https://docs.curve.finance/assets/pdf/whitepaper_stableswap.pdf).
+  The resulting quotes matched all 18 sampled calls at block 16805000.
+- **Checked:** 2026-11-30
+
+### PF-119
+
+The 3pool subtracts one scaled unit from the decrease in the output
+balance. For this gross amount, `get_dy` converts to raw output units,
+then subtracts the fee rounded down. `exchange` deducts the rounded-down
+fee in scaled units, then converts the remainder to raw units. The two
+orders can differ for a six-decimal output. The admin share comes from
+the fee already charged.
+
+- **Source:** [Verified 3pool contract](https://etherscan.io/address/0xbEbc44782C7dB0a1A60Cb6fe97d0b483032FF1C7#code)
+  (`get_dy`, `exchange`). At block 16805000 the view returned 1020683101
+  raw USDC for 1000 DAI plus 37 raw DAI units. The exchange arithmetic
+  gives 1020683100 for that input.
+- **Checked:** 2026-11-30
+
+### PF-120
+
+With scaled balances near equality, StableSwap amplification keeps
+the marginal rate close to one across a range of trades. As an output
+coin grows scarce, each further input buys less. For the smooth,
+fee-free marginal price of coin j per coin i, differentiate the
+invariant in PF-118 while holding D and the third balance fixed.
+Writing `P = D^4/(27*product(x))` gives
+`-dx[j]/dx[i] = (Ann + P/x[i]) / (Ann + P/x[j])` in scaled units.
+
+- **Source:** [Curve StableSwap paper, figures 1–2 and invariant](https://docs.curve.finance/assets/pdf/whitepaper_stableswap.pdf).
+  The derivative follows from the invariant. It describes the limit
+  before integer rounding and fees.
+- **Checked:** 2026-11-30
+
+### PF-121
+
+At block 16805000 an ordinary Ethereum call transaction starts with
+21,000 intrinsic gas before calldata and access-list charges. A refund
+can reduce total gas charged by at most one fifth. Even applying that
+cap to the base alone gives a lower bound of 16,800 charged gas for a
+transaction in this lesson.
+
+- **Source:** [EIP-1559, specification](https://eips.ethereum.org/EIPS/eip-1559#specification),
+  [EIP-3529, refund cap](https://eips.ethereum.org/EIPS/eip-3529#specification).
 - **Checked:** 2026-11-30
 
 ## Polymarket
