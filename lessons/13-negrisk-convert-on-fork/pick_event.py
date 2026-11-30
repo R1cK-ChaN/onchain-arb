@@ -11,6 +11,7 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 GAMMA = "https://gamma-api.polymarket.com/events"
@@ -43,6 +44,13 @@ def fetch(url, payload=None):
             retry_after = error.headers.get("Retry-After", "")
             if retry_after.isdecimal():
                 delay = max(delay, int(retry_after))
+            elif retry_after:
+                try:
+                    remaining = parsedate_to_datetime(retry_after).timestamp() - time.time()
+                except (ValueError, TypeError, OverflowError):
+                    pass  # Keep the backoff when the date is invalid.
+                else:
+                    delay = max(delay, remaining)
         except (urllib.error.URLError, TimeoutError):
             if attempt == 3:
                 raise
@@ -52,7 +60,9 @@ def fetch(url, payload=None):
 def eligible(event, replay=False):
     """Keep small, non-augmented CTF events. Check live flags only for discovery."""
     markets = event.get("markets") or []
-    if not (event.get("negRisk") and not event.get("negRiskAugmented") and 3 <= len(markets) <= 8):
+    if not (
+        event.get("negRisk") and event.get("negRiskAugmented") is False and 3 <= len(markets) <= 8
+    ):
         return False
     if not all(m.get("version") == "v1" and m.get("negRisk") for m in markets):
         return False
@@ -119,6 +129,8 @@ def pinned_block(number):
     ]
     replies = fetch(os.environ.get("RPC_URL", RPC), batch)
     by_id = {item["id"]: item for item in replies}
+    if len(replies) != len(batch) or by_id.keys() != {request["id"] for request in batch}:
+        raise ValueError("Expected one JSON-RPC batch reply per request ID")
     for i, (method, _) in enumerate(methods):
         if "error" in by_id[i] or by_id[i].get("result") is None:
             raise ValueError(f"{method} failed for {tag}: {by_id[i].get('error')}")

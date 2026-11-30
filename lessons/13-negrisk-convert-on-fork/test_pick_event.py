@@ -90,6 +90,25 @@ class CandidateTests(unittest.TestCase):
         self.assertFalse(pick.eligible(e))
         self.assertTrue(pick.eligible(e, replay=True))
 
+    def test_requires_explicit_non_augmented_flag(self):
+        e = event()
+        del e["negRiskAugmented"]
+        for fields in ({}, {"negRiskAugmented": None}, {"negRiskAugmented": 0}):
+            for replay in (False, True):
+                with self.subTest(fields=fields, replay=replay):
+                    self.assertFalse(pick.eligible({**e, **fields}, replay=replay))
+
+    @mock.patch.object(pick, "fetch")
+    def test_finalized_block_requires_one_reply_per_request(self, fetch):
+        chain = {"id": 0, "result": "0x89"}
+        first = {"id": 1, "result": {"number": "0xa", "hash": "0x" + "aa" * 32, "timestamp": "0x1"}}
+        second = {"id": 1, "result": {"number": "0xb", "hash": "0x" + "bb" * 32, "timestamp": "0x2"}}
+        for replies in ([chain, first, second], [first, second], [chain, {**first, "id": 2}]):
+            with self.subTest(ids=[item["id"] for item in replies]):
+                fetch.return_value = replies
+                with self.assertRaisesRegex(ValueError, "batch"):
+                    pick.pinned_block(None)
+
     @mock.patch.object(pick, "fetch")
     def test_pins_requested_block_even_if_batch_replies_are_reordered(self, fetch):
         header = {"hash": "0x" + "12" * 32, "number": "0x64", "timestamp": "0x1"}
@@ -105,12 +124,18 @@ class CandidateTests(unittest.TestCase):
     @mock.patch.object(pick.time, "sleep")
     @mock.patch("urllib.request.urlopen")
     def test_waits_before_retrying_429(self, urlopen, sleep):
-        limited = HTTPError("https://example.com", 429, "rate limited", {"Retry-After": "9"}, None)
+        url = "https://example.com"
+        date = "Thu, 01 Jan 1970 00:02:00 GMT"
         response = mock.MagicMock()
         response.__enter__.return_value.read.return_value = b'{"ok": true}'
-        urlopen.side_effect = [limited, response]
-        self.assertEqual(pick.fetch("https://example.com"), {"ok": True})
-        sleep.assert_called_once_with(9)
+        cases = (("120", 0, 120), (date, 0, 120), (date, 30, 90), (date, 130, 5), ("invalid", 0, 5))
+        for header, now, wait in cases:
+            with self.subTest(header=header, now=now), mock.patch.object(pick.time, "time", return_value=now):
+                sleep.reset_mock()
+                limited = HTTPError(url, 429, "rate limited", {"Retry-After": header}, None)
+                urlopen.side_effect = [limited, response]
+                self.assertEqual(pick.fetch(url), {"ok": True})
+                sleep.assert_called_once_with(wait)
 
 
 if __name__ == "__main__":

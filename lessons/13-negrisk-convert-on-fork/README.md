@@ -20,7 +20,9 @@ it reuses the file if present. Use `--refresh` alone for a new sample.
 With an event ID and block, the selector reuses the file if both match.
 The example below adds `--refresh` to fetch that event's identifiers from
 Gamma again. The fork test checks them against the specified block.
-Looking up one event by ID does not reproduce the original volume ranking.
+When fetching from Gamma, both discovery and lookup by ID require the
+`negRiskAugmented` field to be explicitly `false`. Looking up one event
+by ID does not reproduce the original volume ranking.
 
 ```bash
 python3 pick_event.py --refresh --event-id 770450 --block 98218571
@@ -112,6 +114,12 @@ The fork covers one open event at one block. It does not test Protocol V2,
 a positive conversion fee, later outcomes in an augmented event, or an event
 with a resolved question. It does not place orders or measure the sale
 proceeds of the YES basket.
+
+The fork checked the block hash and all five questions at block 98218571.
+The original RPC batch, HTTP headers and Gamma page are unavailable for
+replay. We cannot tell whether the batch repeated a response ID, whether
+a 429 response used an HTTP-date in `Retry-After`, or whether Gamma
+explicitly marked event `770450` as non-augmented.
 
 ## Offline checks
 

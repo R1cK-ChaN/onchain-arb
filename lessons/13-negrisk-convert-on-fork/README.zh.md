@@ -14,7 +14,7 @@ python3 pick_event.py
 ~/.foundry/bin/forge test -j 1 -vv
 ```
 
-筛选脚本把结果保存在 `data/candidates.json`。不带参数运行时，如果文件已存在，就会复用。只加 `--refresh` 可以重新采样。指定事件 ID 和区块号时，两者都匹配才会复用。下面的命令加上了 `--refresh`，会重新向 Gamma 查询该事件的标识符。随后运行的 fork 测试会将这些标识符与指定区块的链上状态核对。按 ID 查询单个事件无法还原当时的成交量排名。
+筛选脚本把结果保存在 `data/candidates.json`。不带参数运行时，如果文件已存在，就会复用。只加 `--refresh` 可以重新采样。指定事件 ID 和区块号时，两者都匹配才会复用。下面的命令加上了 `--refresh`，会重新向 Gamma 查询该事件的标识符。随后运行的 fork 测试会将这些标识符与指定区块的链上状态核对。读取 Gamma 数据时，按成交量筛选和按 ID 查询都要求 `negRiskAugmented` 明确为 `false`。按 ID 查询单个事件无法还原当时的成交量排名。
 
 ```bash
 python3 pick_event.py --refresh --event-id 770450 --block 98218571
@@ -62,6 +62,8 @@ python3 pick_event.py --refresh --event-id 770450 --block 98218571
 ## 本课的局限
 
 本地 fork 只覆盖一个区块上的一个开放事件。没有测试 Protocol V2、转换手续费大于零的情况、增补型事件中后来加入的结果，或已有问题结算的事件。测试没有下单，也没有测量卖出这篮子 YES 的收入。
+
+本地 fork 核对了区块 98218571 的哈希和当时的五个问题。原始 RPC 批量响应、HTTP 响应头和 Gamma 页面都没有保留下来，无法核实当时的 RPC 回复是否有重复 ID、429 响应的 `Retry-After` 是否用了日期格式，以及 Gamma 是否明确将事件 `770450` 标为非增补型。
 
 ## 离线检查
 
