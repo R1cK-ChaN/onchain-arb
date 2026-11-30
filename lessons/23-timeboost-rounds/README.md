@@ -84,6 +84,8 @@ was unattributed there. [Öz et al., Table 7](https://arxiv.org/html/2603.20175v
 | Jan 18 | Kairos | 32 | 2.53% | 0.071692 | 0.002240 |
 | Jan 18 | Unattributed `0x582b91644a8dd808e84cac7c6118a12fcd7cf198` | 5 | 0.40% | 0.007931 | 0.001586 |
 
+![In the 2026 UTC windows, Selini and Wintermute won 1,228 of 1,440 slots on January 18. Kairos won all 268 settled rounds out of 1,440 slots on September 22. The retired contract recorded no winner in 540 slots on November 30.](figures/clock-slot-winners.svg)
+
 The table groups sales in the two full days by the hour each winning round
 started. Prices are in WETH per settled round.
 
@@ -134,6 +136,8 @@ off-chain hedges. This lesson reads none of those. The short samples do not
 establish a typical daily price or a market-wide resale rate.
 
 ## Offline checks
+
+Regenerate the figure with `python3 lessons/23-timeboost-rounds/figures.py`.
 
 The unit tests build their own event logs and work with an empty `data/`.
 

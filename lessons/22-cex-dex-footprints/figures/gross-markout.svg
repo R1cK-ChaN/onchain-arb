@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="380" viewBox="0 0 360 380"
+    role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="16">
+  <title id="title">Gross markout on 97 swaps</title>
+  <desc id="desc">Both USDC pools had positive returns at each horizon. The USDT pool and the combined return stayed negative. The combined return was closest to zero at five seconds.</desc>
+  <style>
+    :root { color-scheme: light dark; color: CanvasText; background-color: Canvas; }
+  </style>
+  <text x="16" y="26" font-size="21" font-weight="bold">Gross markout on 97 swaps</text>
+  <text x="16" y="50">Ethereum blocks 26526888–26527187</text>
+  <text x="16" y="84">Gross return (basis points)</text>
+  <path d="M40 108V318H240 M40 198H240" fill="none" stroke="currentColor"/>
+  <path d="M40 318h-5" stroke="currentColor"/>
+  <text x="30" y="323" text-anchor="end">-4</text>
+  <path d="M40 288h-5" stroke="currentColor"/>
+  <text x="30" y="293" text-anchor="end">-3</text>
+  <path d="M40 258h-5" stroke="currentColor"/>
+  <text x="30" y="263" text-anchor="end">-2</text>
+  <path d="M40 228h-5" stroke="currentColor"/>
+  <text x="30" y="233" text-anchor="end">-1</text>
+  <path d="M40 198h-5" stroke="currentColor"/>
+  <text x="30" y="203" text-anchor="end">0</text>
+  <path d="M40 168h-5" stroke="currentColor"/>
+  <text x="30" y="173" text-anchor="end">1</text>
+  <path d="M40 138h-5" stroke="currentColor"/>
+  <text x="30" y="143" text-anchor="end">2</text>
+  <path d="M40 108h-5" stroke="currentColor"/>
+  <text x="30" y="113" text-anchor="end">3</text>
+  <path d="M40 318v5" stroke="currentColor"/>
+  <text x="40" y="340" text-anchor="middle">0</text>
+  <path d="M60 318v5" stroke="currentColor"/>
+  <text x="60" y="340" text-anchor="middle">1</text>
+  <path d="M80 318v5" stroke="currentColor"/>
+  <text x="80" y="340" text-anchor="middle">2</text>
+  <path d="M140 318v5" stroke="currentColor"/>
+  <text x="140" y="340" text-anchor="middle">5</text>
+  <path d="M240 318v5" stroke="currentColor"/>
+  <text x="240" y="340" text-anchor="middle">10</text>
+  <polyline points="40,114.60 60,111.60 80,108.90 140,109.80 240,140.10" fill="none" stroke="#6e7f91" stroke-width="2"/>
+  <circle cx="40" cy="114.60" r="3.5" fill="#6e7f91"/>
+  <circle cx="60" cy="111.60" r="3.5" fill="#6e7f91"/>
+  <circle cx="80" cy="108.90" r="3.5" fill="#6e7f91"/>
+  <circle cx="140" cy="109.80" r="3.5" fill="#6e7f91"/>
+  <circle cx="240" cy="140.10" r="3.5" fill="#6e7f91"/>
+  <text x="250" y="145.10">V2 USDC</text>
+  <polyline points="40,188.40 60,170.70 80,154.80 140,149.70 240,159.00" fill="none" stroke="#6e7f91" stroke-width="2"/>
+  <circle cx="40" cy="188.40" r="3.5" fill="#6e7f91"/>
+  <circle cx="60" cy="170.70" r="3.5" fill="#6e7f91"/>
+  <circle cx="80" cy="154.80" r="3.5" fill="#6e7f91"/>
+  <circle cx="140" cy="149.70" r="3.5" fill="#6e7f91"/>
+  <circle cx="240" cy="159.00" r="3.5" fill="#6e7f91"/>
+  <text x="250" y="164.00">V3 USDC</text>
+  <polyline points="40,295.80 60,285.30 80,280.50 140,269.10 240,268.80" fill="none" stroke="#6e7f91" stroke-width="2"/>
+  <circle cx="40" cy="295.80" r="3.5" fill="#6e7f91"/>
+  <circle cx="60" cy="285.30" r="3.5" fill="#6e7f91"/>
+  <circle cx="80" cy="280.50" r="3.5" fill="#6e7f91"/>
+  <circle cx="140" cy="269.10" r="3.5" fill="#6e7f91"/>
+  <circle cx="240" cy="268.80" r="3.5" fill="#6e7f91"/>
+  <text x="250" y="273.80">V3 USDT</text>
+  <polyline points="40,250.80 60,237.90 80,228.60 140,219.90 240,224.40" fill="none" stroke="#168579" stroke-width="3"/>
+  <circle cx="40" cy="250.80" r="3.5" fill="#168579"/>
+  <circle cx="60" cy="237.90" r="3.5" fill="#168579"/>
+  <circle cx="80" cy="228.60" r="3.5" fill="#168579"/>
+  <circle cx="140" cy="219.90" r="3.5" fill="#168579"/>
+  <circle cx="240" cy="224.40" r="3.5" fill="#168579"/>
+  <text x="250" y="229.40">All pools</text>
+  <text x="16" y="369">Time after block timestamp (s)</text>
+</svg>

@@ -99,6 +99,8 @@ had prices at every horizon.
 | V3, USDT | −118.78 (−3.26) | −106.33 (−2.91) | −100.27 (−2.75) | −86.37 (−2.37) | −86.19 (−2.36) |
 | All, WETH | −0.06474 (−1.76) | −0.04885 (−1.33) | −0.03775 (−1.02) | −0.02703 (−0.73) | −0.03227 (−0.88) |
 
+![On blocks 26526888..26527187, both USDC pools had positive gross markout at every horizon. USDT losses kept the combined return negative, closest to zero at −0.73 basis points after 5 s.](figures/gross-markout.svg)
+
 **Senders.** The script prints all 40. Ranked by WETH volume, the largest
 accounted for 20.9%, the largest three for 36.0%, and the largest eleven for
 75.9%. Ranked separately by transaction count, the largest three sent
@@ -134,6 +136,8 @@ of WETH from that pool. The buy by the 376th transaction therefore passed.
 Across this window, only one of the 97 passing trades was in positions one
 through three. Even the reverse can happen. Of 24 swap logs in the first
 three positions, two followed a swap in their own pool and direction.
+
+![On blocks 26526888..26527187, all 97 candidate swaps were first in their pool and direction. Only one appeared in its block's first three transactions.](figures/candidate-positions.svg)
 
 | Population in this window | Swaps | First in pool and direction | In top three transactions | Both |
 |---|---:|---:|---:|---:|
@@ -203,3 +207,5 @@ python3 lessons/22-cex-dex-footprints/footprints.py --to-block 26527187 --blocks
 
 The tests use hand-made blocks, receipts, token amounts and prices. The
 second command replays the measured window from the local cache.
+
+Regenerate the figures with `python3 lessons/22-cex-dex-footprints/figures.py`.
