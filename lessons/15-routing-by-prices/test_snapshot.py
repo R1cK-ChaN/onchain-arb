@@ -44,6 +44,43 @@ class FilterTests(unittest.TestCase):
 
 
 class SnapshotTests(unittest.TestCase):
+    def test_finalized_hash_replaces_stale_cache(self):
+        old_hash = "0x" + "aa" * 32
+        new_hash = "0x" + "bb" * 32
+        header = {"number": "0x17", "hash": new_hash, "timestamp": "0x123"}
+        with tempfile.TemporaryDirectory() as directory:
+            data_dir = Path(directory)
+            path = data_dir / "pools-23.json"
+            old_pool = pool("pair", "A", WETH, 100, 100, 1)
+            stale = dict(block=23, hash=old_hash, timestamp=1, sushi_count=1, pools=[old_pool])
+            path.write_text(json.dumps(stale))
+            with patch.object(snapshot.Rpc, "call", return_value=header), \
+                    patch.object(snapshot, "read_pools", return_value=(0, [])) as read:
+                result = load_snapshot(None, data_dir)
+                self.assertEqual(result, dict(block=23, hash=new_hash, timestamp=0x123, sushi_count=0, pools=[]))
+                self.assertEqual(json.loads(path.read_text()), result)
+                self.assertEqual(load_snapshot(None, data_dir), result)
+            read.assert_called_once()
+            self.assertEqual(read.call_args.args[1], 23)
+
+    def test_address_rejects_nonzero_padding(self):
+        with self.assertRaisesRegex(ValueError, "address"):
+            snapshot.address("0x" + "ff" * 12 + "11" * 20)
+        self.assertEqual(snapshot.address("0x" + "00" * 12 + "11" * 20), "0x" + "11" * 20)
+        self.assertEqual(snapshot.address("0x" + snapshot.word(0)), snapshot.ZERO_ADDRESS)
+
+    def test_discovery_rejects_identical_tokens(self):
+        one = "0x" + snapshot.word(1)
+        weth = "0x" + snapshot.word(WETH)
+        zero = "0x" + snapshot.word(0)
+        reserves = "0x" + "".join(snapshot.word(n) for n in (100, 100, 123))
+        rpc = snapshot.Rpc()
+        replies = [[one], [one], [weth, weth], [zero], [reserves]]
+        with patch.object(rpc, "eth_calls", side_effect=replies) as calls:
+            with self.assertRaisesRegex(RuntimeError, "identical"):
+                snapshot.read_pools(rpc, 123)
+        self.assertEqual(calls.call_count, 3)
+
     def test_rpc_url_for_pinned_factory_read(self):
         endpoint = "https://eth.drpc.org"
         block = 26527474
@@ -56,7 +93,7 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(body["method"], "eth_call")
             self.assertEqual(body["params"][0]["to"], snapshot.MULTICALL3)
             self.assertEqual(body["params"][1], hex(block))
-            return io.BytesIO(json.dumps({"result": result}).encode())
+            return io.BytesIO(json.dumps({"jsonrpc": "2.0", "id": body["id"], "result": result}).encode())
 
         calls = [(snapshot.SUSHISWAP_FACTORY, snapshot.ALL_PAIRS_LENGTH)]
         with patch.dict(os.environ, RPC_URL=endpoint), patch("time.sleep"), \
@@ -95,13 +132,24 @@ class SnapshotTests(unittest.TestCase):
             call.assert_called_once()
 
     def test_http_429_respects_retry_after(self):
-        error = urllib.error.HTTPError(snapshot.DEFAULT_RPC_URL, 429, "rate limit", {"Retry-After": "7"}, None)
-        reply = io.BytesIO(b'{"jsonrpc":"2.0","id":1,"result":"0x17"}')
-        with patch("urllib.request.urlopen", side_effect=[error, reply]) as request, \
-                patch("time.sleep") as sleep:
-            self.assertEqual(snapshot.Rpc().call("eth_blockNumber", []), "0x17")
-        sleep.assert_called_once_with(7)
-        self.assertEqual(request.call_count, 2)
+        for header, delay in (("120", 120), ("Thu, 01 Jan 1970 00:02:00 GMT", 120), ("invalid", 2)):
+            with self.subTest(header=header):
+                error = urllib.error.HTTPError(snapshot.DEFAULT_RPC_URL, 429, "", {"Retry-After": header}, None)
+                reply = io.BytesIO(b'{"jsonrpc":"2.0","id":1,"result":"0x17"}')
+                with patch("urllib.request.urlopen", side_effect=[error, reply]) as request, \
+                        patch("time.time", return_value=0), patch("time.sleep") as sleep:
+                    self.assertEqual(snapshot.Rpc().call("eth_blockNumber", []), "0x17")
+                sleep.assert_called_once_with(delay)
+                self.assertEqual(request.call_args_list[0], request.call_args_list[1])
+
+    def test_rpc_rejects_wrong_response_id(self):
+        for reply_id in (999, "1", True, None):
+            with self.subTest(reply_id=reply_id):
+                reply = {"jsonrpc": "2.0", "id": reply_id, "result": "0x1"}
+                with patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(reply).encode())) as request:
+                    with self.assertRaisesRegex(RuntimeError, "response ID"):
+                        snapshot.Rpc().call("eth_chainId", [])
+                self.assertEqual(json.loads(request.call_args.args[0].data)["id"], 1)
 
     def test_load_verifies_header_and_reuses_cache_offline(self):
         header = {"number": "0x17", "hash": "0xabc", "timestamp": "0x123"}
@@ -113,7 +161,7 @@ class SnapshotTests(unittest.TestCase):
                 self.assertEqual(read.call_args.args[1], 23)
                 self.assertEqual(result["timestamp"], 0x123)
                 self.assertEqual([c.args[1] for c in rpc.call_args_list],
-                                 [["finalized", False], ["0x17", False], ["0x17", False]])
+                                 [["finalized", False], ["0x17", False]])
             with patch.object(snapshot.Rpc, "call", side_effect=AssertionError("unexpected RPC")):
                 self.assertEqual(load_snapshot(23, data_dir), result)
 

@@ -5,6 +5,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -29,6 +30,15 @@ MONTH = 30 * 86400
 CALLS_PER_REQUEST = 300
 
 
+def retry_after_seconds(header):
+    if header.isdecimal():
+        return int(header)
+    try:
+        return parsedate_to_datetime(header).timestamp() - time.time()
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 class Rpc:
     def __init__(self, url=None):
         self.url = url or os.environ.get("RPC_URL") or DEFAULT_RPC_URL
@@ -47,13 +57,15 @@ class Rpc:
             except urllib.error.HTTPError as error:
                 if error.code not in (429, 500, 502, 503, 504) or attempt == 5:
                     raise
-                retry_after = error.headers.get("Retry-After", "")
-                delay = int(retry_after) if retry_after.isdecimal() else 0
+                delay = retry_after_seconds(error.headers.get("Retry-After", ""))
             except (urllib.error.URLError, TimeoutError, ConnectionError):
                 if attempt == 5:
                     raise
                 delay = 0
             else:
+                reply_id = reply.get("id")
+                if type(reply_id) is not int or reply_id != body["id"]:
+                    raise RuntimeError(f"{method}: JSON-RPC response ID differs from request")
                 if "error" not in reply:
                     return reply["result"]
                 message = str(reply["error"])
@@ -129,7 +141,7 @@ def word(value):
 
 
 def address(result):
-    if len(result) != 66:
+    if len(result) != 66 or not result.startswith("0x" + "00" * 12):
         raise ValueError("Invalid ABI address")
     return "0x" + result[-40:].lower()
 
@@ -151,6 +163,8 @@ def read_pools(rpc, block):
     wanted = set()
     for index, pair in enumerate(sushi):
         token0, token1 = map(address, sides[2 * index : 2 * index + 2])
+        if token0 == token1:
+            raise RuntimeError(f"SushiSwap pair {pair} returned identical token0 and token1")
         pools[pair] = {"address": pair, "venue": "SushiSwap", "token0": token0, "token1": token1}
         wanted.add((token0, token1))
         for token in (token0, token1):
@@ -178,18 +192,21 @@ def read_pools(rpc, block):
 def load_snapshot(block=None, data_dir=DATA_DIR, rpc_url=None):
     """Use a pinned local copy, or read once and cache the completed snapshot."""
     rpc = Rpc(rpc_url)
+    header = None
     if block is None:
-        finalized = rpc.call("eth_getBlockByNumber", ["finalized", False])
-        block = int(finalized["number"], 16)
+        header = rpc.call("eth_getBlockByNumber", ["finalized", False])
+        block = int(header["number"], 16)
     path = data_dir / f"pools-{block}.json"
     if path.exists():
         with path.open() as file:
             snapshot = json.load(file)
         if snapshot["block"] != block:
             raise ValueError(f"Wrong block in {path}")
-        return snapshot
+        if header is None or snapshot["hash"] == header["hash"]:
+            return snapshot
 
-    header = rpc.call("eth_getBlockByNumber", [hex(block), False])
+    if header is None:
+        header = rpc.call("eth_getBlockByNumber", [hex(block), False])
     if not header or int(header["number"], 16) != block:
         raise ValueError(f"Missing header for block {block}")
     sushi_count, pools = read_pools(rpc, block)

@@ -23,8 +23,10 @@ state at the chosen block. To switch from the default PublicNode endpoint,
 set `RPC_URL=https://eth.drpc.org` or pass `--rpc-url https://eth.drpc.org`.
 The command-line option takes precedence.
 
-Omit `--block` to sample one finalized block. Add `--show-trades` to print
-each integer input and output in funding order. The default checks single
+Omit `--block` to sample one finalized block. In that mode the reader reuses
+a cache at the selected height only if its hash matches the finalized header.
+Add `--show-trades` to print each integer input and output in funding order.
+The default checks single
 cycles of every length. On a denser graph, `--max-hops N` can limit the two
 cycle benchmarks. The price solver always uses the whole retained graph.
 
@@ -179,6 +181,15 @@ problem. [Angeris et al., *Optimal Routing for Constant Function Market
 Makers*](https://arxiv.org/abs/2204.05238).
 
 ## What this lesson cannot tell
+
+The published hash for block 26,527,857 matches the end hash in
+[lesson 22](../22-cex-dex-footprints/README.md#observed-on-blocks-2652773826527857).
+The pool snapshot and RPC exchanges from this run are unavailable for replay.
+The saved results do not show whether a cache was used, the original address
+padding, the response IDs or any HTTP retry headers. A retry delay changes
+how long a pinned read takes. The solver rejects pools with identical
+tokens, so none of the 465 retained pools had identical tokens. The
+discarded pools cannot be checked individually.
 
 The upper bound covers the selected pools and their reserves at this one
 block. The depth marks come from those pools, so a distorted direct price
