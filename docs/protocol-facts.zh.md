@@ -473,6 +473,20 @@ Uniswap 的 Ethereum 部署清单和 Circle 的主网清单分别给出了 PF-1 
 - **Source:** [EIP-1898](https://eips.ethereum.org/EIPS/eip-1898#specification)。
 - **Checked:** 2026-11-30
 
+### PF-236
+
+自 EIP-4844 生效以来，区块头的 `blobGasUsed` 等于区块内所有交易消耗的 blob gas 之和。执行层 RPC 在每笔 blob 交易回执的 `blobGasUsed` 字段中给出该笔交易的用量。按 PF-6 用回执计算销毁量前，可以先核对回执用量之和与区块头记录的总量是否一致。
+
+- **Source:** [EIP-4844 执行层验证规则](https://eips.ethereum.org/EIPS/eip-4844#execution-layer-validation)、[Ethereum 执行层 API 的回执字段](https://ethereum.github.io/execution-apis/api/methods/eth_getTransactionReceipt/)。
+- **Checked:** 2026-11-30
+
+### PF-237
+
+未配置额外数据时，Geth v1.17.3 会将打包后的客户端版本号、字符串 `geth`、Go 运行时版本和操作系统依次组成列表，再用 RLP 编码。如果额外数据超过大小限制，Geth 就将其丢弃。
+
+- **Source:** [Geth v1.17.3 的 `makeExtraData`](https://github.com/ethereum/go-ethereum/blob/v1.17.3/eth/backend.go#L375-L389)。
+- **Checked:** 2026-11-30
+
 ### PF-248
 
 Kalshi 所有开放交易的预测市场都接受以 0.01 份合约为单位的下单量。订单价格以美元计，最多有四位小数。用这样的价格乘以符合要求的数量，得到的总价一定是百万分之一美元的整数倍。
@@ -485,6 +499,13 @@ Kalshi 所有开放交易的预测市场都接受以 0.01 份合约为单位的�
 在 2027 年 NBA 总冠军市场，如果多支球队并列夺冠，Polymarket 会按市场所列队名的字母顺序，将排在最前的并列冠军判为赢家。Kalshi 则将一美元按并列冠军数平分，每支并列冠军球队的每份 Yes 按平分后的金额向下取整到美分兑付。该队每份 No 的兑付额等于一美元减去这笔 Yes 兑付额。如果另外两支球队在规定时间内并列夺冠，波士顿队的 Yes 在两个平台的兑付额都为零。
 
 - **Source:** [Polymarket 的波士顿市场](https://gamma-api.polymarket.com/markets/2243297)、[Kalshi 冠军合约条款，第 1 页](https://assets.kalshi.com/contract_terms/TITLE.pdf#page=1)。
+- **Checked:** 2026-11-30
+
+### PF-266
+
+在 PancakeSwap V3 的兑换过程中，池会调用兑换发起方的 `pancakeV3SwapCallback(int256,int256,bytes)`（选择器 `0x23a69e75`）。确认收款后，池发出 `Swap(address,address,int256,int256,uint160,uint128,int24,uint128,uint128)` 事件，主题为 `0x19b47279256b2a23a1665c810c8d55a1758940ee09377d4f8d26497a3577dc83`。发送方和接收方是索引字段。数据区有七个字，最后两个是以 token0 和 token1 计的协议费。
+
+- **Source:** [PancakeSwap V3 兑换结算](https://github.com/pancakeswap/pancake-v3-contracts/blob/986847948755cba528324d41be19480731c36c2a/projects/v3-core/contracts/PancakeV3Pool.sol#L802-L817)、[回调接口](https://github.com/pancakeswap/pancake-v3-contracts/blob/986847948755cba528324d41be19480731c36c2a/projects/v3-core/contracts/interfaces/callback/IPancakeV3SwapCallback.sol#L16-L20)和[池事件声明](https://github.com/pancakeswap/pancake-v3-contracts/blob/986847948755cba528324d41be19480731c36c2a/projects/v3-core/contracts/interfaces/pool/IPancakeV3PoolEvents.sol#L74-L84)。选择器和主题用 `cast sig` 和 `cast keccak` 计算。
 - **Checked:** 2026-11-30
 
 ### PF-270
@@ -597,6 +618,27 @@ PF-105 中的 Balancer V2 Vault 发出的 `Swap` 事件用池 ID、输入代币�
 - **Source:** [Balancer V2 Vault 兑换事件](https://github.com/balancer/balancer-v2-monorepo/blob/e91a2b643a49856f51a648d175667c1b48cf3377/pkg/interfaces/contracts/vault/IVault.sol#L594-L604)、[Uniswap V3 兑换结算](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L767-L787)。
 - **Checked:** 2026-11-30
 
+### PF-290
+
+在费率大于零的 Uniswap V3 池中，把输入量指定为代币的一个最小单位，就能用报价找出沿兑换方向最先遇到流动性的价格。扣费后可用的输入量向下取整为零（PF-57）。兑换可以越过当前价格所在的 tick，也可以穿过没有流动性的区间，这两个过程都不消耗输入（PF-58）。一旦到达首个宽度大于零且有流动性的区间，这一步就将全部输入收作手续费，价格停在区间起点。QuoterV2 返回的输出量为零，同时给出结束时的平方根价格。如果达到指定的价格限制时仍未遇到流动性，报价合约会拒绝两种代币数量变化均为零的回调。
+
+- **Source:** [SwapMath.computeSwapStep](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/SwapMath.sol)、[UniswapV3Pool.swap](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L640-L730) 和 [QuoterV2 回调](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/lens/QuoterV2.sol#L40-L83)。
+- **Checked:** 2026-11-30
+
+### PF-296
+
+标准 V3 池只能初始化一次。初始化会解锁池子。只有池子已解锁，才能执行 mint、burn 和 collect。因此，池子发出 `Initialize` 事件（PF-273）时，每个仓位的流动性和待领代币数量都为零。在本次观测的 mint 发生前，池内后续事件仍可能改变仓位余额。
+
+- **Source:** [池锁](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L91-L99)、[initialize](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L248-L265)、[mint、collect 和 burn](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L419-L497)。
+- **Checked:** 2026-11-30
+
+### PF-297
+
+在 Ethereum 区块 20002247，PF-55 中的工厂合约确认了 PF-275 所列的三个池，即 WETH/USDT 500、USDC/WETH 500 和 PEW/WETH 3000。它还确认 WETH/USDT 100 的池地址为 `0xc7bbec68d12a0d1830360f8ec58fa599ba1b0e9b`，TURBO/WETH 3000 的池地址为 `0x8107fca5494375fc743a9fc4d4844353a1af3d94`。费率档位以百万分之一为单位。在该区块，后一个池的 token0 合约（`0xa35923162c49cf95e6bf26623385eb431ad920d3`）的 `symbol()` 返回 `TURBO`，`decimals()` 返回 18。
+
+- **Source:** 第 33 课在[区块 20002247](https://etherscan.io/block/20002247) 通过 PF-22 读取了池合约的字段、工厂 `getPool` 的返回值和代币元数据。
+- **Checked:** 2026-11-30
+
 ## Binance
 
 本节记录 Binance 交易所的公开现货行情。读取这些链下数据无需账户。
@@ -615,41 +657,6 @@ PF-19 中的现货 REST K 线按列从零编号，时间戳默认以毫秒计。
 
 另见 PF-19。
 - **Source:** [Binance 现货市场数据](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#market-data-endpoints)、[Binance 公开数据归档](https://github.com/binance/binance-public-data#spot)。第 22 课核查了 ETHUSDC 和 ETHUSDT 的开盘、收盘时间戳。每个交易对各取连续 3,599 根一秒 K 线，开盘时间从 2026-11-30 08:26:58 到 09:26:56 UTC。
-- **Checked:** 2026-11-30
-
-### PF-290
-
-在费率大于零的 Uniswap V3 池中，把输入量指定为代币的一个最小单位，就能用报价找出沿兑换方向最先遇到流动性的价格。扣费后可用的输入量向下取整为零（PF-57）。兑换可以越过当前价格所在的 tick，也可以穿过没有流动性的区间，这两个过程都不消耗输入（PF-58）。一旦到达首个宽度大于零且有流动性的区间，这一步就将全部输入收作手续费，价格停在区间起点。QuoterV2 返回的输出量为零，同时给出结束时的平方根价格。如果达到指定的价格限制时仍未遇到流动性，报价合约会拒绝两种代币数量变化均为零的回调。
-
-- **Source:** [SwapMath.computeSwapStep](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/SwapMath.sol)、[UniswapV3Pool.swap](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L640-L730) 和 [QuoterV2 回调](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/lens/QuoterV2.sol#L40-L83)。
-- **Checked:** 2026-11-30
-
-### PF-236
-
-自 EIP-4844 生效以来，区块头的 `blobGasUsed` 等于区块内所有交易消耗的 blob gas 之和。执行层 RPC 在每笔 blob 交易回执的 `blobGasUsed` 字段中给出该笔交易的用量。按 PF-6 用回执计算销毁量前，可以先核对回执用量之和与区块头记录的总量是否一致。
-
-- **Source:** [EIP-4844 执行层验证规则](https://eips.ethereum.org/EIPS/eip-4844#execution-layer-validation)、[Ethereum 执行层 API 的回执字段](https://ethereum.github.io/execution-apis/api/methods/eth_getTransactionReceipt/)。
-- **Checked:** 2026-11-30
-
-### PF-237
-
-未配置额外数据时，Geth v1.17.3 会将打包后的客户端版本号、字符串 `geth`、Go 运行时版本和操作系统依次组成列表，再用 RLP 编码。如果额外数据超过大小限制，Geth 就将其丢弃。
-
-- **Source:** [Geth v1.17.3 的 `makeExtraData`](https://github.com/ethereum/go-ethereum/blob/v1.17.3/eth/backend.go#L375-L389)。
-- **Checked:** 2026-11-30
-
-### PF-296
-
-标准 V3 池只能初始化一次。初始化会解锁池子。只有池子已解锁，才能执行 mint、burn 和 collect。因此，池子发出 `Initialize` 事件（PF-273）时，每个仓位的流动性和待领代币数量都为零。在本次观测的 mint 发生前，池内后续事件仍可能改变仓位余额。
-
-- **Source:** [池锁](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L91-L99)、[initialize](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L248-L265)、[mint、collect 和 burn](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L419-L497)。
-- **Checked:** 2026-11-30
-
-### PF-297
-
-在 Ethereum 区块 20002247，PF-55 中的工厂合约确认了 PF-275 所列的三个池，即 WETH/USDT 500、USDC/WETH 500 和 PEW/WETH 3000。它还确认 WETH/USDT 100 的池地址为 `0xc7bbec68d12a0d1830360f8ec58fa599ba1b0e9b`，TURBO/WETH 3000 的池地址为 `0x8107fca5494375fc743a9fc4d4844353a1af3d94`。费率档位以百万分之一为单位。在该区块，后一个池的 token0 合约（`0xa35923162c49cf95e6bf26623385eb431ad920d3`）的 `symbol()` 返回 `TURBO`，`decimals()` 返回 18。
-
-- **Source:** 第 33 课在[区块 20002247](https://etherscan.io/block/20002247) 通过 PF-22 读取了池合约的字段、工厂 `getPool` 的返回值和代币元数据。
 - **Checked:** 2026-11-30
 
 ## Polymarket

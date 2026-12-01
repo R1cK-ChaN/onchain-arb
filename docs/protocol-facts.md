@@ -886,6 +886,26 @@ time of the call.
 - **Source:** [EIP-1898](https://eips.ethereum.org/EIPS/eip-1898#specification).
 - **Checked:** 2026-11-30
 
+### PF-236
+
+Since EIP-4844, the block header's `blobGasUsed` is the sum of the blob gas
+used by its transactions. The execution RPC reports each blob transaction's contribution
+in the receipt's `blobGasUsed`. These gas totals can be compared before
+using the receipts to calculate burn under PF-6.
+
+- **Source:** [EIP-4844 execution-layer validation](https://eips.ethereum.org/EIPS/eip-4844#execution-layer-validation)
+  and [Ethereum Execution APIs, receipt fields](https://ethereum.github.io/execution-apis/api/methods/eth_getTransactionReceipt/).
+- **Checked:** 2026-11-30
+
+### PF-237
+
+When no extra data is configured, Geth v1.17.3 RLP-encodes a list containing
+the packed client version, the string `geth`, the Go runtime version and
+the operating system. It discards extra data that exceeds the size limit.
+
+- **Source:** [Geth v1.17.3, `makeExtraData`](https://github.com/ethereum/go-ethereum/blob/v1.17.3/eth/backend.go#L375-L389).
+- **Checked:** 2026-11-30
+
 ### PF-248
 
 Active Kalshi prediction markets accept quantities in increments of 0.01
@@ -909,6 +929,22 @@ the title on time.
 
 - **Source:** [Polymarket's Boston market](https://gamma-api.polymarket.com/markets/2243297),
   [Kalshi title terms, page 1](https://assets.kalshi.com/contract_terms/TITLE.pdf#page=1).
+- **Checked:** 2026-11-30
+
+### PF-266
+
+During a PancakeSwap V3 swap the pool calls
+`pancakeV3SwapCallback(int256,int256,bytes)` on the swap caller
+(selector `0x23a69e75`). After checking payment, the pool emits
+`Swap(address,address,int256,int256,uint160,uint128,int24,uint128,uint128)`.
+Its topic is `0x19b47279256b2a23a1665c810c8d55a1758940ee09377d4f8d26497a3577dc83`.
+The sender and recipient are indexed. The seven data words end with the
+protocol fees in token0 and token1.
+
+- **Source:** [PancakeSwap V3 swap settlement](https://github.com/pancakeswap/pancake-v3-contracts/blob/986847948755cba528324d41be19480731c36c2a/projects/v3-core/contracts/PancakeV3Pool.sol#L802-L817),
+  [callback interface](https://github.com/pancakeswap/pancake-v3-contracts/blob/986847948755cba528324d41be19480731c36c2a/projects/v3-core/contracts/interfaces/callback/IPancakeV3SwapCallback.sol#L16-L20)
+  and [pool event declaration](https://github.com/pancakeswap/pancake-v3-contracts/blob/986847948755cba528324d41be19480731c36c2a/projects/v3-core/contracts/interfaces/pool/IPancakeV3PoolEvents.sol#L74-L84).
+  Selector and topic computed with `cast sig` and `cast keccak`.
 - **Checked:** 2026-11-30
 
 ### PF-270
@@ -1159,6 +1195,49 @@ callback, including for a liquidation, before settling the input.
   and [Uniswap V3 swap settlement](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L767-L787).
 - **Checked:** 2026-11-30
 
+### PF-290
+
+For a positive-fee Uniswap V3 pool, an exact-input quote of one input atom
+locates the first liquid price in that direction. The input available after
+the fee rounds down to zero (PF-57). The swap can cross a tick at its current
+price and traverse an empty range without spending input (PF-58). At the
+first liquid range of nonzero width, the step consumes the atom as a fee
+and leaves the price at the start of that range. QuoterV2 returns zero output
+and that ending square-root price. If the swap finds no liquidity before
+its limit, the quoter rejects the zero-delta callback.
+
+- **Source:** [SwapMath.computeSwapStep](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/SwapMath.sol),
+  [UniswapV3Pool.swap](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L640-L730)
+  and [QuoterV2 callback](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/lens/QuoterV2.sol#L40-L83).
+- **Checked:** 2026-11-30
+
+### PF-296
+
+A canonical V3 pool can initialize only once. Initialization unlocks the
+pool. Mint, burn and collect all require that lock to be open. At the
+`Initialize` event (PF-273), every position therefore has zero liquidity
+and zero tokens owed. Later events in that pool can change the balance
+before the mint being measured.
+
+- **Source:** [Pool lock](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L91-L99),
+  [initialize](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L248-L265)
+  and [mint, collect and burn](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L419-L497).
+- **Checked:** 2026-11-30
+
+### PF-297
+
+At Ethereum block 20002247 the PF-55 factory confirmed the WETH/USDT
+500, USDC/WETH 500 and PEW/WETH 3000 pools listed in PF-275. It also
+confirmed WETH/USDT 100 at `0xc7bbec68d12a0d1830360f8ec58fa599ba1b0e9b`
+and TURBO/WETH 3000 at `0x8107fca5494375fc743a9fc4d4844353a1af3d94`.
+Fee tiers are in millionths. At that block, token0 of the latter pool
+(`0xa35923162c49cf95e6bf26623385eb431ad920d3`) returned `TURBO` from
+`symbol()` and 18 from `decimals()`.
+
+- **Source:** Lesson 33 read the pool fields, factory `getPool` and token
+  metadata through PF-22 at [block 20002247](https://etherscan.io/block/20002247).
+- **Checked:** 2026-11-30
+
 ## Binance
 
 These entries are about Binance's public spot market data, which needs no
@@ -1197,85 +1276,6 @@ See also PF-19.
   Lesson 22 checked both timestamps on 3,599 consecutive one-second candles
   per symbol for ETHUSDC and ETHUSDT, opening 2026-11-30 08:26:58 through
   09:26:56 UTC.
-- **Checked:** 2026-11-30
-
-### PF-290
-
-For a positive-fee Uniswap V3 pool, an exact-input quote of one input atom
-locates the first liquid price in that direction. The input available after
-the fee rounds down to zero (PF-57). The swap can cross a tick at its current
-price and traverse an empty range without spending input (PF-58). At the
-first liquid range of nonzero width, the step consumes the atom as a fee
-and leaves the price at the start of that range. QuoterV2 returns zero output
-and that ending square-root price. If the swap finds no liquidity before
-its limit, the quoter rejects the zero-delta callback.
-
-- **Source:** [SwapMath.computeSwapStep](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/SwapMath.sol),
-  [UniswapV3Pool.swap](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L640-L730)
-  and [QuoterV2 callback](https://github.com/Uniswap/v3-periphery/blob/v1.3.0/contracts/lens/QuoterV2.sol#L40-L83).
-- **Checked:** 2026-11-30
-
-### PF-236
-
-Since EIP-4844, the block header's `blobGasUsed` is the sum of the blob gas
-used by its transactions. The execution RPC reports each blob transaction's contribution
-in the receipt's `blobGasUsed`. These gas totals can be compared before
-using the receipts to calculate burn under PF-6.
-
-- **Source:** [EIP-4844 execution-layer validation](https://eips.ethereum.org/EIPS/eip-4844#execution-layer-validation)
-  and [Ethereum Execution APIs, receipt fields](https://ethereum.github.io/execution-apis/api/methods/eth_getTransactionReceipt/).
-- **Checked:** 2026-11-30
-
-### PF-237
-
-When no extra data is configured, Geth v1.17.3 RLP-encodes a list containing
-the packed client version, the string `geth`, the Go runtime version and
-the operating system. It discards extra data that exceeds the size limit.
-
-- **Source:** [Geth v1.17.3, `makeExtraData`](https://github.com/ethereum/go-ethereum/blob/v1.17.3/eth/backend.go#L375-L389).
-- **Checked:** 2026-11-30
-
-### PF-296
-
-A canonical V3 pool can initialize only once. Initialization unlocks the
-pool. Mint, burn and collect all require that lock to be open. At the
-`Initialize` event (PF-273), every position therefore has zero liquidity
-and zero tokens owed. Later events in that pool can change the balance
-before the mint being measured.
-
-- **Source:** [Pool lock](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L91-L99),
-  [initialize](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L248-L265)
-  and [mint, collect and burn](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Pool.sol#L419-L497).
-- **Checked:** 2026-11-30
-
-### PF-297
-
-At Ethereum block 20002247 the PF-55 factory confirmed the WETH/USDT
-500, USDC/WETH 500 and PEW/WETH 3000 pools listed in PF-275. It also
-confirmed WETH/USDT 100 at `0xc7bbec68d12a0d1830360f8ec58fa599ba1b0e9b`
-and TURBO/WETH 3000 at `0x8107fca5494375fc743a9fc4d4844353a1af3d94`.
-Fee tiers are in millionths. At that block, token0 of the latter pool
-(`0xa35923162c49cf95e6bf26623385eb431ad920d3`) returned `TURBO` from
-`symbol()` and 18 from `decimals()`.
-
-- **Source:** Lesson 33 read the pool fields, factory `getPool` and token
-  metadata through PF-22 at [block 20002247](https://etherscan.io/block/20002247).
-- **Checked:** 2026-11-30
-
-### PF-266
-
-During a PancakeSwap V3 swap the pool calls
-`pancakeV3SwapCallback(int256,int256,bytes)` on the swap caller
-(selector `0x23a69e75`). After checking payment, the pool emits
-`Swap(address,address,int256,int256,uint160,uint128,int24,uint128,uint128)`.
-Its topic is `0x19b47279256b2a23a1665c810c8d55a1758940ee09377d4f8d26497a3577dc83`.
-The sender and recipient are indexed. The seven data words end with the
-protocol fees in token0 and token1.
-
-- **Source:** [PancakeSwap V3 swap settlement](https://github.com/pancakeswap/pancake-v3-contracts/blob/986847948755cba528324d41be19480731c36c2a/projects/v3-core/contracts/PancakeV3Pool.sol#L802-L817),
-  [callback interface](https://github.com/pancakeswap/pancake-v3-contracts/blob/986847948755cba528324d41be19480731c36c2a/projects/v3-core/contracts/interfaces/callback/IPancakeV3SwapCallback.sol#L16-L20)
-  and [pool event declaration](https://github.com/pancakeswap/pancake-v3-contracts/blob/986847948755cba528324d41be19480731c36c2a/projects/v3-core/contracts/interfaces/pool/IPancakeV3PoolEvents.sol#L74-L84).
-  Selector and topic computed with `cast sig` and `cast keccak`.
 - **Checked:** 2026-11-30
 
 ## Polymarket
