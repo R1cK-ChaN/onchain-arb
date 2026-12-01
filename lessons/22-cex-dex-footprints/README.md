@@ -23,9 +23,10 @@ and Binance endpoints without an account. The script batches contract reads
 with Multicall3 (PF-22), paces receipt and header requests, and backs off
 on rate limits. It checks
 every parent link up to the end block (PF-82) and matches the swap logs and
-receipts to those headers. Old caches missing parent hashes need one online
-run to fill the gaps. If PublicNode cannot serve the pool state, the script
-retries the same Multicall3 request at the same canonical block hash through dRPC.
+receipts to those headers. Older caches may need an online run to fill in
+parent hashes, transaction lists or receipts. If PublicNode cannot serve the
+pool state, the script retries the same Multicall3 request at the same
+canonical block hash through dRPC.
 
 Inputs are cached under `data/FIRST-LAST/`, which Git ignores. Its
 `candidates.json` gives each transaction hash, sender, signed token amounts,
@@ -42,13 +43,18 @@ marks. The offline command below regenerates this file from the saved inputs.
    liquidity or the price impact of a particular order size. Pool
    addresses are in [PF-81](../../docs/protocol-facts.md#pf-81).
 2. **Find the first buy and first sale of WETH in each pool in each block.**
-   Count *all* swap logs and sum the absolute net WETH flow of each log once.
+   For each block with a swap in the range scan, check a receipt for every
+   hash in the block's transaction list. Fetch any missing receipt by hash.
+   Match the pool, position, topics and data of every watched swap against
+   the scan. A mismatch stops the report before ranking. Count each matched
+   swap once and sum its absolute net WETH flow.
    Only opposite net flows in WETH and the quote token give a direction.
    A V2 repayment with a zero net leg, or with both tokens flowing into
    the pool on net, counts in the totals and takes neither place. The first
    buy or sale keeps its place in log order even if it fails a later test
    (PF-80, PF-82, PF-125).
-3. **Look for one swap in the whole transaction.** Read the full receipt.
+3. **Look for one swap in the whole transaction.** A receipt log marked
+   `removed` stops the report, even if it is a transfer.
    A second V2, V3 or V4 swap event from *any* address rules it out. Allow
    transfers and approvals of the two tokens, WETH deposits and withdrawals,
    and the selected V2 pool's `Sync`. If another event remains unexplained,
@@ -225,5 +231,12 @@ inputs in `data/26527700-26527999/`. For the quote-volume denominators,
 group the regenerated rows by `pool` and sum the absolute values of
 `taker_quote_micro` in each group. The `block` and `tx_index` fields locate
 the two example transactions.
+
+On blocks 26527700..26527999, the saved scan reported swaps in 167 blocks.
+All 48,866 transaction receipts in those blocks yielded the same 386 watched
+swap logs as the scan. The scan alone covered the other 133 blocks. All
+386 scan logs and all 6,127 logs in the 273 receipts originally used for
+selection had `removed` set to `false`. The replay returned the same 79
+candidate transactions.
 
 Regenerate the figures with `python3 lessons/22-cex-dex-footprints/figures.py`.

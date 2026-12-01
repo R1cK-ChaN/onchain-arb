@@ -38,7 +38,7 @@ def swap_log(pool=V2, amounts=None, block=7, tx_index=2, log_index=10):
 def receipt(log, rate=1, others=()):
     return {
         "transactionHash": log["transactionHash"], "transactionIndex": log["transactionIndex"],
-        "blockHash": HASH, "from": SENDER, "status": "0x1",
+        "blockHash": log["blockHash"], "blockNumber": log["blockNumber"], "from": SENDER, "status": "0x1",
         "effectiveGasPrice": hex(100 + rate), "gasUsed": hex(99_999), "logs": [*others, log],
     }
 
@@ -57,6 +57,98 @@ def cache_pool_state(directory):
         addresses = [int(public.WETH, 16), int(public.QUOTES[pool.quote], 16)]
         state.extend([int(pool.address, 16), *sorted(addresses), 1000 * fp.WEI])
     public.write_json(directory / f"pool-state-{HASH}.json", state)
+
+
+def cache_block_receipts(directory, header, receipts):
+    block = int(header["number"], 16)
+    indexed = {int(row["transactionIndex"], 16): row for row in receipts}
+    hashes = [f"0x{block * 1000 + index:064x}" for index in range(max(indexed) + 1)]
+    rows = [
+        indexed.get(index, {"transactionHash": tx, "transactionIndex": hex(index), "logs": []})
+        | {"blockHash": header["hash"], "blockNumber": header["number"]}
+        for index, tx in enumerate(hashes)
+    ]
+    public.write_json(directory / f"eth_getBlockByNumber/{block}.json", dict(header, transactions=hashes))
+    public.write_json(directory / f"eth_getBlockReceipts/{header['hash']}.json", rows)
+
+
+class AuditTest(unittest.TestCase):
+    def test_omitted_earlier_swap_stops_report(self):
+        early = swap_log(tx_index=2, log_index=10)
+        late = swap_log(tx_index=3, log_index=11)
+        receipts = [receipt(early, rate=0), receipt(late, rate=9)]
+        with tempfile.TemporaryDirectory() as temp, patch("urllib.request.urlopen", side_effect=AssertionError):
+            window = public.Window(7, 7, True)
+            window.directory = Path(temp)
+            cache_block_receipts(window.directory, HEADER, receipts)
+            for row in receipts:
+                path = window.directory / f"eth_getTransactionReceipt/{row['transactionHash']}.json"
+                public.write_json(path, row)
+            cache_pool_state(window.directory)
+            for symbol in ("ETHUSDC", "ETHUSDT"):
+                public.write_json(window.directory / f"{symbol}-99-109.json", [candle(100, "200")])
+            scan = window.directory / "swaps-7-7.json"
+            public.write_json(scan, [late])
+            batch = window.directory / f"eth_getBlockReceipts/{HASH}.json"
+            full = json.loads(batch.read_text())
+            for rows in (full, [row for row in full if row["transactionHash"] != early["transactionHash"]]):
+                public.write_json(batch, rows)
+                with self.subTest(batch_size=len(rows)), redirect_stdout(io.StringIO()):
+                    with self.assertRaisesRegex(ValueError, "scan and receipts disagree"):
+                        fp.run(window)
+                    self.assertFalse((window.directory / "candidates.json").exists())
+            public.write_json(scan, [late, early])
+            with redirect_stdout(io.StringIO()) as output:
+                fp.run(window)
+            self.assertIn("zero priority fee: 1", output.getvalue())
+            self.assertEqual(json.loads((window.directory / "candidates.json").read_text()), [])
+
+    def test_removed_receipt_log_stops_selection(self):
+        row = swap_log()
+        swap = fp.decode_swap(row)
+        auxiliary = dict(side_event(V2.address, fp.SYNC), removed=True)
+        for location, record in (("swap", receipt(dict(row, removed=True))),
+                                 ("auxiliary", receipt(row, others=[auxiliary]))):
+            with self.subTest(location=location), self.assertRaisesRegex(ValueError, "removed"):
+                fp.select([swap], {7: HEADER}, {swap.tx: record}, {"USDC"})
+
+    def test_block_receipts_require_the_pinned_transaction_list(self):
+        row = receipt(swap_log(tx_index=0))
+        tx = row["transactionHash"]
+        header = dict(HEADER, transactions=[tx])
+        with tempfile.TemporaryDirectory() as temp:
+            window = public.Window(7, 7, True)
+            window.directory = Path(temp)
+            batch = window.directory / f"eth_getBlockReceipts/{HASH}.json"
+            for field in ("blockHash", "blockNumber", "transactionHash", "transactionIndex"):
+                with self.subTest(field=field):
+                    public.write_json(batch, [dict(row, **{field: "0xff"})])
+                    with self.assertRaisesRegex(ValueError, "pinned block"):
+                        window.block_receipts(header)
+            public.write_json(batch, [row, row])
+            with self.assertRaisesRegex(ValueError, "duplicate receipt"):
+                window.block_receipts(header)
+            public.write_json(batch, [])
+            with self.assertRaisesRegex(public.Unavailable, tx):
+                window.block_receipts(header)
+
+    def test_legacy_header_fetches_transactions_by_pinned_hash_once(self):
+        row = receipt(swap_log(tx_index=0))
+        header = dict(HEADER, transactions=[row["transactionHash"]])
+        with tempfile.TemporaryDirectory() as temp, patch("time.sleep"), \
+             patch.object(public, "rpc_batch", side_effect=[[header], [[row]]]) as rpc:
+            window = public.Window(7, 7, True)
+            window.directory = Path(temp)
+            with self.assertRaisesRegex(public.Unavailable, "transactions"):
+                window.block_receipts(HEADER)
+            window.offline = False
+            result = window.block_receipts(HEADER)
+            self.assertEqual(result, {row["transactionHash"]: row})
+            window.offline = True
+            self.assertEqual(window.block_receipts(HEADER), result)
+            self.assertEqual([call.args for call in rpc.call_args_list], [
+                ("eth_getBlockByHash", [[HASH, False]]), ("eth_getBlockReceipts", [["0x7"]]),
+            ])
 
 
 class FilterTest(unittest.TestCase):
@@ -351,7 +443,8 @@ class InputsTest(unittest.TestCase):
             header_dir = window.directory / "eth_getBlockByNumber"
             public.write_json(header_dir / "7.json", HEADER)
             public.write_json(header_dir / "8.json", legacy)
-            with patch.object(public, "rpc_batch", return_value=[dict(legacy, parentHash=HASH)]) as rpc, \
+            complete = dict(legacy, parentHash=HASH, transactions=[])
+            with patch.object(public, "rpc_batch", return_value=[complete]) as rpc, \
                  patch("time.sleep"):
                 with self.assertRaisesRegex(public.Unavailable, "rerun online"):
                     window.headers()
@@ -372,11 +465,10 @@ class InputsTest(unittest.TestCase):
             window.directory = Path(temp)
             header_dir = window.directory / "eth_getBlockByNumber"
             public.write_json(header_dir / "7.json", dict(HEADER, hash=first_hash))
-            public.write_json(header_dir / "8.json", dict(HEADER, number="0x8", parentHash=first_hash))
+            cache_block_receipts(window.directory, dict(HEADER, number="0x8", parentHash=first_hash),
+                                 [receipt(log)])
             public.write_json(header_dir / "9.json", end)
             public.write_json(window.directory / "swaps-7-9.json", [log])
-            public.write_json(window.directory / f"eth_getTransactionReceipt/{log['transactionHash']}.json",
-                              receipt(log))
             with patch.object(fp, "pool_balances", return_value=dict.fromkeys(public.POOLS, 0)), \
                  patch.object(window, "prices", return_value=({100: public.PRICE_UNIT}, 1)), \
                  patch.object(window, "proposers", return_value={}), redirect_stdout(io.StringIO()) as output:
@@ -447,10 +539,7 @@ class InputsTest(unittest.TestCase):
             late = swap_log(tx_index=30, log_index=12)
             sell = swap_log(V2, (0, fp.WEI, 200 * fp.MICRO, 0), tx_index=26, log_index=11)
             public.write_json(window.directory / "swaps-7-7.json", [late, sell, buy])
-            public.write_json(window.directory / "eth_getBlockByNumber/7.json", HEADER)
-            for log, rate in ((buy, 0), (sell, 3)):
-                name = f"eth_getTransactionReceipt/{log['transactionHash']}.json"
-                public.write_json(window.directory / name, receipt(log, rate))
+            cache_block_receipts(window.directory, HEADER, [receipt(buy, 0), receipt(sell, 3), receipt(late)])
             cache_pool_state(window.directory)
             for symbol in ("ETHUSDC", "ETHUSDT"):
                 rows = [candle(second, "201") for second in range(99, 110)]

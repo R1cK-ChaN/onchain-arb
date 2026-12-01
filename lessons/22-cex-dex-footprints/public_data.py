@@ -165,7 +165,8 @@ class Window:
         return result
 
     def headers(self):
-        fields = ("number", "hash", "parentHash", "timestamp", "baseFeePerGas", "miner", "extraData")
+        fields = ("number", "hash", "parentHash", "timestamp", "baseFeePerGas", "miner",
+                  "extraData", "transactions")
         result = self.many(
             "eth_getBlockByNumber", range(self.first, self.last + 1), lambda block: [hex(block), False],
             lambda header: {field: header[field] for field in fields},
@@ -179,12 +180,58 @@ class Window:
         return result
 
     def receipts(self, hashes):
-        fields = ("transactionHash", "blockHash", "transactionIndex", "from", "gasUsed",
+        fields = ("transactionHash", "blockHash", "blockNumber", "transactionIndex", "from", "gasUsed",
                   "effectiveGasPrice", "status", "logs")
         return self.many(
             "eth_getTransactionReceipt", hashes, lambda tx_hash: [tx_hash],
             lambda receipt: {field: receipt[field] for field in fields},
         )
+
+    def block_receipts(self, header):
+        """Account for every transaction in this pinned block, including empty receipts."""
+        block_hash, number = header["hash"], header["number"]
+
+        def load_hashes():
+            block = rpc_batch("eth_getBlockByHash", [[block_hash, False]])[0]
+            if block["hash"] != block_hash or block["number"] != number:
+                raise ValueError("transaction list belongs to a different block")
+            return block["transactions"]
+
+        hashes = header.get("transactions")
+        if hashes is None:
+            hashes = self.cached(f"transactions/{block_hash}", load_hashes)
+        positions = {tx: index for index, tx in enumerate(hashes)}
+        if len(positions) != len(hashes):
+            raise ValueError("duplicate transaction in pinned block")
+
+        def load_batch():
+            time.sleep(1)
+            return rpc_batch("eth_getBlockReceipts", [[number]])[0]
+
+        try:
+            batch = self.cached(f"eth_getBlockReceipts/{block_hash}", load_batch)
+        except Unavailable:
+            batch = []
+        indexed = {}
+
+        def add(row):
+            tx = row["transactionHash"]
+            if (row["blockHash"] != block_hash or row.get("blockNumber", number) != number
+                    or positions.get(tx) != int(row["transactionIndex"], 16)):
+                raise ValueError(f"receipt does not match pinned block and transaction index for {tx}")
+            if tx in indexed:
+                raise ValueError(f"duplicate receipt for {tx}")
+            indexed[tx] = row
+
+        for row in batch:
+            add(row)
+        for tx, row in self.receipts(positions.keys() - indexed.keys()).items():
+            if row["transactionHash"] != tx:
+                raise ValueError(f"receipt does not match requested transaction {tx}")
+            add(row)
+        if indexed.keys() != positions.keys():
+            raise Unavailable(f"incomplete receipts for pinned block {number}")
+        return indexed
 
     def prices(self, symbol, first_second, last_block_second, horizon):
         """Index closes by the first integer second at which each is observable."""

@@ -98,10 +98,48 @@ def first_swaps(swaps):
     return first
 
 
+def active_receipt_logs(logs):
+    for log in logs:
+        if log.get("removed"):
+            raise ValueError("removed log in transaction receipt")
+        yield log
+
+
+def swap_log_key(log):
+    return (int(log["blockNumber"], 16), log["blockHash"], log["transactionHash"],
+            int(log["transactionIndex"], 16), int(log["logIndex"], 16), log["address"].lower(),
+            tuple(topic.lower() for topic in log["topics"]), log["data"].lower())
+
+
+def verified_receipts(window, headers, logs):
+    """Compare the range scan with every receipt in each block where it reported a swap."""
+    reported = defaultdict(Counter)
+    for log in logs:
+        block = int(log["blockNumber"], 16)
+        if headers[block]["hash"] != log["blockHash"]:
+            raise ValueError("a swap log and its numbered block header disagree")
+        reported[block][swap_log_key(log)] += 1
+    receipts = {}
+    for block, expected in reported.items():
+        found = Counter()
+        for tx, receipt in window.block_receipts(headers[block]).items():
+            for log in active_receipt_logs(receipt["logs"]):
+                if (log["address"].lower() not in BY_ADDRESS or not log["topics"]
+                        or log["topics"][0] not in (V2_SWAP, V3_SWAP)):
+                    continue
+                if log["transactionHash"] != tx or log["transactionIndex"] != receipt["transactionIndex"]:
+                    raise ValueError(f"swap log does not match its receipt for {tx}")
+                found[swap_log_key(log)] += 1
+                receipts[tx] = receipt
+        if found != expected:
+            raise ValueError(f"pool log scan and receipts disagree at block {block}")
+    return receipts
+
+
 def single_swap(swap, logs):
     """Count swap events across the receipt, allowing transfers of the two tokens."""
     count, matched, unknown = 0, False, False
-    for log in logs:
+    for log in active_receipt_logs(logs):
         address = log["address"].lower()
         topic = log["topics"][0] if log["topics"] else None
         if topic in (V2_SWAP, V3_SWAP, V4_SWAP):
@@ -335,11 +373,10 @@ def run(window, end_hash=None):
     print(f"Blocks {window.first}..{window.last}, {utc(low)} to {utc(high)}", flush=True)
     print(f"End hash {headers[window.last]['hash']}", flush=True)
     balances = pool_balances(window, headers[window.last]["hash"])
-    swaps = [decode_swap(log) for log in window.logs()]
-    if any(headers[swap.block]["hash"] != swap.block_hash for swap in swaps):
-        raise ValueError("a swap log and its numbered block header disagree")
+    logs = window.logs()
+    receipts = verified_receipts(window, headers, logs)
+    swaps = [decode_swap(log) for log in logs]
     first = first_swaps(swaps)
-    receipts = window.receipts(swap.tx for swap in first)
     prices, listed = {}, set()
     for quote in QUOTES:
         prices[quote], trades = window.prices("ETH" + quote, low, high, max(HORIZONS))
@@ -359,7 +396,8 @@ def run(window, end_hash=None):
     proposers = window.proposers(candidate_headers)
     marks = {trade.swap: at_horizons(trade.swap, timestamp(headers[trade.swap.block]), prices)
              for trade in candidates}
-    print(f"\n{len(swaps)} pool swaps, {len(first)} first in direction, {len(receipts)} full receipts")
+    print(f"\n{len(swaps)} pool swaps, {len(first)} first in direction,"
+          f" {len({swap.tx for swap in first})} transactions with a first swap")
     for reason in ("multiple swaps", "unclassified receipt", "zero priority fee", "unconfirmed Binance market"):
         print(f"{reason}: {rejected[reason]}")
     strict = [trade for trade in candidates if trade.tip_per_gas >= 10**9 and trade.gas <= 400_000]
