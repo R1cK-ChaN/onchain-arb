@@ -1780,6 +1780,29 @@ records the terms and estimate, with no observed determination or payment.
   [Dallas market](https://external-api.kalshi.com/trade-api/v2/markets/KXHIGHTDAL-26NOV30-B60.5).
 - **Checked:** 2026-11-30
 
+### PF-496
+
+Kalshi's GLOBALTEMPERATURE contract lists an expiration time of 10:00 am
+ET. The individual November 30 New York and Dallas markets also specify
+an early close after the data release (PF-100). The general contract and
+the individual fields describe different timing conditions.
+
+- **Source:** [GLOBALTEMPERATURE contract, Expiration time](https://assets.kalshi.com/contract_terms/GLOBALTEMPERATURE.pdf),
+  [New York market](https://external-api.kalshi.com/trade-api/v2/markets/KXHIGHNY-26NOV30-B61.5)
+  and [Dallas market](https://external-api.kalshi.com/trade-api/v2/markets/KXHIGHTDAL-26NOV30-B60.5).
+- **Checked:** 2026-12-01
+
+### PF-497
+
+Kalshi's public `GET /markets/candlesticks` groups candles by market ticker.
+For a one-minute interval, each candle gives the period end and the opening,
+high, low and closing Yes bids and asks. Traded prices and volume have
+separate fields. These aggregates omit the sizes resting at each price and
+the order of changes within a minute.
+
+- **Source:** [Batch Get Market Candlesticks, request and response schema](https://docs.kalshi.com/api-reference/market/batch-get-market-candlesticks.md).
+- **Checked:** 2026-12-01
+
 ## Base
 
 ### PF-63
