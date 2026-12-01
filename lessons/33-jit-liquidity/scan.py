@@ -7,7 +7,7 @@ import sys
 from collections import Counter, defaultdict
 from dataclasses import asdict
 
-from chain import DATA, WETH, Rpc, pool_ranking, read_logs
+from chain import DATA, WETH, BlockState, Rpc, checked_logs, log_identity, pool_ranking
 from costs import fetch_cost_block, swap_call, trace_frames, transaction_costs
 from events import (
     BURN, COLLECT, INITIALIZE, LAYOUT, MINT, SWAP, completed_cycle, decode_log,
@@ -41,21 +41,16 @@ def marked_result(account, price, meta, costs):
                 gross=gross, remainder_wei=net)
 
 
-def log_identity(log):
-    return (log["blockHash"].lower(), log["transactionHash"].lower(), int(log["logIndex"], 16),
-            log["address"].lower(), tuple(t.lower() for t in log["topics"]), log["data"].lower())
-
-
 def analyze_block(rpc, number, raw, candidates, pools):
     events = sorted(map(decode_log, raw), key=lambda e: e.index)
     required = {e.tx for e in events}
     header, receipts, residual = fetch_cost_block(rpc, number, required)
     # Cross-check the log filter against receipts before using the event ordering.
-    from_receipts = {
+    from_receipts = Counter(
         log_identity(log) for r in receipts.values() for log in r["logs"]
         if log["address"].lower() in pools and log["topics"] and log["topics"][0].lower() in LAYOUT
-    }
-    if from_receipts != {log_identity(log) for log in raw}:
+    )
+    if from_receipts != Counter(map(log_identity, raw)):
         raise ValueError(f"pool log scan and receipts disagree at {number}")
     senders = {h: r["from"].lower() for h, r in receipts.items()}
     selected = [(c, external_swaps(c, senders)) for c in candidates]
@@ -63,10 +58,11 @@ def analyze_block(rpc, number, raw, candidates, pools):
     if not selected:
         return []
     mints = [c.mint for c, _ in selected]
+    state = BlockState(rpc, header)
 
     def states(block):
         try:
-            return position_states(rpc, block, mints)
+            return position_states(state, block, mints)
         except RuntimeError:
             return [None] * len(mints)
 
@@ -78,7 +74,7 @@ def analyze_block(rpc, number, raw, candidates, pools):
     ]
     prior_collect_txs = {e.tx for c, _, _, _ in cycles for e in events
                          if e.kind == "Collect" and e.position == c.mint.position and e.index < c.mint.index}
-    swept = swept_collections(events, {h: trace_frames(rpc, h)[0] for h in prior_collect_txs})
+    swept = swept_collections(events, {h: trace_frames(rpc, receipts[h])[0] for h in prior_collect_txs})
     selected = [(c, outside) for c, outside, _, _ in cycles]
     accounting = [position_account(c, events, before, after, swept) for c, _, before, after in cycles]
     tx_groups = []
@@ -99,8 +95,8 @@ def analyze_block(rpc, number, raw, candidates, pools):
         args = {}
         for s in c.swaps:
             indices = by_tx_pool[s.tx, s.pool]
-            args[s.index] = swap_call(rpc, s.tx, s.pool, indices.index(s.index), len(indices))
-        compared = compare_episode(rpc, events, c.mint, c.swaps, args)
+            args[s.index] = swap_call(rpc, receipts[s.tx], s.pool, indices.index(s.index), len(indices))
+        compared = compare_episode(state, events, c.mint, c.swaps, args)
         swaps = [dict(event=asdict(s), tx_sender=senders[s.tx], outside_lp_senders=s in outside,
                       comparison=compared[s.index]) for s in c.swaps]
         a["collects"] = [asdict(e) for e in a["collects"]]
@@ -207,22 +203,35 @@ def summarize(rows):
 
 def scan(rpc, first, last, top):
     finalized = rpc.call("eth_getBlockByNumber", ["finalized", False])
-    if last > int(finalized["number"], 16) and not rpc.offline:
-        finalized = rpc.call("eth_getBlockByNumber", ["finalized", False], refresh=True)
     if not 0 < first <= last <= int(finalized["number"], 16) or top < 1:
         raise ValueError("need a positive pool count and an inclusive, finalized block range")
     endpoints = [rpc.call("eth_getBlockByNumber", [hex(b), False]) for b in (first, last)]
     if [int(h["number"], 16) for h in endpoints] != [first, last]:
         raise ValueError("mismatched start or end block")
-    swaps = read_logs(rpc, first, last, [SWAP])
+    hashes = {}
+
+    def remember(height, block_hash):
+        if hashes.setdefault(height, block_hash.lower()) != block_hash.lower():
+            raise ValueError(f"conflicting block hashes at {height}")
+
+    for header in [finalized, *endpoints]:
+        height = int(header["number"], 16)
+        remember(height, header["hash"])
+        remember(height - 1, header["parentHash"])
+    anchor = endpoints[1]["hash"]
+    swaps = checked_logs(rpc, first, last, [SWAP], anchor=anchor)
+    for log in swaps:
+        remember(int(log["blockNumber"], 16), log["blockHash"])
     counts = Counter(r["address"].lower() for r in swaps)
-    pools = pool_ranking(rpc, last, counts, top)
+    pools = pool_ranking(rpc, anchor, counts, top)
     raw = [r for r in swaps if r["address"].lower() in pools]
     if pools:
-        raw += read_logs(rpc, first, last, [[MINT, BURN, COLLECT, INITIALIZE]], pools)
+        raw += checked_logs(rpc, first, last, [[MINT, BURN, COLLECT, INITIALIZE]], pools, anchor=anchor)
     by_block, pairs = defaultdict(list), defaultdict(list)
     for r in raw:
-        by_block[int(r["blockNumber"], 16)].append(r)
+        height = int(r["blockNumber"], 16)
+        remember(height, r["blockHash"])
+        by_block[height].append(r)
     for c in find_candidates(map(decode_log, raw)):
         pairs[c.mint.block].append(c)
     rows = []

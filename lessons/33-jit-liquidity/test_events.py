@@ -73,9 +73,10 @@ class MatchingTests(unittest.TestCase):
                 data = [amount, 10, 20]
                 log = raw(topic, index, [owner, -120, 60], [2, *data] if topic == MINT else data)
             log["blockHash"] = "0x" + word(42)
+            log["transactionIndex"] = hex(len(receipts))
             logs.append(log)
             receipts[log["transactionHash"]] = {"from": ROUTER if topic == SWAP else OWNER, "logs": [log]}
-        header = {"hash": logs[0]["blockHash"], "miner": OWNER}
+        header = {"hash": logs[0]["blockHash"], "number": "0x2a", "parentHash": "0x" + word(41), "miner": OWNER}
         candidates = find_candidates(map(decode_log, logs))
 
         def states(rpc, number, mints):

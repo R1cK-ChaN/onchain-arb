@@ -37,20 +37,22 @@ class SampleTest(unittest.TestCase):
         collect = raw(COLLECT, 31, ticks, [4, 10, 236])
         # Another swap shares the update receipt.
         other_swap = dict(swap, logIndex=hex(22), transactionHash=update["transactionHash"])
-        header = {"hash": "0x" + "aa" * 32, "miner": address(7)}
+        header = {"hash": "0x" + "aa" * 32, "number": "0x2a", "parentHash": "0x" + "bb" * 32, "miner": address(7)}
         logs = [dict(log, blockHash=header["hash"]) for log in (mint, swap, update, other_swap, burn, collect)]
         receipts = {}
         for log in logs:
             h = log["transactionHash"]
             receipt = receipts.setdefault(h, {
                 "transactionHash": h, "blockHash": header["hash"], "status": 1, "effectiveGasPrice": 1,
+                "transactionIndex": hex(len(receipts)),
                 "gasUsed": 50_000 if h == update["transactionHash"] else 30_000,
                 "from": address(8) if h == swap["transactionHash"] else address(9), "logs": [],
             })
-            receipt["logs"].append(log)
+            log["transactionIndex"] = receipt["transactionIndex"]
+            receipt["logs"].append(dict(log))
 
-        def trace(rpc, h):
-            value = 17 if h == update["transactionHash"] else 0
+        def trace(rpc, receipt):
+            value = 17 if receipt["transactionHash"] == update["transactionHash"] else 0
             return [Frame("CALL", address(9), header["miner"], value, "0x")], "callTracer"
 
         pools = {POOL: {"token0": address(10), "token1": WETH}}
@@ -59,6 +61,9 @@ class SampleTest(unittest.TestCase):
               patch("scan.position_states", return_value=[(0, 0, 0)]),
               patch("scan.compare_episode", return_value=comparisons), patch("costs.trace_frames", trace)):
             row, = analyze_block(None, 42, logs, find_candidates(map(decode_log, logs)), pools)
+            receipts[swap["transactionHash"]]["logs"][0]["removed"] = True
+            with self.assertRaisesRegex(ValueError, "pool log scan and receipts disagree"):
+                analyze_block(None, 42, logs, find_candidates(map(decode_log, logs)), pools)
         self.assertEqual(row["marked"]["gross"], 26)
         self.assertEqual(row["marked"]["remainder_wei"], -139_991)
         self.assertEqual(len(row["costs"]["txs"]), 4)
@@ -130,7 +135,7 @@ class SampleTest(unittest.TestCase):
 
     def test_rate_limit_waits_then_replays_without_network(self):
         busy = urllib.error.HTTPError("https://example.invalid", 429, "", {"Retry-After": "3"}, io.BytesIO(b""))
-        ok = io.BytesIO(json.dumps({"result": ["evidence"]}).encode())
+        ok = io.BytesIO(json.dumps({"id": 1, "result": ["evidence"]}).encode())
         with tempfile.TemporaryDirectory() as tmp, patch("chain.time.sleep") as sleep:
             rpc = Rpc(directory=Path(tmp))
             with patch("chain.urllib.request.urlopen", side_effect=[busy, ok]) as send:

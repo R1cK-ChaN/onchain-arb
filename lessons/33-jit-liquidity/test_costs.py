@@ -20,7 +20,7 @@ class FakeRpc:
         self.replies = replies
         self.calls = []
 
-    def call(self, method, params):
+    def call(self, method, params, *, independent=False, anchor=None):
         self.calls.append((method, params))
         if method not in self.replies:
             raise RuntimeError("trace method unavailable")
@@ -30,12 +30,13 @@ class FakeRpc:
 
 def receipt():
     return dict(transactionHash=TX, blockHash=BLOCK, status="0x1", gasUsed=hex(32),
-                effectiveGasPrice=hex(17), **{"from": LP})
+                effectiveGasPrice=hex(17), to=MINER, logs=[], logsBloom="0x0",
+                cumulativeGasUsed=hex(32), **{"from": LP})
 
 
 def block():
     return dict(hash=BLOCK, difficulty="0x0", miner=MINER, transactions=[TX],
-                baseFeePerGas=hex(13), withdrawals=[])
+                parentHash="0x" + "66" * 32, logsBloom="0x0", baseFeePerGas=hex(13), withdrawals=[])
 
 
 def call(path, sender, to, value=0, children=0, kind="call", data="0x"):
@@ -66,7 +67,7 @@ class CostsTest(unittest.TestCase):
              "action": {"from": LP, "value": "0x2"}, "result": {"address": MINER}},
             {"type": "reward", "action": {"author": MINER, "value": "0x100"}},
         ]
-        self.assertEqual(recipient_flows(flat_frames(reversed(entries), TX), MINER), (55, 3))
+        self.assertEqual(recipient_flows(flat_frames(reversed(entries), dict(receipt(), to=POOL)), MINER), (55, 3))
 
     def test_missing_trace_children_are_unknown(self):
         rpc = FakeRpc(trace_transaction=[call([], LP, MINER, 13, children=1)])
@@ -106,7 +107,7 @@ class CostsTest(unittest.TestCase):
             ],
         }
         rpc = FakeRpc(debug_traceTransaction=call_tree)
-        result = transaction_costs(rpc, block(), [receipt()], [TX])
+        result = transaction_costs(rpc, block(), [dict(receipt(), to=POOL)], [TX])
         self.assertEqual(result["direct_wei"], 23)
         self.assertEqual(result["txs"][0]["trace_method"], "callTracer")
         rpc = FakeRpc()
@@ -131,13 +132,14 @@ class CostsTest(unittest.TestCase):
     def test_fetch_complete_block_with_pinned_balance_reads(self):
         b = dict(block(), number="0x40", gasUsed="0x20")
         r = dict(receipt(), blockNumber="0x40", transactionIndex="0x0")
-        balances = {"0x3f": "0x0", "0x40": hex(128 + 23)}
+        balances = {b["parentHash"]: "0x0", b["hash"]: hex(128 + 23)}
         rpc = FakeRpc(eth_getBlockByNumber=b, eth_getBlockReceipts=[r],
-                      eth_getBalance=lambda params: balances[params[1]])
+                      eth_getBalance=lambda params: balances[params[1]["blockHash"]])
         self.assertEqual(fetch_cost_block(rpc, 64, [TX]), (b, {TX: r}, 23))
         self.assertEqual(rpc.calls, [
-            ("eth_getBlockByNumber", ["0x40", False]), ("eth_getBlockReceipts", ["0x40"]),
-            ("eth_getBalance", [MINER, "0x3f"]), ("eth_getBalance", [MINER, "0x40"]),
+            ("eth_getBlockByNumber", ["0x40", False]), ("eth_getBlockReceipts", [BLOCK]),
+            ("eth_getBalance", [MINER, {"blockHash": b["parentHash"], "requireCanonical": True}]),
+            ("eth_getBalance", [MINER, {"blockHash": BLOCK, "requireCanonical": True}]),
         ])
 
     def test_receipt_fallback_detects_omitted_swap_transaction(self):
@@ -147,14 +149,21 @@ class CostsTest(unittest.TestCase):
         swaps = [raw(SWAP, i, [2, 3], [-11, 41, 1 << 96, 1000, -5]) for i in (31, 37, 42)]
         burn = raw(BURN, 69, ticks, [100, 10, 230])
         logs = [dict(log, blockNumber=hex(number), blockHash=BLOCK) for log in [mint, *swaps, burn]]
-        receipts = {
-            log["transactionHash"]: dict(receipt(), transactionHash=log["transactionHash"],
-                                         blockNumber=hex(number), transactionIndex=hex(i), logs=[log])
-            for i, log in enumerate(logs)
-        }
+        receipts = {}
+        next_log = 0
+        for slot, log in enumerate(logs):
+            log["transactionIndex"] = hex(slot)
+            index = int(log["logIndex"], 16)
+            padding = [dict(log, address=MINER, logIndex=hex(offset), topics=[], data="0x")
+                       for offset in range(next_log, index)]
+            receipts[log["transactionHash"]] = dict(receipt(), transactionHash=log["transactionHash"],
+                blockNumber=hex(number), transactionIndex=hex(slot), cumulativeGasUsed=hex(32 * (slot + 1)),
+                logsBloom="0x1", logs=[*padding, log])
+            next_log = index + 1
         for swap in swaps:
             receipts[swap["transactionHash"]]["from"] = "0x" + "66" * 20
-        header = dict(block(), number=hex(number), transactions=list(receipts), gasUsed=hex(32 * len(logs)))
+        header = dict(block(), number=hex(number), transactions=list(receipts), gasUsed=hex(32 * len(logs)),
+                      logsBloom="0x1")
         filtered = [log for log in logs if log["logIndex"] != hex(42)]
         candidates = find_candidates(map(decode_log, filtered))
         visible_receipts = [receipts[log["transactionHash"]] for log in filtered]
@@ -180,10 +189,10 @@ class CostsTest(unittest.TestCase):
             call([2], LP, POOL, data=swap_data(False, -43, 1201)),
         ]
         rpc = FakeRpc(trace_transaction=entries)
-        self.assertEqual(swap_call(rpc, TX, POOL, 1, 2), (False, -43, 1201))
-        self.assertEqual(swap_call(rpc, TX, POOL, 0, 2), (True, 72, 910))
-        self.assertIsNone(swap_call(rpc, TX, POOL, 0, 1))
-        self.assertIsNone(swap_call(rpc, TX, POOL, 2, 2))
+        self.assertEqual(swap_call(rpc, receipt(), POOL, 1, 2), (False, -43, 1201))
+        self.assertEqual(swap_call(rpc, receipt(), POOL, 0, 2), (True, 72, 910))
+        self.assertIsNone(swap_call(rpc, receipt(), POOL, 0, 1))
+        self.assertIsNone(swap_call(rpc, receipt(), POOL, 2, 2))
 
 
 if __name__ == "__main__":

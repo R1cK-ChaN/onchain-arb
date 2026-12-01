@@ -3,6 +3,8 @@
 from collections import Counter
 from dataclasses import dataclass
 
+from chain import CacheMiss, canonical, log_identity
+
 
 def quantity(value):
     return int(value, 16) if isinstance(value, str) else int(value)
@@ -15,7 +17,8 @@ def receipt_fees(receipt, base_fee):
     if price < base_fee:
         raise ValueError("receipt gas price below block base fee")
     blob_fee = 0
-    if quantity(receipt.get("type", 0)) == 3 or receipt.get("blobGasUsed") is not None:
+    if (quantity(receipt.get("type", 0)) == 3 or receipt.get("blobGasUsed") is not None
+            or receipt.get("blobGasPrice") is not None):
         blob_fee = quantity(receipt["blobGasUsed"]) * quantity(receipt["blobGasPrice"])
     execution_fee = gas_used * price
     return {
@@ -49,10 +52,57 @@ def block_residual(block, receipts, balance_before, balance_after):
         residual -= fees["priority_wei"]
         if receipt["from"].lower() == recipient:
             residual += fees["gas_wei"]
-    for withdrawal in block.get("withdrawals", []):
+    withdrawals = block["withdrawals"] if block.get("withdrawalsRoot") is not None else block.get("withdrawals", [])
+    for withdrawal in withdrawals:
         if withdrawal["address"].lower() == recipient:
             residual -= quantity(withdrawal["amount"]) * 10**9
     return residual
+
+
+def check_block_receipts(block, ordered):
+    number = quantity(block["number"])
+    next_log = gas = blob_gas = block_bloom = 0
+    for index, receipt in enumerate(ordered):
+        logs = receipt["logs"]
+        if not isinstance(logs, list) or (logs and quantity(receipt["status"]) != 1):
+            raise ValueError(f"invalid logs in receipt at {number}, index {index}")
+        bloom = quantity(receipt["logsBloom"])
+        if bool(logs) != bool(bloom):
+            raise ValueError(f"receipt bloom disagrees with logs at {number}, index {index}")
+        block_bloom |= bloom
+        for log in logs:
+            if (log.get("removed") or quantity(log["logIndex"]) != next_log
+                    or log["transactionHash"].lower() != receipt["transactionHash"].lower()
+                    or quantity(log["transactionIndex"]) != index
+                    or quantity(log["blockNumber"]) != number or log["blockHash"].lower() != block["hash"].lower()):
+                raise ValueError(f"log does not match block {number}, index {index}")
+            next_log += 1
+        gas += quantity(receipt["gasUsed"])
+        if gas != quantity(receipt["cumulativeGasUsed"]):
+            raise ValueError(f"wrong cumulative gas at {number}, index {index}")
+        receipt_fees(receipt, quantity(block.get("baseFeePerGas", 0)))
+        blob_gas += quantity(receipt.get("blobGasUsed") or 0)
+    if gas != quantity(block["gasUsed"]) or blob_gas != quantity(block.get("blobGasUsed") or 0):
+        raise ValueError(f"execution or blob gas total disagrees with block {number}")
+    if block_bloom != quantity(block["logsBloom"]):
+        raise ValueError(f"receipt blooms disagree with block {number}")
+
+
+def check_final_log(rpc, block, indexed):
+    """Walk back from the header's last transaction, independently of the bulk logs (PF-179)."""
+    if not quantity(block["logsBloom"]):
+        return
+    for tx_hash in reversed(block["transactions"]):
+        receipt = indexed[tx_hash.lower()]
+        reference = rpc.call("eth_getTransactionReceipt", [tx_hash], independent=True)
+        if (any(reference[key].lower() != receipt[key].lower() for key in ("blockHash", "transactionHash"))
+                or any(quantity(reference[key]) != quantity(receipt[key])
+                       for key in ("blockNumber", "transactionIndex", "status"))):
+            raise ValueError("separate receipt for final log belongs to another block or slot")
+        if list(map(log_identity, reference["logs"])) != list(map(log_identity, receipt["logs"])):
+            raise ValueError(f"final log list disagrees at {tx_hash}")
+        if reference["logs"]:
+            return
 
 
 def fetch_cost_block(rpc, number, required_hashes=()):
@@ -62,12 +112,14 @@ def fetch_cost_block(rpc, number, required_hashes=()):
     if quantity(block["number"]) != number:
         raise ValueError("unexpected block number")
     expected = [h.lower() for h in block["transactions"]]
+    if len(set(expected)) != len(expected):
+        raise ValueError(f"duplicate transaction in block {number}")
     required = {h.lower() for h in required_hashes}
     if not required.issubset(expected):
         raise ValueError("candidate transaction absent from block")
     try:
-        rows = rpc.call("eth_getBlockReceipts", [tag])
-    except RuntimeError:
+        rows = rpc.call("eth_getBlockReceipts", [block["hash"]])
+    except (RuntimeError, CacheMiss):
         rows = []
     indexed = {}
 
@@ -90,13 +142,13 @@ def fetch_cost_block(rpc, number, required_hashes=()):
             raise ValueError("unexpected receipt transaction hash")
         add_receipt(r)
 
+    check_block_receipts(block, (indexed[tx_hash] for tx_hash in expected))
+    check_final_log(rpc, block, indexed)
     residual = None
-    if len(indexed) == len(expected) and quantity(block["difficulty"]) == 0:
-        if sum(quantity(r["gasUsed"]) for r in indexed.values()) != quantity(block["gasUsed"]):
-            raise ValueError("receipt gas does not sum to the pinned block's gas used")
+    if quantity(block["difficulty"]) == 0:
         try:
-            before = rpc.call("eth_getBalance", [block["miner"], hex(number - 1)])
-            after = rpc.call("eth_getBalance", [block["miner"], tag])
+            before = rpc.call("eth_getBalance", [block["miner"], canonical(block["parentHash"])])
+            after = rpc.call("eth_getBalance", [block["miner"], canonical(block["hash"])])
         except RuntimeError:
             pass  # Receipt and transaction trace accounting can still proceed.
         else:
@@ -121,15 +173,32 @@ def frame(kind, sender, to, value, data="0x"):
     return Frame(kind, sender.lower(), to.lower(), quantity(value), data.lower())
 
 
-def flat_frames(entries, tx_hash):
+class TraceMismatch(ValueError):
+    """Trace evidence contradicts the receipt requested by the caller."""
+
+
+def check_trace_identity(node, receipt):
+    for field in ("transactionHash", "blockHash"):
+        if field in node and node[field].lower() != receipt[field].lower():
+            raise TraceMismatch(f"trace disagrees with receipt {field}")
+
+
+def check_root(root, receipt):
+    target = receipt["to"] or receipt.get("contractAddress")
+    kinds = {"CREATE", "CREATE2"} if receipt["to"] is None else {"CALL"}
+    if (root.sender != receipt["from"].lower() or root.kind not in kinds
+            or (target is not None and root.to != target.lower())):
+        raise TraceMismatch("root trace disagrees with successful receipt")
+
+
+def flat_frames(entries, receipt):
     """Parity/Erigon trace addresses identify descendants of reverted frames."""
     nodes = {}
     children = Counter()
     for entry in entries:
         if entry["type"] == "reward":
             continue
-        if entry.get("transactionHash", tx_hash).lower() != tx_hash.lower():
-            raise ValueError("mixed transactions in trace")
+        check_trace_identity(entry, receipt)
         path = tuple(entry["traceAddress"])
         if path in nodes:
             raise ValueError("duplicate trace address")
@@ -138,6 +207,8 @@ def flat_frames(entries, tx_hash):
             children[path[:-1]] += 1
     if () not in nodes:
         raise ValueError("missing top-level trace")
+    if nodes[()].get("error"):
+        raise TraceMismatch("reverted root trace for successful receipt")
     reverted = set()
     for path, node in sorted(nodes.items()):
         if path and path[:-1] not in nodes:
@@ -150,37 +221,50 @@ def flat_frames(entries, tx_hash):
         action = node["action"]
         kind = node["type"]
         if kind == "call":
-            yield frame(action["callType"].upper(), action["from"], action["to"],
-                        action.get("value"), action["input"])
+            result = frame(action["callType"].upper(), action["from"], action["to"],
+                           action.get("value"), action["input"])
         elif kind == "create":
-            yield frame("CREATE", action["from"], node["result"]["address"], action["value"])
+            result = frame("CREATE", action["from"], node["result"]["address"], action["value"])
         elif kind in {"suicide", "selfdestruct"}:
-            yield frame("SELFDESTRUCT", action["address"], action["refundAddress"], action["balance"])
+            result = frame("SELFDESTRUCT", action["address"], action["refundAddress"], action["balance"])
         else:
             raise ValueError("unrecognized trace type " + kind)
+        if not path:
+            check_root(result, receipt)
+        yield result
 
 
-def nested_frames(node):
+def nested_frames(node, receipt, *, root=True):
     """Geth callTracer. A failed call rolls back its entire subtree."""
+    check_trace_identity(node, receipt)
     if node.get("error"):
+        if root:
+            raise TraceMismatch("reverted root trace for successful receipt")
         return
-    yield frame(node["type"].upper(), node["from"], node["to"], node.get("value"),
-                node.get("input", "0x"))
+    result = frame(node["type"].upper(), node["from"], node["to"], node.get("value"), node.get("input", "0x"))
+    if root:
+        check_root(result, receipt)
+    yield result
     for child in node.get("calls", []):
-        yield from nested_frames(child)
+        yield from nested_frames(child, receipt, root=False)
 
 
-def trace_frames(rpc, tx_hash):
+def trace_frames(rpc, receipt):
     """Try both read-only transaction trace formats. Keep unavailable distinct from zero."""
+    tx_hash = receipt["transactionHash"]
     try:
         entries = rpc.call("trace_transaction", [tx_hash])
-        return list(flat_frames(entries, tx_hash)), "trace_transaction"
-    except (RuntimeError, ValueError, KeyError, TypeError, AttributeError):
+        return list(flat_frames(entries, receipt)), "trace_transaction"
+    except TraceMismatch:
+        raise
+    except (CacheMiss, RuntimeError, ValueError, KeyError, TypeError, AttributeError):
         pass
     try:
         root = rpc.call("debug_traceTransaction", [tx_hash, {"tracer": "callTracer"}])
-        return list(nested_frames(root)), "callTracer"
-    except (RuntimeError, ValueError, KeyError, TypeError, AttributeError):
+        return list(nested_frames(root, receipt)), "callTracer"
+    except TraceMismatch:
+        raise
+    except (CacheMiss, RuntimeError, ValueError, KeyError, TypeError, AttributeError):
         return None, None
 
 
@@ -212,7 +296,7 @@ def transaction_costs(rpc, block, receipts, tx_hashes, shared_hashes=()):
         if quantity(r["status"]) == 0:
             frames, source = [], "reverted receipt"
         else:
-            frames, source = trace_frames(rpc, tx_hash)
+            frames, source = trace_frames(rpc, r)
             if not frames:
                 frames, source = None, None
         incoming = outgoing = direct = None
@@ -236,9 +320,9 @@ def transaction_costs(rpc, block, receipts, tx_hashes, shared_hashes=()):
                 reason=", ".join(reasons) or None)
 
 
-def swap_call(rpc, tx_hash, pool, occurrence=0, expected_count=1):
+def swap_call(rpc, receipt, pool, occurrence=0, expected_count=1):
     """Read successful calls to this pool in execution order (a V3 pool locks during swap)."""
-    frames, _ = trace_frames(rpc, tx_hash)
+    frames, _ = trace_frames(rpc, receipt)
     if frames is None:
         return None
     calls = [f.data for f in frames if f.kind == "CALL" and f.to == pool.lower()

@@ -1,6 +1,6 @@
 # Lesson 33: Just-in-time liquidity on Uniswap V3
 
-In Ethereum blocks **20,000,000–20,002,047**, 102 positions in the five busiest Uniswap V3 pools opened and closed around **123 distinct external swaps**. Of those positions, 101 supplied active liquidity during a verified fill. After charging the provider's full transactions, **62 of the 96 positions with an individual remainder ended below zero**. The other six shared transaction costs in pairs. [Position and swap tables](observations.md).
+In the logs recorded for Ethereum blocks **20,000,000–20,002,047**, 102 positions in the five Uniswap V3 pools with the most recorded swaps opened and closed around **123 distinct external swaps**. Of those positions, 101 supplied active liquidity during a verified fill. After charging the provider's full transactions, **62 of the 96 positions with an individual remainder ended below zero**. The other six shared transaction costs in pairs. [Position and swap tables](observations.md).
 
 ## Run it
 
@@ -10,15 +10,17 @@ From the repository root, with Python 3.10 or later:
 python3 lessons/33-jit-liquidity/scan.py
 ```
 
-The defaults are `--first 20000000 --last 20002047 --top 5`. Both endpoint blocks are included. The script ranks pools by swap count. It reads the free public dRPC endpoint, checks finality, asks for logs in batches of 100 blocks, batches contract reads with Multicall3 (PF-22), and backs off on rate limits. It saves the RPC evidence and a per-position JSON report under the ignored `data/` directory. A cold run needs historical pool state and transaction traces.
+The defaults are `--first 20000000 --last 20002047 --top 5`. Both endpoint blocks are included. The scanner checks finality and compares 100-block log queries from the free dRPC and MEV Blocker endpoints. It batches contract reads with Multicall3 at a canonical block hash (PF-22, PF-200) and backs off on rate limits. It caches the responses under `data/rpc/v2/` and writes a per-position JSON report under `data/`. A cold run needs historical pool state and transaction traces.
 
 ## What it does
 
-1. Count Swap logs by emitter. In descending count order, verify each contender's token pair and fee with the canonical factory at the final block. Break ties by ascending pool address. See PF-55, PF-75 and PF-275.
+1. Compare both providers' Swap lists before ranking emitters. Compare their Mint, Burn, Collect and Initialize lists before selecting candidate blocks. A disagreement stops the scan. Verify each contender's token pair and fee with the canonical factory at the final block, including contenders with a zero fee. A malformed factory answer stops the ranking. Break ties by ascending pool address. See PF-55, PF-75, PF-275 and PF-434.
 2. Order pool logs by block and log index. For one owner and tick range, count the Mint that opens an empty liquidity balance and the first Burn that returns it to zero. Require an enclosed same-pool Swap whose transaction sender differs from both the opening and closing senders. Check the pool logs against receipts for every transaction listed in each candidate block. Use the parent liquidity, or work back from the ending liquidity through all the block's edits. An earlier Initialize in the same pool also establishes an empty starting account. Skip pairs whose opening or closure cannot be established. See PF-82, PF-179, PF-270, PF-271 and PF-296.
 3. For a single deposit into an empty account, sum the collections through the next liquidity change after closure, or block end. Once collections cover the principal credited by all burns in both tokens, the excess is collected fees. This also works for a split burn. If the parent read is missing, the ending liquidity can prove the position opened at zero. To attribute fees, the scanner also needs evidence of zero amounts owed at opening, such as a prior traced collection that emptied both balances with no later credits before the mint. For a single mint and burn, value the signed change in principal at the price just after the last enclosed swap. All amounts are integers in raw token units. See PF-56 and PF-272.
 4. Add fees to the change in principal in each token. Convert the combined amount to WETH and round down once for these WETH pools. Deduct the full receipt gas and net ETH paid to the fee recipient for each distinct mint, burn and collect transaction, including a separate zero-liquidity burn that updates fees. When several positions share a receipt, report their combined remainder and charge it once. Keep the whole-block recipient balance reconciliation separate. See PF-1, PF-6, PF-271 and PF-274.
 5. Rebuild the pool from its parent state and earlier logs. Replay each traced swap with its direction, signed amount and price limit. Check input, output, ending price, tick and active liquidity against the Swap event. Measure the deposit's share at entry and at each verified paid step. After a partial burn of a single deposit, use its remaining liquidity. Removing the deposit would leave that burn unfunded, so the scanner reports only the observed share for those swaps. Where the comparison is possible, remove the mint and replay the same call. Carry the alternate state forward while the calls are verified and fill the same fixed input or output. If a fill changes, later swaps start at their observed pre-swap prices. Label those comparisons conditional and exclude them from the better, worse and equal counts. See PF-56 through PF-58, PF-75 and PF-273.
+
+For each candidate block, the scanner checks log order, receipt and block blooms, cumulative execution gas and total blob gas. Starting at the last transaction in the header, it requests receipts by hash from the second provider through the last receipt with logs. It checks each trace's root sender and target against the receipt, along with any transaction or block hash in the trace. The two recipient balance reads use the parent and child hashes from the same header. See PF-179, PF-200, PF-236 and PF-435.
 
 ## Observed
 
@@ -66,6 +68,10 @@ Adding the 96 individual remainders and the three paired remainders gives the sa
 
 ## What this lesson cannot tell
 
+The original recording for blocks 20,000,000–20,002,047 has 42 range replies from one provider. Within the 97 candidate blocks, the Swap lists match the bulk receipts across all emitters. A missing event elsewhere could have kept a block out of the sample. The archive also lacks separate receipts by hash for the final log check. A missing suffix can leave the log indices and blooms consistent (PF-179).
+
+The original pool and balance requests selected state by height. Their returned values can be replayed, but their block hashes cannot be independently recovered from those values. The cache kept RPC results without the reply IDs, HTTP headers or retry history.
+
 The count covers five pools in blocks 20,000,000–20,002,047. Different senders can have the same controller, so the count cannot establish how many independent providers traded around other people. Failed bundles leave no swap in the window. Other trades, separate payments and off-chain hedges can change a provider's profit. Selling the inventory at the price used to value it was not tested. [Uniswap's JIT liquidity study](https://blog.uniswap.org/jit-liquidity).
 
 The replay holds each pool call's amount and price limit fixed. In the unequal-fill example at block 20,000,876, a router might change the next hop or revert. No whole route, alternative order or builder bid was replayed.
@@ -81,13 +87,15 @@ python3 -B -m unittest discover -s lessons/33-jit-liquidity -v
 
 The tests cover an omitted swap in the receipt fallback, split burns, reused ranges with a missing parent read, new pool initialization, separate fee-update receipts and shared costs. A two-swap test checks that a later comparison restarted at the observed price is counted as conditional.
 
-With the RPC cache present, rebuild the report and compare the published tables byte for byte. This scan made zero network requests.
+With the original recording installed, replay its numbered reads and compare the report, ledger and figure to the saved versions. This read-only test also checks all 526 saved Multicall replies and the receipt and trace checks supported by the archive. It makes zero network requests.
 
 ```bash
 cd lessons/33-jit-liquidity
-python3 -B scan.py --offline
+python3 -B -m unittest -v test_recording
 python3 -B ledger.py data/report-20000000-20002047-top5.json | cmp - observations.md
 ```
+
+With a cache from a new scan, `python3 -B scan.py --offline` also requires both providers' range lists, the separate receipts for the final log check and the hash-selected pool state.
 
 The JSON records the block times, pool counts and each swap comparison. From the same directory, sum the window account in wei and cross-check it against the individual and paired remainders.
 
