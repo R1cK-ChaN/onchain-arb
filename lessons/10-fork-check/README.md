@@ -9,25 +9,27 @@ ETH (PF-8).
 
 ## Run it
 
-From the repository root, use the revision of the lesson 9 census that
-selected the inputs below. It batches the pool reads with Multicall3
-(PF-22). The Foundry test checks the block and the saved tokens, inputs
-and quotes before comparing the round trips with the published totals.
+From the repository root, run the pinned censuses and then the fork tests.
+Use Python 3, a Git clone containing the two census revisions, Forge and
+a locally installed solc 0.8.30.
 
 ```bash
-lesson=lessons/10-fork-check
-export RPC_URL=https://eth.drpc.org
-mkdir -p "$lesson/data"
-git show 2a3802d24f77370b6da34c3ef213b8a52e69994a:lessons/09-long-tail-census/census.py > "$lesson/data/census.py"
-python3 "$lesson/data/census.py" --block 26527251 --top 0 --save "$lesson/data/candidates.json"
-CHECK_PUBLISHED=true ~/.foundry/bin/forge test --offline --root "$lesson" --match-contract LongTailTest -j 1 \
-  --compute-units-per-second 160 --fork-retries 4 --fork-retry-backoff 3000 -vv
+L=lessons/10-fork-check
+mkdir -p "$L/data"
+python3 -B "$L/census_evidence.py" > "$L/data/census-online.txt"
+python3 -B "$L/fork_check.py" > "$L/data/comparison.json"
+python3 -B "$L/figures.py" --online
 ```
 
-You need a Git clone of the repository, Python 3, [Foundry](https://getfoundry.sh)
-and solc 0.8.30. `--offline` uses the installed compiler. The fork still reads
-missing state from the RPC. Keep the candidates file in the ignored
-`data/` directory to repeat the test without running the census again.
+The census reads the three published blocks through dRPC. It batches pool
+lookups with Multicall3 (PF-22). At block 26503367 it runs both published
+search revisions on the same replies. Both commands accept
+`--sample 26527251` to run just the main observation. The census revisions are
+`c722f1e` (original input) and `2a3802d` (revised input).
+An interrupted run can reuse its completed RPC reads. The fork uses a
+local, read-only RPC proxy with Forge's storage cache disabled. All swaps
+execute inside Forge.
+Each online test saves its JSON output with gas and event logs.
 
 ## What it does
 
@@ -150,14 +152,59 @@ the census gas allowance. Lesson 14 did not measure that route's gas.
 ```
 
 `inputs` and `predicted` are WETH amounts in wei, as decimal strings.
-`CANDIDATES` sets another path and `RPC_URL` another endpoint. For a
-different census, set `CHECK_PUBLISHED=false` on the Forge command. It
-still checks each quote at the file's block. Three empty arrays give
-zero candidates and zero totals.
+When calling Forge directly, `CANDIDATES` selects the input file and
+`RPC_URL` selects the endpoint. Set `CHECK_PUBLISHED=false` for a
+different census. The test still checks each quote at the file's block.
+Three empty arrays give zero candidates and zero totals.
 
 ## Offline checks
 
-Run from the repository root with Forge and solc 0.8.30 installed.
+From the repository root, run the following command with the saved
+`data/` directory, Forge and solc 0.8.30. The script rebuilds the census
+inputs, restores the block environment, accounts and storage from the raw
+replies, and runs the same Solidity tests. It checks the gas and event
+logs for each test and compares the reports and figure byte for byte.
+It uses local files only.
+
+```bash
+sh lessons/10-fork-check/data/replay.sh
+```
+
+On 2026-12-01 UTC we started with an empty `data/` directory and one
+provider, dRPC. The earlier cache held only the 28-candidate file for
+block 26499575. Its 2,588 bytes matched the fresh census exactly.
+Each `rpc-<block>.sqlite3` contains the raw upstream response bodies
+and the host, method, parameters, UTC time, attempt number, HTTP status
+and `Retry-After` for each request. HTTP 429 interrupted the first census
+and fork runs. At block 26503367 a Forge read also timed out while the proxy waited for
+dRPC. Successful reads were reused on retry. The failed Forge outputs
+are kept beside the completed runs.
+
+From 10:40 to 11:12 UTC the recorder made 3,816 public HTTP requests.
+It received 3,644 successful replies, 171 HTTP 429s and one HTTP 408.
+All 69 comparisons in `data/comparison.json` agreed, including the
+outcome table and figure at 26527251, the small buy at 26499575 and
+the four one-wei differences between the two input sets at 26503367.
+Offline execution reproduced all eight test results, including gas and
+event logs. The reports and figure matched the online outputs byte for byte.
+These are local fork measurements. Forge sent no transactions.
+The separate 3,210-trial experiment is cited from lesson 14. We checked
+its published table and summary. Its trials were not rerun here.
+
+The individual replay commands also work with a fresh capture.
+
+```bash
+L=lessons/10-fork-check
+python3 -B "$L/census_evidence.py" --offline > "$L/data/census-replay.txt"
+cmp "$L/data/census-online.txt" "$L/data/census-replay.txt"
+python3 -B "$L/fork_check.py" --offline > "$L/data/comparison-replay.json"
+cmp "$L/data/comparison.json" "$L/data/comparison-replay.json"
+cmp "$L/data/fork/requests.json" "$L/data/fork-replay/requests.json"
+python3 -B "$L/figures.py" --offline
+cmp "$L/data/fork/26527251/round-trip-outcomes.svg" "$L/data/fork-replay/26527251/round-trip-outcomes.svg"
+```
+
+The fixture tests also work with an empty evidence directory.
 
 ```bash
 python3 lessons/10-fork-check/figures.py

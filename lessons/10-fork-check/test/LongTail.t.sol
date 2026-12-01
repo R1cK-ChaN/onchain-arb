@@ -14,6 +14,7 @@ interface IFactory {
 /// The Foundry cheatcodes used in the local test process.
 interface Vm {
     function createSelectFork(string calldata url, uint256 blockNumber) external returns (uint256);
+    function loadAllocs(string calldata path) external;
     function envOr(string calldata name, string calldata defaultValue) external view returns (string memory);
     function envOr(string calldata name, bool defaultValue) external view returns (bool);
     function deal(address account, uint256 newBalance) external;
@@ -317,9 +318,15 @@ contract LongTailTest is CandidateCheck {
     function setUp() public {
         string memory path = vm.envOr("CANDIDATES", string.concat(vm.projectRoot(), "/data/candidates.json"));
         json = vm.readFile(path);
-        string memory url = vm.envOr("RPC_URL", string("https://ethereum-rpc.publicnode.com"));
-        // The fork must be the block the census read, or its numbers mean nothing here.
-        vm.createSelectFork(url, vm.parseJsonUint(json, ".block"));
+        uint256 height = vm.parseJsonUint(json, ".block");
+        string memory allocation = vm.envOr("FORK_CHECK_ALLOCS", string(""));
+        if (bytes(allocation).length == 0) {
+            string memory url = vm.envOr("RPC_URL", string("https://ethereum-rpc.publicnode.com"));
+            vm.createSelectFork(url, height);
+        } else {
+            vm.loadAllocs(allocation);
+        }
+        require(block.number == height, "wrong census block");
 
         probe = new RoundTripProbe();
         vm.deal(address(this), 10_000 ether);

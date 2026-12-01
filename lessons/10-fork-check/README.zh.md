@@ -6,19 +6,17 @@
 
 ## 运行方法
 
-在仓库根目录运行以下命令，取出本次观测所用版本的第 9 课普查脚本。脚本通过 Multicall3 批量读取池子状态（PF-22）。Foundry 测试先核对区块、候选代币、投入量和报价，再执行往返交易，核对公布的汇总结果。
+在仓库根目录先重跑指定区块的普查，再运行 fork 测试。需要 Python 3、包含两版普查脚本的 Git 仓库、Forge，以及本机安装的 solc 0.8.30。
 
 ```bash
-lesson=lessons/10-fork-check
-export RPC_URL=https://eth.drpc.org
-mkdir -p "$lesson/data"
-git show 2a3802d24f77370b6da34c3ef213b8a52e69994a:lessons/09-long-tail-census/census.py > "$lesson/data/census.py"
-python3 "$lesson/data/census.py" --block 26527251 --top 0 --save "$lesson/data/candidates.json"
-CHECK_PUBLISHED=true ~/.foundry/bin/forge test --offline --root "$lesson" --match-contract LongTailTest -j 1 \
-  --compute-units-per-second 160 --fork-retries 4 --fork-retry-backoff 3000 -vv
+L=lessons/10-fork-check
+mkdir -p "$L/data"
+python3 -B "$L/census_evidence.py" > "$L/data/census-online.txt"
+python3 -B "$L/fork_check.py" > "$L/data/comparison.json"
+python3 -B "$L/figures.py" --online
 ```
 
-需要用 Git 克隆本仓库，并安装 Python 3、[Foundry](https://getfoundry.sh) 和 solc 0.8.30。`--offline` 使用本地编译器。fork 仍会通过 RPC 读取缺少的状态。候选文件保存在 Git 忽略的 `data/` 目录中，下次可以直接运行测试。
+普查通过 dRPC 读取已公布的三个区块，用 Multicall3 批量查询池子（PF-22）。在区块 26503367，两版搜索算法使用同一批原始回复。两条测量命令都支持 `--sample 26527251`，可以只重跑主观测。原版普查为 `c722f1e`，修订版为 `2a3802d`。中断后再次运行会复用已经保存的回复。Forge 关闭自身的存储缓存，通过本机只读 RPC 代理获取区块状态。所有兑换都在 Forge 进程中执行，每次在线测试都会保存包含 gas 和事件日志的 JSON 输出。
 
 ## 测试步骤
 
@@ -75,11 +73,34 @@ CHECK_PUBLISHED=true ~/.foundry/bin/forge test --offline --root "$lesson" --matc
 {"block": 26527251, "tokens": ["0x..."], "inputs": ["..."], "predicted": ["..."]}
 ```
 
-`inputs` 和 `predicted` 都是以 wei 为单位的 WETH 数量，用十进制字符串表示。`CANDIDATES` 可以指定其他文件路径，`RPC_URL` 可以指定其他节点。测试另一份普查结果时，在 Forge 命令前设置 `CHECK_PUBLISHED=false`。测试仍会在文件指定的区块核对每笔报价。三个数组都为空时，候选数和各项汇总均为零。
+`inputs` 和 `predicted` 都是以 wei 为单位的 WETH 数量，用十进制字符串表示。直接调用 Forge 时，用 `CANDIDATES` 指定输入文件，用 `RPC_URL` 指定节点。测试其他普查结果时，设置 `CHECK_PUBLISHED=false`。测试仍会在文件指定的区块核对每笔报价。三个数组都为空时，候选数和各项汇总均为零。
 
 ## 离线检查
 
-安装 Forge 和 solc 0.8.30 后，从仓库根目录运行以下命令。
+准备好保存的 `data/` 目录以及 Forge 和 solc 0.8.30 后，在仓库根目录运行以下命令。脚本重新生成普查输入，从原始回复恢复区块环境、账户和存储，再次执行同一组 Solidity 测试。它核对测试消耗的 gas 和事件日志，并逐字节比较报告和重新生成的图。整个过程只读取本地文件。
+
+```bash
+sh lessons/10-fork-check/data/replay.sh
+```
+
+2026-12-01（UTC），我们从空的 `data/` 目录开始重跑，只使用 dRPC 一个节点服务。旧缓存中只有区块 26499575 的 28 个候选，文件的 2,588 个字节与新普查结果完全相同。每份 `rpc-<block>.sqlite3` 都保留了上游响应的原始字节，以及每次请求的主机、方法、参数、UTC 时间、尝试序号、HTTP 状态和 `Retry-After`。第一次普查和第一次 fork 测试都曾因 HTTP 429 中断。在区块 26503367，代理等待 dRPC 恢复时，Forge 的一次读取也超时了。重试复用了已经保存的成功回复，失败的 Forge 输出与成功输出一起保留。
+
+UTC 10:40 至 11:12，共发出 3,816 次公网 HTTP 请求，收到 3,644 份成功回复、171 次 HTTP 429 和 1 次 HTTP 408。`data/comparison.json` 中的 69 项均与公布值相同，包括区块 26527251 的结果表和图、区块 26499575 的小额买入，以及区块 26503367 两组投入量下各相差 1 wei 的四笔亏损。离线执行复现了全部 8 项测试结果，包括测试消耗的 gas 和事件日志。报告和图与在线输出逐字节相同。兑换只在本地 fork 中执行，Forge 没有发送交易。正文引用的 3,210 次试验来自第 14 课，本次只核对了该课公布的表格和汇总，未重跑这组试验。
+
+如果刚从空目录完成在线采集，也可以逐条运行。
+
+```bash
+L=lessons/10-fork-check
+python3 -B "$L/census_evidence.py" --offline > "$L/data/census-replay.txt"
+cmp "$L/data/census-online.txt" "$L/data/census-replay.txt"
+python3 -B "$L/fork_check.py" --offline > "$L/data/comparison-replay.json"
+cmp "$L/data/comparison.json" "$L/data/comparison-replay.json"
+cmp "$L/data/fork/requests.json" "$L/data/fork-replay/requests.json"
+python3 -B "$L/figures.py" --offline
+cmp "$L/data/fork/26527251/round-trip-outcomes.svg" "$L/data/fork-replay/26527251/round-trip-outcomes.svg"
+```
+
+以下测试也可以在没有实测数据的情况下运行。
 
 ```bash
 python3 lessons/10-fork-check/figures.py
