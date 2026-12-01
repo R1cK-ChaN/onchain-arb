@@ -1,14 +1,9 @@
 """Capture public Polymarket order books and revisit each broken mirror."""
 
-import gzip
 import json
 import time
-import urllib.error
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
-from http.client import HTTPException
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 from evidence import compare, has_paired_quote
@@ -24,70 +19,24 @@ def utc_now():
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
-def retry_delay(header, attempt):
-    delay = 2**attempt
-    if not header:
-        return delay
-    try:
-        return max(delay, int(header))
-    except ValueError:
-        try:
-            return max(delay, parsedate_to_datetime(header).timestamp() - time.time())
-        except (ValueError, TypeError, OverflowError):
-            return delay
+def utc_instant(value):
+    if not isinstance(value, str):
+        raise ValueError("expected a UTC timestamp")
+    instant = datetime.fromisoformat(value)
+    if instant.utcoffset() != timedelta(0):
+        raise ValueError("expected a UTC timestamp")
+    return instant
 
 
-def fetch(url, payload, now_ns):
-    """Return JSON and the interval of the attempt that actually supplied it."""
-    body = None if payload is None else json.dumps(payload).encode()
-    request = urllib.request.Request(
-        url, data=body, headers={
-            "User-Agent": "lesson-script",
-            "Content-Type": "application/json",
-            "Accept-Encoding": "gzip",
-        },
-    )
-    failures = []
-    for attempt in range(3):
-        meta = {"start_ns": now_ns()}
-        if failures:
-            meta["retry_errors"] = failures.copy()
-        try:
-            with urllib.request.urlopen(request, timeout=15) as response:
-                data = response.read()
-                meta["end_ns"] = now_ns()
-                if response.headers.get("Content-Encoding", "").lower() == "gzip":
-                    data = gzip.decompress(data)
-                meta["http"] = {
-                    name: response.headers[name]
-                    for name in ("Date", "Age", "CF-Cache-Status", "Cache-Control")
-                    if name in response.headers
-                }
-                return json.loads(data), meta
-        except urllib.error.HTTPError as error:
-            message = f"HTTP {error.code}"
-            retry = error.code == 429 or 500 <= error.code < 600
-            delay = retry_delay(error.headers.get("Retry-After"), attempt)
-            error.close()
-        except (OSError, HTTPException, ValueError, EOFError) as error:
-            message = str(error) or type(error).__name__
-            retry = True
-            delay = 2**attempt
-        meta.update(end_ns=now_ns(), error=message)
-        if not retry or attempt == 2:
-            return None, meta
-        failures.append(message)
-        time.sleep(delay)
-
-
-def listed_markets(page_size):
+def listed_markets(page_size, archive):
     offset = 0
     while True:
         query = urlencode({
             "active": "true", "closed": "false", "order": "volume24hr",
             "ascending": "false", "limit": page_size, "offset": offset,
         })
-        listed, meta = fetch(f"{GAMMA}/markets?{query}", None, lambda: 0)
+        listed, meta = archive.fetch(f"{GAMMA}/markets?{query}", None, time.monotonic_ns,
+                                     key=f"listing-{offset}")
         if not isinstance(listed, list):
             raise RuntimeError(f"Market selection failed: {meta.get('error', 'expected a list')}")
         yield from listed
@@ -96,9 +45,9 @@ def listed_markets(page_size):
         offset += len(listed)
 
 
-def pick_markets(count):
+def pick_markets(count, archive):
     markets = {}
-    for market in listed_markets(min(count * 3, 100)):
+    for market in listed_markets(min(count * 3, 100), archive):
         if not (market.get("enableOrderBook") and market.get("acceptingOrders")):
             continue
         condition = market.get("conditionId")
@@ -129,13 +78,13 @@ def pick_markets(count):
     raise RuntimeError(f"Only {len(markets)} of {count} requested binary markets were listed")
 
 
-def read_books(tokens, batch, now_ns):
+def read_books(tokens, batch, now_ns, archive, key):
     if batch:
         payload = [{"token_id": token} for token in tokens]
-        rows, meta = fetch(f"{CLOB}/books", payload, now_ns)
+        rows, meta = archive.fetch(f"{CLOB}/books", payload, now_ns, key=key)
     else:
         query = urlencode({"token_id": tokens[0]})
-        book, meta = fetch(f"{CLOB}/book?{query}", None, now_ns)
+        book, meta = archive.fetch(f"{CLOB}/book?{query}", None, now_ns, key=key)
         rows = [book]
     if "error" in meta:
         return {}, meta
@@ -180,15 +129,19 @@ def poll_summary(sample):
             "differences": sample["differences"]}
 
 
-def follow(markets, now_ns):
+def follow(markets, now_ns, archive, poll):
     """Share the follow-up POST across triggers. Each GET has its own clock."""
     tokens = tokens_for(markets)
     rounds = {market["condition"]: [] for market in markets}
     with ThreadPoolExecutor(max_workers=4) as pool:
         for number in range(FOLLOW_ROUNDS):
             start = time.monotonic()
-            batch = pool.submit(read_books, tokens, True, now_ns)
-            singles = {t: pool.submit(read_books, [t], False, now_ns) for t in tokens}
+            key = f"scan-{poll}-round-{number + 1}"
+            batch = pool.submit(read_books, tokens, True, now_ns, archive, f"{key}-batch")
+            singles = {
+                token: pool.submit(read_books, [token], False, now_ns, archive, f"{key}-single-{i}")
+                for i, token in enumerate(tokens)
+            }
             batch_books, batch_meta = batch.result()
             for market in markets:
                 books = {}
@@ -205,48 +158,75 @@ def follow(markets, now_ns):
                     "batch": pair_sample(market, batch_books, batch_meta),
                     "single": pair_sample(market, books, combined),
                 })
-            if number + 1 < FOLLOW_ROUNDS:
+            if not archive.offline and number + 1 < FOLLOW_ROUNDS:
                 time.sleep(max(0, start + FOLLOW_INTERVAL - time.monotonic()))
     return rounds
 
 
-def capture(duration, interval, emit, markets=50):
-    """Select the cohort once. Emit one poll and its investigations at a time."""
-    cohort = pick_markets(markets)
+def capture(duration, interval, archive, *, markets=50, min_scans=1, timing=None,
+            checkpoint=None, partial_polls=None, continuation=None):
+    """Reconstruct every row from the listing and book replies in request order."""
+    cohort = pick_markets(markets, archive)
     tokens = tokens_for(cohort)
     origin = time.monotonic_ns()
 
     def now_ns():
         return time.monotonic_ns() - origin
 
-    emit({
-        "type": "header", "started_utc": utc_now(), "markets": cohort,
+    started = timing["started_utc"] if archive.offline else utc_now()
+    start_utc = utc_instant(started)
+    if checkpoint:
+        checkpoint(started, 0)
+    yield {
+        "type": "header", "started_utc": started, "markets": cohort,
         "duration_s": duration, "interval_s": interval,
         "follow_rounds": FOLLOW_ROUNDS, "follow_interval_s": FOLLOW_INTERVAL,
-    })
+        **({"continuation": continuation} if continuation else {}),
+    }
     poll = 0
     first_start = None
-    while True:
+    last_reply_ns = 0
+    while partial_polls is None or poll < partial_polls:
         poll += 1
         start = time.monotonic()
-        books, meta = read_books(tokens, True, now_ns)
+        books, meta = read_books(tokens, True, now_ns, archive, f"scan-{poll}")
+        if meta["start_ns"] < last_reply_ns:
+            raise ValueError(f"scan {poll} starts before the preceding scan finished")
+        last_reply_ns = meta["end_ns"]
         if first_start is None:
             first_start = meta["start_ns"]
         samples = {
             market["condition"]: pair_sample(market, books, meta) for market in cohort
         }
         pairs = {condition: poll_summary(sample) for condition, sample in samples.items()}
-        emit({"type": "poll", "poll": poll, **meta, "pairs": pairs})
+        yield {"type": "poll", "poll": poll, **meta, "pairs": pairs}
         triggered = [market for market in cohort if samples[market["condition"]]["differences"]]
         if triggered:
-            rounds = follow(triggered, now_ns)
+            rounds = follow(triggered, now_ns, archive, poll)
             for market in triggered:
                 condition = market["condition"]
-                emit({
+                for row in rounds[condition]:
+                    last_reply_ns = max(last_reply_ns, row["batch"]["end_ns"], row["single"]["end_ns"])
+                yield {
                     "type": "exception", "poll": poll, "condition": condition,
                     "trigger": samples[condition], "rounds": rounds[condition],
-                })
-        if meta["start_ns"] - first_start >= duration * 1_000_000_000:
+                }
+        if checkpoint:
+            checkpoint(started, poll)
+        if poll >= min_scans and meta["start_ns"] - first_start >= duration * 1_000_000_000:
+            if partial_polls is not None and poll != partial_polls:
+                raise ValueError("partial recording exceeds its capture parameters")
             break
-        time.sleep(max(0, start + interval - time.monotonic()))
-    emit({"type": "end", "ended_utc": utc_now(), "elapsed_ns": now_ns()})
+        if not archive.offline:
+            time.sleep(max(0, start + interval - time.monotonic()))
+    if partial_polls is not None:
+        # The next scan may have stopped midway through its requests.
+        return
+    archive.finish()
+    ended = timing["ended_utc"] if archive.offline else utc_now()
+    elapsed_ns = timing["elapsed_ns"] if archive.offline else now_ns()
+    if utc_instant(ended) < start_utc:
+        raise ValueError("recording ended before it started")
+    if type(elapsed_ns) is not int or elapsed_ns < last_reply_ns:
+        raise ValueError("elapsed time ends before the last recorded reply")
+    yield {"type": "end", "ended_utc": ended, "elapsed_ns": elapsed_ns}

@@ -13,14 +13,26 @@ From the repository root, record five minutes of public quotes, then replay
 the saved window offline.
 
 ```bash
-python3 lessons/20-mirror-exceptions/mirror.py --duration 300 --interval 4 --record session.jsonl
-python3 lessons/20-mirror-exceptions/mirror.py --replay session.jsonl
+python3 lessons/20-mirror-exceptions/mirror.py --duration 300 --interval 4 --min-scans 76 --record session.jsonl
+python3 lessons/20-mirror-exceptions/mirror.py --offline session.raw
 ```
 
-A bare filename goes under this lesson's ignored `data/` directory. The
-recorder creates a new file on each run. Omit `--record` for a UTC filename.
+A bare filename goes under this lesson's ignored `data/` directory. Each run
+creates a JSONL recording and a sibling `.raw/` directory. Omit `--record`
+for a UTC filename. The archive keeps the listing, scans and follow-ups by
+host and request. Each attempt records its method, URL, request body, UTC
+time, monotonic request interval, HTTP status and `Retry-After`. Decompressing
+an `attempt-*.body.gz` file once yields the exact HTTP body, including any
+compression applied by the provider. Replay verifies its SHA-256 and runs the
+same market selection, book checks and classification. An interruption leaves
+a checkpoint at the last fully captured scan. Its replay is marked partial.
+During the same Linux boot, `--resume session.jsonl` uses that roster to
+finish the remaining scans and observation time in `session-resumed.jsonl`.
+The separate segment reports the gap and has its own replayable archive.
+`--replay FILE` still reads older JSONL recordings.
 `--duration` is the minimum time from the first to the last scan start.
-`--interval` sets the target seconds between starts. The recorder finishes
+`--interval` sets the target seconds between starts. `--min-scans` also
+sets a minimum number of scans when follow-ups run long. The recorder finishes
 the last scan and its follow-ups. Each replay prints a row for every
 exception, keyed by poll number and market condition ID. On older recordings,
 an empty-side summary may omit which sides had quotes. Replay uses the full
@@ -153,9 +165,33 @@ available to recompute its subset under the current rule.
 In the November 30 window from 11:54 to 11:59 UTC, the report counted
 3,800 requested pairs over 76 scans, counting each condition ID once per
 scan. The first listing page therefore supplied 50 distinct conditions.
-The original listing and `review-window.jsonl` were unavailable for this
-check. The published totals cannot show whether a market used the same
-position ID for both outcomes or whether a book carried a blank hash.
+On 2026-12-01 UTC we found neither the original listing nor
+`review-window.jsonl` in the specified cache or the repository history.
+The old recorder retained poll summaries and books for exceptions. The
+published checksum alone cannot recover them. All published measurements
+are live order-book observations (kind C). We could check the totals against
+each other, the figure against the table, and the quotations against the
+earlier reports. The 19 triggers, their quoted sizes, hashes, local request
+timings and follow-up classes cannot be independently read again. The
+original 50-market roster, token IDs and book-hash validity also remain
+unverified. The individual comparisons are in `data/published-comparison.tsv`.
+
+We looked up the two names used in the examples. Gamma market 7454116
+matched the full Soma Bay 2 title. Gamma and CLOB agreed on its condition,
+both token IDs and the outcome order (PF-492). In millionths per share, the
+Data API reported payouts of 1,000,000 for Kacper Szymkowiak and 0 for
+Christopher Papa at block 98226323,
+on November 30 at 13:22:46 UTC (PF-95). Several chess questions named Javokhir
+Sindarov. Market 2243499, the championship winner question, also appears in
+lesson 32's November 30 roster. Its IDs agreed across both routes. The
+abbreviated name in this lesson cannot uniquely identify the original market.
+Lesson 32 sampled that candidate ten times during this window. Each best
+YES bid was 0.87, which mirrors the published 0.13. Those reads retained
+no NO book or sizes, and none had the YES timestamp of polls 49 and 50.
+The roster and the ten poll records are in `data/lesson32-overlap.jsonl.gz`.
+For these two markets the historical chart returned five in-window points
+per token. Two extra chess points fell outside the published millisecond
+window. Chart points carry no depth or request timings (PF-94).
 
 Polling can miss a change between requests. The first sighting can come after
 the discrepancy began, and follow-ups can end before it clears. Each hash
@@ -171,7 +207,28 @@ Regenerate the figure with `python3 lessons/20-mirror-exceptions/figures.py`.
 
 ```bash
 python3 -m unittest discover -s lessons/20-mirror-exceptions
+python3 -B lessons/20-mirror-exceptions/market_history.py --offline
+python3 -B lessons/20-mirror-exceptions/mirror.py --offline fresh.raw
+sh lessons/20-mirror-exceptions/data/replay.sh
 ```
+
+On 2026-12-01, from 10:39:44.428 to 10:44:45.317 UTC, a separate recording
+used the same 50-market selection, four-second scan target and seven-round
+follow-up. Its 76 scans started 300.292 seconds apart from first to last.
+All 3,800 requested pairs were complete. There were nine triggers and nine
+distinct state pairs. One mismatch was gone on the next read and eight
+remained unresolved. All 63 follow-up rounds returned both books by both
+routes. The lesson 7 subset had zero triggers in 3,639 pairs.
+
+The new window used 266 public requests. The historical name, resolution
+and chart checks used another eight. All 274 returned HTTP 200 on the first
+attempt. These are three services of one provider, Polymarket. The archive
+holds one raw body and one request record for each read. To repeat the
+historical lookups online with a new archive, run
+`python3 lessons/20-mirror-exceptions/market_history.py --archive lessons/20-mirror-exceptions/data/metadata-new.raw`.
+Reusing that path continues from the saved replies. With networking blocked,
+`replay.sh` rebuilt the full JSONL recording, its report and the historical
+market report. All three matched the online files byte for byte.
 
 The tests replay a four-market synthetic recording with network access
 blocked. They include three-sided books, unsupported or missing market

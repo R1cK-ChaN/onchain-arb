@@ -2,13 +2,18 @@
 """Lesson 20: follow Polymarket order books when YES and NO disagree."""
 
 import argparse
+import hashlib
 import json
 import math
+import shutil
 import sys
+import time
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+from capture import capture
+from http_archive import Archive, GAMMA, write_bytes
 from evidence import NS_PER_MS, classify, compare, has_paired_quote, request_window_ns
 
 
@@ -134,6 +139,12 @@ def count_range(known, unknown):
 
 def report(stats):
     header, end, counts = stats["header"], stats["end"], stats["counts"]
+    if "continuation" in header:
+        previous = header["continuation"]
+        unit = "poll" if previous["polls"] == 1 else "polls"
+        print(f"New segment using the cohort from {previous['recording']} "
+              f"({previous['polls']} completed {unit}). Time from its last checkpoint to resume: "
+              f"{previous['gap_ns'] / 1_000_000_000:.3f} s.")
     print(f"{len(header['markets'])} markets | {header['started_utc']} .. "
           f"{end['ended_utc'] if end else 'no end marker (partial recording)'}")
     if counts["polls"]:
@@ -198,32 +209,150 @@ def data_file(path):
     return DATA / path if path.parent == Path(".") else path
 
 
+def session_parameters(duration, interval, min_scans, *, resumed=False):
+    if (not math.isfinite(duration) or duration < 0 or (duration == 0 and not resumed)
+            or not math.isfinite(interval) or interval <= 0):
+        raise ValueError("duration and interval must be finite positive seconds")
+    if type(min_scans) is not int or min_scans < 1:
+        raise ValueError("min-scans must be a positive integer")
+    return {"duration": duration, "interval": interval, "min_scans": min_scans}
+
+
+def write_rows(rows, stream):
+    for row in rows:
+        stream.write(json.dumps(row, separators=(",", ":")) + "\n")
+        stream.flush()
+        yield row
+
+
+def boot_fingerprint():
+    try:
+        return hashlib.sha256(Path("/proc/sys/kernel/random/boot_id").read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def lock_recording(stream, *, writer):
+    if sys.platform.startswith("linux"):
+        import fcntl
+        try:
+            fcntl.flock(stream, (fcntl.LOCK_EX if writer else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError("the recorder is still writing this window") from error
+
+
+def record(path, parameters, *, previous_archive=None, continuation=None):
+    directory = path.with_suffix(".raw")
+    if path == directory:
+        raise ValueError("recording filename must differ from its .raw directory")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if directory.exists():
+        raise FileExistsError(f"Raw archive already exists: {directory}")
+    with path.open("x", encoding="utf-8") as stream:
+        lock_recording(stream, writer=True)
+        directory.mkdir()
+        print(f"Recording to {path} and {directory}", file=sys.stderr, flush=True)
+        boot = boot_fingerprint()
+        session = {"parameters": parameters}
+        if continuation is not None:
+            # Carry forward the original listing only. Every book is a new request.
+            shutil.copytree(previous_archive / GAMMA, directory / GAMMA)
+            session["continuation"] = continuation
+
+        def checkpoint(started, polls):
+            partial = dict(session, timing={"started_utc": started}, complete_polls=polls,
+                           boot=boot, checkpoint_ns=time.monotonic_ns())
+            write_bytes(directory / "session.json", json.dumps(partial, indent=2).encode() + b"\n")
+
+        rows = capture(archive=Archive(directory), checkpoint=checkpoint,
+                       continuation=continuation, **parameters)
+        stats = summarize(write_rows(rows, stream))
+        session["timing"] = {"started_utc": stats["header"]["started_utc"],
+                             "ended_utc": stats["end"]["ended_utc"], "elapsed_ns": stats["end"]["elapsed_ns"]}
+        write_bytes(directory / "session.json", json.dumps(session, indent=2).encode() + b"\n")
+    return stats
+
+
+def replay_raw(directory, output=None):
+    session = json.loads((directory / "session.json").read_text(encoding="utf-8"))
+    continuation = session.get("continuation")
+    parameters = session_parameters(**session["parameters"], resumed=continuation is not None)
+    partial = session.get("complete_polls")
+    timing = session["timing"]
+    if "complete_polls" in session:
+        if type(partial) is not int or partial < 0 or set(timing) != {"started_utc"}:
+            raise ValueError("invalid partial recording checkpoint")
+    elif set(timing) != {"started_utc", "ended_utc", "elapsed_ns"}:
+        raise ValueError("missing completed recording times")
+    rows = capture(archive=Archive(directory, offline=True), timing=timing, continuation=continuation,
+                   partial_polls=partial, **parameters)
+    if output is None:
+        return summarize(rows)
+    with output.open("x", encoding="utf-8") as stream:
+        return summarize(write_rows(rows, stream))
+
+
+def output_path(filename):
+    path = data_file(filename).resolve()
+    if not path.is_relative_to(DATA.resolve()):
+        raise ValueError("recordings must be inside this lesson's data/ directory")
+    return path
+
+
+def resume(path):
+    directory = path.with_suffix(".raw")
+    if path.exists():
+        with path.open("rb") as stream:
+            lock_recording(stream, writer=False)
+    session = json.loads((directory / "session.json").read_text(encoding="utf-8"))
+    if "complete_polls" not in session:
+        raise ValueError("the recording is already complete")
+    if not session.get("boot") or session["boot"] != boot_fingerprint():
+        raise ValueError("resume requires the original boot's monotonic clock")
+    stats = replay_raw(directory)
+    polls = stats["counts"]["polls"]
+    captured = (stats["last_poll_ns"] - stats["first_poll_ns"]) / 1_000_000_000 if polls else 0
+    original = session["parameters"]
+    duration = max(0, original["duration"] - captured)
+    remaining = original["min_scans"] - polls
+    if duration == 0 and remaining <= 0:
+        return stats
+    gap_ns = time.monotonic_ns() - session["checkpoint_ns"]
+    if gap_ns < 0:
+        raise ValueError("resume precedes the last recorded checkpoint")
+    continuation = {"recording": path.name, "polls": polls, "gap_ns": gap_ns}
+    parameters = session_parameters(duration, original["interval"], max(1, remaining), resumed=True)
+    new_path = path.with_name(f"{path.stem}-resumed.jsonl")
+    return record(new_path, parameters, previous_archive=directory, continuation=continuation)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--record", type=Path, metavar="FILE", help="write a new JSONL recording")
-    mode.add_argument("--replay", type=Path, metavar="FILE", help="analyze a recording offline")
+    mode.add_argument("--record", type=Path, metavar="FILE", help="save JSONL and a sibling .raw archive")
+    mode.add_argument("--replay", type=Path, metavar="FILE", help="analyze a JSONL recording offline")
+    mode.add_argument("--offline", type=Path, metavar="DIR", help="rebuild from a raw archive")
+    mode.add_argument("--resume", type=Path, metavar="FILE",
+                      help="complete an interrupted recording in a separately timed segment")
+    parser.add_argument("--write-jsonl", type=Path, metavar="FILE",
+                        help="with --offline, save the rebuilt recording to a new file")
     parser.add_argument("--duration", type=float, default=1800,
                         help="minimum seconds from first to last scan start (default 1800)")
     parser.add_argument("--interval", type=float, default=2, help="seconds between polls (default 2)")
+    parser.add_argument("--min-scans", type=int, default=1, help="minimum number of full scans")
     args = parser.parse_args()
+    if args.write_jsonl and not args.offline:
+        parser.error("--write-jsonl requires --offline")
     if args.replay:
         return report(replay(data_file(args.replay)))
-    for value in (args.duration, args.interval):
-        if not math.isfinite(value) or value <= 0:
-            parser.error("duration and interval must be finite positive seconds")
-    from capture import capture
-    path = data_file(args.record or Path(datetime.now(timezone.utc).strftime("books-%Y%m%dT%H%M%SZ.jsonl")))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("x", encoding="utf-8") as stream:
-        print(f"Recording to {path}", file=sys.stderr, flush=True)
-
-        def emit(row):
-            stream.write(json.dumps(row, separators=(",", ":")) + "\n")
-            stream.flush()
-
-        capture(args.duration, args.interval, emit)
-    report(replay(path))
+    if args.resume:
+        return report(resume(output_path(args.resume)))
+    if args.offline:
+        return report(replay_raw(data_file(args.offline),
+                                 output_path(args.write_jsonl) if args.write_jsonl else None))
+    parameters = session_parameters(args.duration, args.interval, args.min_scans)
+    filename = args.record or Path(datetime.now(timezone.utc).strftime("books-%Y%m%dT%H%M%SZ.jsonl"))
+    report(record(output_path(filename), parameters))
 
 
 if __name__ == "__main__":

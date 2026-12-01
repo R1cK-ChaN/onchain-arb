@@ -8,7 +8,7 @@ import unittest
 import urllib.error
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 import capture
@@ -371,17 +371,13 @@ class ReplayTest(unittest.TestCase):
                     mirror.summarize(rows)
 
     def test_record_and_replay_the_same_handmade_window_without_network(self):
-        def fake_capture(duration, interval, emit):
-            for row in handmade_recording():
-                emit(row)
-
         with (
             tempfile.TemporaryDirectory() as folder,
             patch.object(mirror, "DATA", Path(folder)),
             patch("socket.getaddrinfo", side_effect=AssertionError("contacted DNS")),
         ):
             with (
-                patch("capture.capture", side_effect=fake_capture),
+                patch("mirror.capture", return_value=handmade_recording()),
                 patch.object(sys, "argv", ["mirror.py", "--record", "handmade.jsonl"]),
                 redirect_stderr(io.StringIO()),
                 redirect_stdout(io.StringIO()) as recorded,
@@ -409,28 +405,31 @@ class ReplayTest(unittest.TestCase):
 
 
 class CaptureTest(unittest.TestCase):
+    def setUp(self):
+        self.archive = Mock(offline=False)
+
     def test_one_position_cannot_supply_both_books(self):
         rows = [listing("C1", positionIds=[23, "23"]), listing("C1", positionIds=[23, 24])]
         book = {"asset_id": "23", "timestamp": "10", "hash": "state-23",
                 "bids": [level("0.20", "100")], "asks": [level("0.30", "100")]}
-        with patch.object(capture, "fetch", return_value=(rows, {})):
-            market, = capture.pick_markets(1)
+        with patch.object(self.archive, "fetch", return_value=(rows, {})):
+            market, = capture.pick_markets(1, self.archive)
         sample = capture.pair_sample(market, {"23": book}, {})
         self.assertIsNone(sample["differences"])
         self.assertEqual((market["yes"], market["no"]), ("23", "24"))
 
     def test_repeated_condition_counts_once(self):
         rows = [listing("C1"), listing("C1", question="Duplicate?"), listing("C2")]
-        with patch.object(capture, "fetch", return_value=(rows, {})):
-            markets = capture.pick_markets(2)
+        with patch.object(self.archive, "fetch", return_value=(rows, {})):
+            markets = capture.pick_markets(2, self.archive)
         self.assertEqual([m["condition"] for m in markets], ["C1", "C2"])
         self.assertEqual(markets[0]["question"], "Market?")
 
     def test_page_after_ineligible_rows(self):
         first = [listing("C1", acceptingOrders=False) for _ in range(3)]
         pages = [(first, {}), ([listing("C2")], {})]
-        with patch.object(capture, "fetch", side_effect=pages) as fetch:
-            market, = capture.pick_markets(1)
+        with patch.object(self.archive, "fetch", side_effect=pages) as fetch:
+            market, = capture.pick_markets(1, self.archive)
         self.assertEqual(market["condition"], "C2")
         queries = [parse_qs(urlsplit(call.args[0]).query) for call in fetch.call_args_list]
         self.assertEqual([query["offset"] for query in queries], [["0"], ["3"]])
@@ -438,14 +437,14 @@ class CaptureTest(unittest.TestCase):
 
     def test_malformed_v1_ids_do_not_hide_a_valid_row(self):
         rows = [listing("C1", version="v1", clobTokenIds="broken"), listing("C1")]
-        with patch.object(capture, "fetch", return_value=(rows, {})):
-            market, = capture.pick_markets(1)
+        with patch.object(self.archive, "fetch", return_value=(rows, {})):
+            market, = capture.pick_markets(1, self.archive)
         self.assertEqual((market["yes"], market["no"]), ("C1-yes", "C1-no"))
 
     def test_short_last_page_reports_unique_market_count(self):
-        with patch.object(capture, "fetch", side_effect=[([listing("C1")] * 2, {})]):
+        with patch.object(self.archive, "fetch", side_effect=[([listing("C1")] * 2, {})]):
             with self.assertRaisesRegex(RuntimeError, "Only 1 of 2"):
-                capture.pick_markets(2)
+                capture.pick_markets(2, self.archive)
 
     def test_unidentified_books_cannot_trigger_followup(self):
         market = {"yes": "m-yes", "no": "m-no"}
@@ -456,14 +455,16 @@ class CaptureTest(unittest.TestCase):
                 reply = rows if batch else rows[0]
                 with self.subTest(state_hash=state_hash, batch=batch):
                     tokens = ["m-yes", "m-no"] if batch else ["m-yes"]
-                    with patch.object(capture, "fetch", return_value=(reply, {})):
-                        result, meta = capture.read_books(tokens, batch, lambda: 0)
+                    with patch.object(self.archive, "fetch", return_value=(reply, {})):
+                        result, meta = capture.read_books(tokens, batch, lambda: 0, self.archive, "scan")
                     self.assertEqual(result, {})
                     self.assertIn("error", meta)
                     self.assertIsNone(capture.pair_sample(market, result, meta)["differences"])
 
-        with patch.object(capture, "fetch", return_value=(list(pair.values()), {})):
-            result, meta = capture.read_books(["m-yes", "m-no"], True, lambda: 0)
+        with patch.object(self.archive, "fetch", return_value=(list(pair.values()), {})):
+            result, meta = capture.read_books(
+                ["m-yes", "m-no"], True, lambda: 0, self.archive, "scan",
+            )
         self.assertEqual(capture.pair_sample(market, result, meta)["differences"], [BAD_LEVEL])
 
     def test_market_selection_uses_only_the_supported_versions_and_ids(self):
@@ -481,21 +482,20 @@ class CaptureTest(unittest.TestCase):
             dict(common, version="v1", clobTokenIds='["11",null]'),
         ):
             with self.subTest(invalid=invalid), patch.object(
-                capture, "fetch", return_value=([invalid, *valid], {})
+                self.archive, "fetch", return_value=([invalid, *valid], {})
             ):
-                markets = capture.pick_markets(2)
+                markets = capture.pick_markets(2, self.archive)
                 self.assertEqual([(m["condition"], m["yes"], m["no"]) for m in markets],
                                  [("v1", "11", "12"), ("v2", "22", "23")])
 
     def test_duration_runs_from_the_first_scan_start(self):
         clock_ns = 0
-        rows = []
 
         def advance(seconds):
             nonlocal clock_ns
             clock_ns += round(seconds * 1_000_000_000)
 
-        def read(tokens, batch, now_ns):
+        def read(tokens, batch, now_ns, archive, key):
             start = now_ns()
             advance(0.010)
             return {}, {"start_ns": start, "end_ns": now_ns()}
@@ -509,7 +509,7 @@ class CaptureTest(unittest.TestCase):
             patch("capture.time.monotonic", side_effect=lambda: clock_ns / 1_000_000_000),
             patch("capture.time.sleep", side_effect=advance),
         ):
-            capture.capture(300, 4, rows.append)
+            rows = list(capture.capture(300, 4, self.archive))
         starts = [row["start_ns"] for row in rows if row["type"] == "poll"]
         self.assertEqual((len(starts), starts[0], starts[-1]), (76, 0, 300_000_000_000))
         self.assertEqual(rows[-1]["elapsed_ns"], 300_010_000_000)
@@ -517,14 +517,16 @@ class CaptureTest(unittest.TestCase):
     def test_429_honors_retry_after_and_times_only_the_successful_read(self):
         response = io.BytesIO(b"[]")
         response.headers = {}
-        url = "https://example.invalid/books"
+        response.status = 200
+        url = "https://clob.polymarket.com/books"
         limit = urllib.error.HTTPError(url, 429, "Slow down", {"Retry-After": "3"}, None)
         clock = iter([0, 1, 3001, 3009])
         with (
-            patch("urllib.request.urlopen", side_effect=[limit, response]),
+            tempfile.TemporaryDirectory() as folder,
+            patch("http_archive.open_request", side_effect=[limit, response]),
             patch("capture.time.sleep") as sleep,
         ):
-            rows, meta = capture.fetch(url, [], lambda: next(clock))
+            rows, meta = mirror.Archive(folder).fetch(url, [], lambda: next(clock), key="scan")
         sleep.assert_called_once_with(3)
         self.assertEqual(rows, [])
         self.assertEqual(meta["retry_errors"], ["HTTP 429"])
