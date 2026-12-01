@@ -571,7 +571,10 @@ The fork confirmed the quotes for the 20 selected routes. Without raw Multicall 
 ### Fourth audit · 2026-12-01
 
 The local control now checks that its receipt names the transaction it sent. On the fork of block 26503367 the old script accepted a successful receipt at local block 26503374. The search at block 26527920 used the reported 210,603 gas as its fixed three-pool allowance. The files omit the sent hash and raw receipt, “so we cannot check whether the receipt belonged to that transaction.”
+
+A rerun on 2026-12-01 closed that gap for a new run. On a fork of block 26503367 the control again used 210,603 gas at local block 26503374, and all seven receipts named the hashes their sends returned. The search and the 20 walks at block 26527920 were repeated with that allowance and reproduced the published numbers. The send hashes, raw receipts, block headers and Multicall replies are saved and replay offline. The original run's own receipts cannot be recovered.
 [Repair 9e2780f](https://github.com/R1cK-ChaN/onchain-arb/commit/9e2780f16acdf0fb244965977d007bf269aabde8)
+[Rerun e0f676d](https://github.com/R1cK-ChaN/onchain-arb/commit/e0f676d2bc6307905669cbe9baca98ad9b77f536)
 
 ## [Lesson 12 · LVR by the book](../lessons/12-lvr-by-the-book/README.md)
 
@@ -1152,7 +1155,10 @@ Across all four published windows, both endpoints returned matching event identi
 The comparison between the two Arbitrum RPCs now checks the block number and transaction index and stops if either provider marks a log as removed. The original count used the primary RPC. The only difference recorded between providers was in `blockTimestamp`, and both returned zero logs in November.
 
 The raw January, March and September logs from 2026 are unavailable, so “the saved results cannot show whether block numbers and transaction indices matched or whether the second RPC marked any log as removed.”
+
+A rerun on 2026-12-01 read all four published block ranges again with `--check-logs` and saved all 102 log pages from the two RPCs. In all 3,314 log pairs the block numbers and transaction indices matched and both copies had `removed: false`. Only `blockTimestamp` differed. The rerun reproduced the published tables, text and figure, and the saved pages replay offline.
 [Repair d0bedca](https://github.com/R1cK-ChaN/onchain-arb/commit/d0bedcae79cc2d3555e86762cfd5aba253f9f383)
+[Rerun b1b106d](https://github.com/R1cK-ChaN/onchain-arb/commit/b1b106d9f2f28b7f8e2fe5bf0debbfa511755b0e)
 
 ## [Lesson 24 · Buying a near-certain outcome](../lessons/24-near-certain-prices/README.md)
 
@@ -1332,7 +1338,10 @@ The cache recorded successful results without the reply IDs or rate-limit header
 ### Fourth audit · 2026-12-01
 
 The local run already matched the measured child transactions to their receipts by hash. It now checks the six setup transactions the same way. Their receipts were not saved, so “the published outputs cannot show whether a setup receipt belonged to another transaction.”
+
+A rerun on 2026-12-01 at block 26499325, from an empty cache, saved the send hash, raw receipt and local block of all 14 transactions, the six setup transactions included. Each receipt matched its send. All three bid rows and both floor outcomes were reproduced, and the saved files replay offline.
 [Repair 36a380a](https://github.com/R1cK-ChaN/onchain-arb/commit/36a380a9c4e242e12e3f5a2f7bdf19f02507f047)
+[Rerun 491c86c](https://github.com/R1cK-ChaN/onchain-arb/commit/491c86c2faabf77a8b2902738a176b959e074e54)
 
 ## [Lesson 28 · Gas used by a round trip](../lessons/28-gas-of-a-round-trip/README.md)
 
@@ -1365,7 +1374,10 @@ It cannot show whether either case occurred. The published gas measurements came
 ### Fourth audit · 2026-12-01
 
 The driver now checks the transaction hash when it confirms a local receipt and again when it reads the baseline receipt to break down gas use. All five trials at local height 26,499,340 used the same gas price. Without the local transaction hashes and raw receipts, “we cannot check which receipt supplied each published gas total.”
+
+A rerun on 2026-12-01 repeated all five trials at local height 26,499,340 and saved the send hash, raw receipt and local block header of all 19 transactions. Each receipt matched its send. The five gas totals and every row of the baseline breakdown were reproduced, and the saved file replays offline.
 [Repair 4665ec6](https://github.com/R1cK-ChaN/onchain-arb/commit/4665ec69d0063bd2551a732216ad2e1dad8c54d7)
+[Rerun 9892234](https://github.com/R1cK-ChaN/onchain-arb/commit/98922340b6211be0ff6dd5feb0be747a3380837e)
 
 ## [Lesson 29 · Curve StableSwap against Uniswap V2](../lessons/29-stableswap-against-v2/README.md)
 
