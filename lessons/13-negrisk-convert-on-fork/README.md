@@ -7,32 +7,36 @@ Polygon fork.
 
 ## Run it
 
-From the repository root, run the selector and then the fork test.
+To repeat the published measurements, start at the repository root. Install
+Foundry and Solidity 0.8.30 first.
 
 ```bash
 cd lessons/13-negrisk-convert-on-fork
-python3 pick_event.py
-~/.foundry/bin/forge test -j 1 -vv
+mkdir -p data
+python3 pick_event.py --event-id 770450 --block 98218571 --data-dir data/pinned \
+  --output data/candidates.json > data/pinned-online.txt
+python3 check_state.py > data/state-online.json
+python3 fork_run.py > data/fork-online.json
+python3 figures.py --offline --candidate data/candidates.json \
+  --fork-result data/fork-online.json --output data/yes-basket-online.svg
 ```
 
-The selector saves its result in `data/candidates.json`. With no arguments,
-it reuses the file if present. Use `--refresh` alone for a new sample.
-With an event ID and block, the selector reuses the file if both match.
-The example below adds `--refresh` to fetch that event's identifiers from
-Gamma again. The fork test checks them against the specified block.
-When fetching from Gamma, both discovery and lookup by ID require the
-`negRiskAugmented` field to be explicitly `false`. Looking up one event
-by ID does not reproduce the original volume ranking.
+The selector looks up the event by ID on Gamma and reads the Polygon header
+from PublicNode. `check_state.py` batches the contract reads with Multicall3
+at that block hash (PF-22). `fork_run.py` uses Tenderly's public Polygon
+RPC. Forge reads the pinned state through a read-only loopback server with
+Foundry's storage cache disabled. Both conversions run inside the Forge
+test process. They produce call traces and gas logs. There are no transaction
+sends, hashes or receipts for these calls.
 
-```bash
-python3 pick_event.py --refresh --event-id 770450 --block 98218571
-```
-
-The selector uses PublicNode for block headers. The fork uses Tenderly's
-free Polygon RPC for historical state. In the earlier run at block 98215913,
-PublicNode returned HTTP 403 on the historical account read. Set `RPC_URL`
-to use another public Polygon endpoint. Foundry runs the state changes
-inside the test process.
+To select from the current volume ranking, run
+`python3 pick_event.py --data-dir data/discovery`. Both selection modes
+require Gamma to mark `negRiskAugmented` explicitly `false`. Rerunning a command reuses
+its recorded replies. Add `--refresh` to the selector to start a new sample.
+Use a separate data directory to keep a dated sample available for replay.
+The selector and state check accept `--rpc-url`. The fork runner lists its
+public archive providers under `--help`. In the earlier run at block
+98215913, PublicNode returned HTTP 403 for historical account state.
 
 ## What it does
 
@@ -115,13 +119,66 @@ a positive conversion fee, later outcomes in an augmented event, or an event
 with a resolved question. It does not place orders or measure the sale
 proceeds of the YES basket.
 
-The fork checked the block hash and all five questions at block 98218571.
-The original RPC batch, HTTP headers and Gamma page are unavailable for
-replay. We cannot tell whether the batch repeated a response ID, whether
-a 429 response used an HTTP-date in `Retry-After`, or whether Gamma
-explicitly marked event `770450` as non-augmented.
+On 2026-12-01 UTC we started with an empty lesson cache. Gamma's lookup
+returned event `770450` and the same five `v1` questions in adapter order.
+PublicNode returned block 98218571 with timestamp 2026-11-30 10:08:58 UTC
+and hash `0xff0784834459ddd87bbf6866ad05895d3effa779786e4218124d75c73381282e`.
+One hash-pinned call to Tenderly returned the five condition IDs, ten token
+IDs, five zero payout denominators, an undetermined event and a fee of 0 bps.
+The fork used the same state provider. Both traces reproduced every
+published balance and all six gas values. The SVG regenerated from those
+balances and the five question labels matched the published file byte for byte.
+
+The earlier lesson data directory was absent. A Foundry cache from
+2026-11-30 survived outside the lesson. After the rerun, we compared its
+decoded state with the fresh replies. The block hash, code, nonce and balance
+of all 13 accounts, and all 79 storage slots matched. The original
+2026-11-30 10:09:01 UTC Gamma page and request records are missing.
+A lookup by ID recovers the identifiers. It cannot establish the old ranking, open-order flags, or the value of `negRiskAugmented` in the
+original reply. The old batch's response IDs and retry headers are also
+unknown.
 
 ## Offline checks
+
+From the repository root, run the following with the evidence installed.
+The script rebuilds both selections, the state and fork reports, and the SVG
+in `data/replayed/`. It compares each output with the saved online result.
+
+```bash
+sh lessons/13-negrisk-convert-on-fork/data/replay.sh
+```
+
+The individual commands below run in the lesson directory with Python 3.
+They read the saved HTTP bodies and the original Forge JSON, including both
+tests' logs and traces. They check the reads, split and convert calls, and
+per-outcome balances without a node or network connection.
+
+```bash
+mkdir -p data/replayed
+python3 pick_event.py --offline --event-id 770450 --block 98218571 --data-dir data/pinned \
+  --output data/replayed/candidates.json
+python3 check_state.py --offline --candidate data/replayed/candidates.json
+python3 fork_run.py --offline --candidate data/replayed/candidates.json > data/replayed/fork.json
+python3 figures.py --offline --candidate data/replayed/candidates.json \
+  --fork-result data/replayed/fork.json --output data/replayed/yes-basket.svg
+python3 pick_event.py --offline --data-dir data/discovery --output data/replayed/discovery.json
+```
+
+**Separate discovery sample, 2026-12-01 UTC.** We requested the same page
+of 50 open events ordered by 24-hour volume. At 10:39:17 UTC event
+`770450` was first on the page and met the selector's checks. All five
+markets were `v1`, and Gamma marked the event non-augmented. PublicNode's
+finalized block was 98277380 (10:39:14 UTC). The raw page and header are in
+`data/discovery/requests/`.
+
+Across the dated sample and the historical checks, 99 public HTTP requests
+succeeded on their first attempt. Two went to Gamma, two to PublicNode and
+95 to Tenderly, including 94 for the fork. Each `request.json` identifies
+the provider, request, UTC times, attempt, status, content encoding,
+`Retry-After` and body checksum. The adjacent `.body` file holds the exact
+response bytes. `data/fork/forge.json.gz` holds the test output and
+`data/fork/manifest.json` identifies the reads used. File-only replay
+reproduced the online outputs byte for byte.
 
 Run these in the lesson directory with Solidity 0.8.30 installed. The
 rounding test checks the expected balance used by the fork assertions.

@@ -6,21 +6,22 @@
 
 ## 运行方法
 
-从仓库根目录开始，先运行事件筛选脚本，再运行 fork 测试。
+安装 Foundry 和 Solidity 0.8.30 后，从仓库根目录运行以下命令，复现已发表的测量。
 
 ```bash
 cd lessons/13-negrisk-convert-on-fork
-python3 pick_event.py
-~/.foundry/bin/forge test -j 1 -vv
+mkdir -p data
+python3 pick_event.py --event-id 770450 --block 98218571 --data-dir data/pinned \
+  --output data/candidates.json > data/pinned-online.txt
+python3 check_state.py > data/state-online.json
+python3 fork_run.py > data/fork-online.json
+python3 figures.py --offline --candidate data/candidates.json \
+  --fork-result data/fork-online.json --output data/yes-basket-online.svg
 ```
 
-筛选脚本把结果保存在 `data/candidates.json`。不带参数运行时，如果文件已存在，就会复用。只加 `--refresh` 可以重新采样。指定事件 ID 和区块号时，两者都匹配才会复用。下面的命令加上了 `--refresh`，会重新向 Gamma 查询该事件的标识符。随后运行的 fork 测试会将这些标识符与指定区块的链上状态核对。读取 Gamma 数据时，按成交量筛选和按 ID 查询都要求 `negRiskAugmented` 明确为 `false`。按 ID 查询单个事件无法还原当时的成交量排名。
+筛选脚本按 ID 向 Gamma 查询事件，并从 PublicNode 读取 Polygon 区块头。`check_state.py` 把区块哈希传给 RPC，通过 Multicall3 一次读出各项合约状态（PF-22）。`fork_run.py` 使用 Tenderly 的公开 Polygon RPC。Forge 关闭自身的存储缓存，通过本机回环地址上的只读服务读取固定区块的状态。两次转换都在 Forge 测试进程内执行，有调用跟踪和 gas 日志。测试没有发送交易，因此没有交易哈希或收据。
 
-```bash
-python3 pick_event.py --refresh --event-id 770450 --block 98218571
-```
-
-筛选脚本通过 PublicNode 读取区块头。fork 通过 Tenderly 的免费 Polygon RPC 读取历史状态。此前在区块 98215913 上测试时，PublicNode 读取历史账户状态返回了 HTTP 403。设置 `RPC_URL` 可改用其他公开 Polygon 节点。Foundry 在测试进程内执行状态变更。
+要按当前成交量排名筛选，运行 `python3 pick_event.py --data-dir data/discovery`。两种筛选方式都要求 Gamma 的 `negRiskAugmented` 明确为 `false`。再次运行命令时会复用已保存的回复。给筛选脚本加上 `--refresh` 可以重新采样。要保留某次采样供日后回放，请为新样本另选数据目录。筛选脚本和链上状态检查都接受 `--rpc-url`。运行 `python3 fork_run.py --help` 可查看可用的公开归档节点。此前在区块 98215913 上测试时，PublicNode 读取历史账户状态返回了 HTTP 403。
 
 ## 验证过程
 
@@ -63,9 +64,34 @@ python3 pick_event.py --refresh --event-id 770450 --block 98218571
 
 本地 fork 只覆盖一个区块上的一个开放事件。没有测试 Protocol V2、转换手续费大于零的情况、增补型事件中后来加入的结果，或已有问题结算的事件。测试没有下单，也没有测量卖出这篮子 YES 的收入。
 
-本地 fork 核对了区块 98218571 的哈希和当时的五个问题。原始 RPC 批量响应、HTTP 响应头和 Gamma 页面都没有保留下来，无法核实当时的 RPC 回复是否有重复 ID、429 响应的 `Retry-After` 是否用了日期格式，以及 Gamma 是否明确将事件 `770450` 标为非增补型。
+2026-12-01 UTC，我们从空的课程缓存开始重跑。按 ID 查询 Gamma，得到事件 `770450`。按适配器中的顺序排列，五个问题与原文相符，版本均为 `v1`。PublicNode 返回的区块号为 98218571，时间戳为 2026-11-30 10:08:58 UTC，区块哈希为 `0xff0784834459ddd87bbf6866ad05895d3effa779786e4218124d75c73381282e`。固定到该哈希后，向 Tenderly 发起一次调用，核对了五个条件 ID 和十个代币 ID。五个条件的兑付分母都为零，事件结果尚未确定，转换手续费为 0 bps。本地 fork 使用同一个状态提供方。两次测试的调用跟踪复现了原文的每项余额和六个 gas 数值。根据这些余额和五个问题的标签重绘的 SVG 与原图逐字节相同。
+
+原课程数据目录不存在。课程目录外还留有 2026-11-30 的 Foundry 缓存。重跑结束后，我们将旧缓存中已解码的状态与新回复逐项核对。区块哈希、13 个账户各自的代码、nonce 和余额，以及全部 79 个存储槽的值均相同。2026-11-30 10:09:01 UTC 的原始 Gamma 页面和请求记录均未留存。按 ID 查询可以找回标识符，无法还原当时的排名、各市场是否接受下单，或原始回复中 `negRiskAugmented` 的取值。当时的 RPC 批量回复 ID 和重试响应头也无从核实。
 
 ## 离线检查
+
+证据文件就位后，从仓库根目录运行以下命令。脚本在 `data/replayed/` 下重建两份筛选结果、链上状态报告、fork 报告和 SVG，再与联网运行保存的文件逐字节比较。
+
+```bash
+sh lessons/13-negrisk-convert-on-fork/data/replay.sh
+```
+
+也可以在本课目录用 Python 3 分别运行以下命令。脚本读取保存的 HTTP 回复正文和 Forge 的原始 JSON，包括两项测试的日志和调用跟踪。无需联网或启动节点，即可核对读取的状态、拆分和转换调用，以及各个结果的余额。
+
+```bash
+mkdir -p data/replayed
+python3 pick_event.py --offline --event-id 770450 --block 98218571 --data-dir data/pinned \
+  --output data/replayed/candidates.json
+python3 check_state.py --offline --candidate data/replayed/candidates.json
+python3 fork_run.py --offline --candidate data/replayed/candidates.json > data/replayed/fork.json
+python3 figures.py --offline --candidate data/replayed/candidates.json \
+  --fork-result data/replayed/fork.json --output data/replayed/yes-basket.svg
+python3 pick_event.py --offline --data-dir data/discovery --output data/replayed/discovery.json
+```
+
+**单独采样于 2026-12-01 UTC。** 我们按原参数读取了一页 50 个开放事件，按 24 小时成交量降序排列。10:39:17 UTC，事件 `770450` 排在页首，满足筛选条件。五个市场都是 `v1`，Gamma 明确将事件标为非增补型。PublicNode 当时返回的已最终确认区块为 98277380（10:39:14 UTC）。原始页面和区块头保存在 `data/discovery/requests/`。
+
+这次单独采样和历史核查合计发出 99 次公开 HTTP 请求，均在第一次尝试时成功。Gamma 和 PublicNode 各收到 2 次，Tenderly 收到 95 次，其中 94 次用于本地 fork。每个 `request.json` 都记录提供方、请求内容、UTC 时间、尝试次数、HTTP 状态、正文编码、`Retry-After` 和正文校验值。同目录的 `.body` 文件保存收到的原始字节。`data/fork/forge.json.gz` 保存测试输出，`data/fork/manifest.json` 列出测试所用的读取记录。离线回放的输出与联网运行保存的文件逐字节相同。
 
 安装 Solidity 0.8.30 后，在本课目录下运行以下命令。舍入测试核对 fork 测试用来判断余额的计算方法。按 1 bp 对 19,999 个最小单位收费，手续费向下取整为 1 个单位，持有人剩下 19,998 个单位。如果手续费四舍五入，就只剩 19,997 个单位。
 

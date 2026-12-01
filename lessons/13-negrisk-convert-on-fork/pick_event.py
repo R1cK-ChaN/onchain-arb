@@ -2,59 +2,19 @@
 """Choose a live Gamma event and pin a Polygon block for the local fork."""
 
 import argparse
-import gzip
 import json
 import os
 import re
 import tempfile
-import time
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 from pathlib import Path
+
+from evidence import Evidence
 
 GAMMA = "https://gamma-api.polymarket.com/events"
 PAGE = f"{GAMMA}?active=true&closed=false&order=volume24hr&ascending=false&limit=50"
 RPC = "https://polygon-bor-rpc.publicnode.com"
-CANDIDATES = Path(__file__).resolve().parent / "data" / "candidates.json"
-
-
-def fetch(url, payload=None):
-    request = urllib.request.Request(
-        url,
-        data=None if payload is None else json.dumps(payload).encode(),
-        headers={
-            "Accept-Encoding": "gzip",
-            "Content-Type": "application/json",
-            "User-Agent": "lesson-script",
-        },
-    )
-    for attempt in range(4):
-        delay = 5 * 2**attempt
-        try:
-            with urllib.request.urlopen(request, timeout=45) as response:
-                raw = response.read()
-                if response.headers.get("Content-Encoding") == "gzip":
-                    raw = gzip.decompress(raw)
-                return json.loads(raw)
-        except urllib.error.HTTPError as error:
-            if attempt == 3 or (error.code != 429 and error.code < 500):
-                raise
-            retry_after = error.headers.get("Retry-After", "")
-            if retry_after.isdecimal():
-                delay = max(delay, int(retry_after))
-            elif retry_after:
-                try:
-                    remaining = parsedate_to_datetime(retry_after).timestamp() - time.time()
-                except (ValueError, TypeError, OverflowError):
-                    pass  # Keep the backoff when the date is invalid.
-                else:
-                    delay = max(delay, remaining)
-        except (urllib.error.URLError, TimeoutError):
-            if attempt == 3:
-                raise
-        time.sleep(delay)
+DATA = Path(__file__).resolve().parent / "data"
 
 
 def eligible(event, replay=False):
@@ -119,7 +79,7 @@ def describe_event(event):
     }
 
 
-def pinned_block(number):
+def pinned_block(number, evidence, rpc_url=RPC):
     # JSON-RPC methods read chain metadata. The fork checks the contract state.
     tag = "finalized" if number is None else hex(number)
     methods = [("eth_chainId", []), ("eth_getBlockByNumber", [tag, False])]
@@ -127,7 +87,12 @@ def pinned_block(number):
         {"jsonrpc": "2.0", "id": i, "method": method, "params": params}
         for i, (method, params) in enumerate(methods)
     ]
-    replies = fetch(os.environ.get("RPC_URL", RPC), batch)
+    replies, _ = evidence.request(rpc_url, batch)
+    if not isinstance(replies, list) or not all(
+        isinstance(item, dict) and item.get("jsonrpc") == "2.0" and type(item.get("id")) is int
+        for item in replies
+    ):
+        raise ValueError("Expected a JSON-RPC 2.0 batch with integer response IDs")
     by_id = {item["id"]: item for item in replies}
     if len(replies) != len(batch) or by_id.keys() != {request["id"] for request in batch}:
         raise ValueError("Expected one JSON-RPC batch reply per request ID")
@@ -144,57 +109,91 @@ def pinned_block(number):
     return {"block": height, "blockHash": bytes32(header["hash"]), "blockUtc": timestamp.isoformat()}
 
 
-def acquire(event_id, number):
+def acquire(event_id, number, evidence, rpc_url=RPC):
     url = PAGE if event_id is None else f"{GAMMA}/{event_id}"
-    data = fetch(url)
-    observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    data, observed = evidence.request(url)
     if event_id is None:
-        for event in data:
+        if not isinstance(data, list):
+            raise ValueError("Expected a Gamma events page")
+        candidate = {"eventId": None}
+        for rank, event in enumerate(data, 1):
             if eligible(event):
                 try:
                     candidate = describe_event(event)
                 except (KeyError, TypeError, ValueError):
                     continue  # A later event on this page may have complete IDs.
+                candidate["pageRank"] = rank
                 break
-        else:
-            raise ValueError("No complete live, small, non-augmented v1 event on this Gamma page")
+        candidate["eventsOnPage"] = len(data)
     else:
         if str(data.get("id")) != str(event_id) or not eligible(data, replay=True):
             raise ValueError(f"Gamma event {event_id} does not match the requested CTF event")
         candidate = describe_event(data)
     return {
-        **candidate, **pinned_block(number),
+        **candidate, **pinned_block(number, evidence, rpc_url),
         "gammaUrl": url, "gammaReadUtc": observed,
     }
 
 
-def main():
+def request_directory(data_dir, event_id, number, refresh, offline):
+    scope = "discovery" if event_id is None else f"event-{event_id}-block-{number}"
+    directory = data_dir / "requests" / scope
+    # A refresh gets its own directory. Resume the latest run, including a
+    # partially recorded run, without asking Gamma for a different page.
+    generations = sorted(directory.glob("sample-*"))
+    if not refresh and generations:
+        return generations[-1]
+    if offline:
+        raise FileNotFoundError(f"No saved selector requests in {directory}")
+    directory.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    return Path(tempfile.mkdtemp(prefix=f"sample-{stamp}-", dir=directory))
+
+
+def recorded_rpc(directory):
+    hosts = set()
+    for path in directory.glob("*/*/request.json"):
+        record = json.loads(path.read_bytes())
+        if record["request"]["method"] == "POST" and any(attempt["accepted"] for attempt in record["attempts"]):
+            hosts.add(record["request"]["host"])
+    if not hosts:
+        raise FileNotFoundError(f"No recorded Polygon RPC response in {directory}")
+    if len(hosts) != 1:
+        raise ValueError("Multiple recorded Polygon providers. Select one with --rpc-url.")
+    return "https://" + hosts.pop()
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--refresh", action="store_true", help="replace the cached sample with a fresh one")
-    parser.add_argument("--event-id", type=int, help="replay this Gamma event together with --block")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--refresh", action="store_true", help="start a new sample and keep the earlier replies")
+    mode.add_argument("--offline", action="store_true", help="rebuild the selection using only recorded replies")
+    parser.add_argument("--data-dir", type=Path, default=DATA, help="directory for this sample and its evidence")
+    parser.add_argument("--rpc-url", help="public Polygon RPC origin (offline default: the recorded provider)")
+    parser.add_argument("--output", type=Path, help="write the candidate JSON here (default: DATA_DIR/candidates.json)")
+    parser.add_argument("--event-id", type=int, help="look up this Gamma event together with --block")
     parser.add_argument("--block", type=int, help="the Polygon block for --event-id")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if (args.event_id is None) != (args.block is None):
         parser.error("--event-id and --block must be used together")
     if args.block is not None and (args.block <= 0 or args.event_id <= 0):
         parser.error("--block and --event-id must be positive integers")
 
-    data = {}
-    if CANDIDATES.exists() and not args.refresh:
-        data = json.loads(CANDIDATES.read_text())
-    matches = args.block is None or (
-        data.get("block") == args.block and data.get("eventId") == str(args.event_id)
-    )
-    if data and matches:
-        print(f"Using cached {CANDIDATES.name}")
+    directory = request_directory(args.data_dir, args.event_id, args.block, args.refresh, args.offline)
+    rpc_url = args.rpc_url
+    if rpc_url is None:
+        rpc_url = recorded_rpc(directory) if args.offline else os.environ.get("RPC_URL", RPC)
+    data = acquire(args.event_id, args.block, Evidence(directory, offline=args.offline), rpc_url)
+    destination = args.output or args.data_dir / "candidates.json"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=destination.parent, delete=False) as output:
+        json.dump(data, output, indent=2)
+        output.write("\n")
+    os.replace(output.name, destination)
+    if data["eventId"] is None:
+        print(f"No complete eligible event among {data['eventsOnPage']} events, block {data['block']}")
     else:
-        data = acquire(args.event_id, args.block)
-        CANDIDATES.parent.mkdir(exist_ok=True)
-        with tempfile.NamedTemporaryFile("w", dir=CANDIDATES.parent, delete=False) as output:
-            json.dump(data, output, indent=2)
-            output.write("\n")
-        os.replace(output.name, CANDIDATES)
-    print(f"{data['title']} (Gamma {data['eventId']}), {data['questionCount']} questions, block {data['block']}")
+        print(f"{data['title']} (Gamma {data['eventId']}), {data['questionCount']} questions, block {data['block']}")
 
 
 if __name__ == "__main__":
