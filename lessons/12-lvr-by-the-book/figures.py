@@ -1,5 +1,7 @@
 """Compare two measures of stale prices at the same Binance close."""
 
+import argparse
+from fractions import Fraction
 from pathlib import Path
 
 
@@ -17,11 +19,28 @@ def percent(hundredths):
     return f"{hundredths / 100:.2f}%"
 
 
-def render():
+def replay_shares(**providers):
+    from data_source import load_window
+    from lvr import compare
+
+    totals = compare(*load_window(FIRST_BLOCK, LAST_BLOCK, offline=True, **providers))
+    readings = []
+    for key, label in (("parent", "parent timestamp"), ("block", "block timestamp"),
+                       ("1s later", "block timestamp + 1s")):
+        row = totals[key]
+        fees = row.full.fees
+        if not fees:
+            raise ValueError(f"cannot plot the {label} share of zero fees")
+        readings.append((label, round(10_000 * row.profit / fees),
+                         round(Fraction(10_000 * row.full.before_fees, fees))))
+    return readings
+
+
+def render(readings=READINGS):
     left, width = 16, 325
     rows = []
     descriptions = []
-    for index, (when, profit, giveaway) in enumerate(READINGS):
+    for index, (when, profit, giveaway) in enumerate(readings):
         top = 180 + index * 62
         rows.append(f'  <text x="{left}" y="{top}" font-weight="bold">Last close by {when}</text>')
         descriptions.append(f"At the {when}, the shares were {percent(profit)} and {percent(giveaway)}.")
@@ -41,7 +60,7 @@ def render():
 
     row_marks = "\n".join(rows)
     tick_marks = "\n".join(ticks)
-    _, block_profit, block_giveaway = READINGS[1]
+    _, block_profit, block_giveaway = readings[1]
     title_lines = (
         f"At block time, fee-band profit was {percent(block_profit)}",
         "of fees. The before-fee give-away on",
@@ -78,6 +97,19 @@ def render():
 
 
 if __name__ == "__main__":
-    directory = Path(__file__).resolve().parent / "figures"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--offline", action="store_true",
+                        help="recalculate from the recorded replies and write data/fee-measures.svg")
+    parser.add_argument("--log-rpc", help="log endpoint used for the recording")
+    parser.add_argument("--state-rpc", help="state endpoint used for the recording")
+    args = parser.parse_args()
+    readings = READINGS
+    if args.offline:
+        providers = {k: v for k, v in vars(args).items() if k.endswith("_rpc") and v}
+        try:
+            readings = replay_shares(**providers)
+        except (OSError, ValueError, RuntimeError) as error:
+            parser.exit(1, f"{error}\n")
+    directory = Path(__file__).resolve().parent / ("data" if args.offline else "figures")
     directory.mkdir(exist_ok=True)
-    (directory / "fee-measures.svg").write_bytes(render().encode("utf-8"))
+    (directory / "fee-measures.svg").write_bytes(render(readings).encode("utf-8"))

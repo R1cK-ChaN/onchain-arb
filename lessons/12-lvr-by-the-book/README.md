@@ -18,14 +18,20 @@ python3 lessons/12-lvr-by-the-book/lvr.py
 ```
 
 The default window is pinned to blocks 26519000–26527999, inclusive.
-On an empty cache, the script reads opening reserves through MEV Blocker
-and headers and pool logs from the SQD Ethereum archive. It reads the same
-in-window logs through PublicNode's `eth_getLogs` and downloads closed
-ETHUSDC one-second candles from Binance. It stores the inputs in this
-lesson's ignored `data/` directory. Use `--offline` to replay them. If an
-older cache lacks the RPC log pages, run once online to fetch them. The
-reader only reuses candle pages saved in the closed-candle format
-(PF-19, PF-84). [SQD Ethereum archive](https://sqd.dev/chains/ethereum/)
+The script reads headers and pool logs from SQD. At the parent and end
+blocks it checks the hash and timestamp with MEV Blocker, then reads the
+factory, token order and reserves at each hash (PF-22, PF-200). It also
+requests the in-window logs through PublicNode's `eth_getLogs`. If that
+provider refuses a page, it uses MEV Blocker archive for that and the
+remaining pages. Prices come from closed Binance ETHUSDC one-second
+candles (PF-19, PF-84). [SQD Ethereum archive](https://sqd.dev/chains/ethereum/)
+
+Each request has its own directory under `data/raw/<provider>/<request hash>/`.
+`request.json` records the host, method, URL and query or payload. Each
+numbered attempt has its UTC request time, HTTP status and `Retry-After`
+in `attempt.json`, with the original response bytes in `reply.body`.
+Run the same command after an interruption to reuse completed reads.
+Older caches of decoded values require a fresh download.
 
 ## What it does
 
@@ -153,11 +159,28 @@ preceding second for the opening comparison. [Fritsch and Canidio, §3.1](https:
 ```bash
 python3 -m unittest discover -s lessons/12-lvr-by-the-book -v
 python3 lessons/12-lvr-by-the-book/lvr.py --offline
+python3 lessons/12-lvr-by-the-book/figures.py --offline
+cmp lessons/12-lvr-by-the-book/data/fee-measures.svg lessons/12-lvr-by-the-book/figures/fee-measures.svg
 ```
 
-The first command tests rounding, event pairing, a missing intermediate
-`Sync`, candle timing and byte-for-byte reproduction of the SVG. The second
-replays all 9,000 blocks from the saved inputs and prints the table, the
-count of profitable blocks without a `Sync`, and the model comparison.
+The tests use small examples, including an interrupted transfer and a
+missing intermediate `Sync` with the same final reserves. Both offline
+commands verify the saved response lengths and hashes and repeat the
+measurement checks. The figure command draws the six measured percentages
+in `data/fee-measures.svg`.
 
-Regenerate the figure with `python3 lessons/12-lvr-by-the-book/figures.py`.
+On 2026-12-01 UTC, one run from an empty `data/` fetched blocks
+26519000–26527999 and their opening state. It saved 19 SQD pages,
+two RPC headers, two hash-pinned Multicall3 replies, three RPC log pages
+and 109 Binance pages. Of 163 HTTP requests, 27 received HTTP 529 from
+SQD with a ten-second `Retry-After`. PublicNode returned HTTP 403 for
+blocks 26519000–26521999. MEV Blocker archive supplied all three log
+pages. The run saved the error replies as well.
+
+The two log sources agreed at every measured block. The last update
+matched the end-block reserves. For all 835 swaps, the block-time price,
+fee and signed pool net agreed with lesson 6's calculation on the new
+raw inputs. Every published table entry, UTC endpoint, event count and
+model result matched, including the 109 of 375 profitable openings
+without a `Sync`. Replaying with network access disabled produced
+byte-identical output and reproduced the published SVG byte for byte.

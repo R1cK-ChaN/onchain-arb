@@ -1,20 +1,20 @@
 """Pinned, read-only inputs for lesson 12. All downloaded data stays in data/."""
 
-import http.client
 import json
-import tempfile
+import re
 import time
-import urllib.error
-import urllib.request
-from email.utils import parsedate_to_datetime
-from functools import partial
+from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
+
+from evidence import Evidence, ProviderError
 
 FIRST_BLOCK, LAST_BLOCK = 26_519_000, 26_527_999
 DATA = Path(__file__).resolve().parent / "data"
 
 RPC = "https://rpc.mevblocker.io"
 LOG_RPC = "https://ethereum-rpc.publicnode.com"
+ARCHIVE_RPC = "https://rpc.mevblocker.io/archive"
 SQD = "https://portal.sqd.dev/datasets/ethereum-mainnet/stream"
 BINANCE = "https://data-api.binance.vision/api/v3/klines"  # PF-19
 FACTORY = "0x5c69bee701ef814a2b6a3edd4b1652cb9cc5aa6f"  # PF-2
@@ -26,60 +26,39 @@ SWAP = "0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822"  # P
 MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11"  # PF-22
 
 
-def retry_delay(header, attempt):
-    delay = 2 ** (attempt + 1)
-    if header:
-        try:
-            seconds = int(header)
-        except ValueError:
-            try:
-                seconds = parsedate_to_datetime(header).timestamp() - time.time()
-            except (ValueError, TypeError, OverflowError):
-                return delay
-        delay = max(delay, seconds)
-    return delay
+@dataclass
+class Block:
+    number: int
+    timestamp: int
+    hash: str
+    events: list
 
 
-def read_url(url, payload=None):
-    body = None if payload is None else json.dumps(payload).encode()
-    headers = {"Content-Type": "application/json", "User-Agent": "onchain-arb-lesson"}
-    request = urllib.request.Request(url, data=body, headers=headers)
-    for attempt in range(6):
-        retry_after = None
-        try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                return response.read()
-        except urllib.error.HTTPError as error:
-            if (error.code != 429 and error.code < 500) or attempt == 5:
-                raise RuntimeError(f"HTTP {error.code} reading {url}") from error
-            retry_after = error.headers.get("Retry-After")
-        except (urllib.error.URLError, TimeoutError, http.client.HTTPException) as error:
-            if attempt == 5:
-                raise RuntimeError(f"could not read {url}: {error}") from error
-        time.sleep(retry_delay(retry_after, attempt))
+class RpcError(RuntimeError):
+    """The provider returned a JSON-RPC error for this request."""
 
 
-def cached(name, offline, fetch, *args, validate=None):
-    path = DATA / (name + ".json")
-    hit = path.is_file()
-    if hit:
-        value = json.loads(path.read_bytes())
-    elif offline:
-        raise RuntimeError(f"missing cached {path.name}; run once with network access")
-    else:
-        value = fetch(*args)
-    if validate is not None:
-        validate(value)
-    if not hit:
-        DATA.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", dir=DATA, delete=False) as output:
-            json.dump(value, output, separators=(",", ":"))
-        Path(output.name).replace(path)
-    return value
+def rpc_result(read, url, method, params, request_id):
+    request = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+    reply = json.loads(read(url, request))
+    if not isinstance(reply, dict) or reply.get("jsonrpc") != "2.0":
+        raise RuntimeError(f"unexpected {method} response from {url} for block {request_id}")
+    if type(reply.get("id")) is not int or reply["id"] != request_id:
+        raise RuntimeError(f"unexpected {method} response id for block {request_id}")
+    if "error" in reply:
+        raise RpcError(f"{method} from {url} for block {request_id}: {reply['error']}")
+    if "result" not in reply:
+        raise RuntimeError(f"missing {method} result for block {request_id}")
+    return reply["result"]
 
 
-def opening_reserves(block):
-    """Check the factory pair and token order, and read reserves at one block (PF-22)."""
+def pinned_reserves(read, rpc, header):
+    """Verify the boundary header and read this pool and factory at its hash (PF-22, PF-200)."""
+    block = header.number
+    result = rpc_result(read, rpc, "eth_getBlockByNumber", [hex(block), False], block)
+    if (not isinstance(result, dict) or int(result["number"], 16) != block
+            or result["hash"].lower() != header.hash or int(result["timestamp"], 16) != header.timestamp):
+        raise RuntimeError(f"SQD and state RPC disagree on the header at block {block}")
     get_pair = "e6a43905" + USDC[2:].zfill(64) + WETH[2:].zfill(64)
     calls = [(POOL, "0dfe1681"), (POOL, "d21220a7"), (POOL, "0902f1ac"), (FACTORY, get_pair)]
 
@@ -97,13 +76,9 @@ def opening_reserves(block):
         offset += len(tail) // 2
     calldata = "0x82ad56cb" + word(32) + word(len(calls)) + "".join(heads) + "".join(tails)
     query = {"to": MULTICALL3, "data": calldata}
-    request = {
-        "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [query, hex(block)]
-    }
-    response = json.loads(read_url(RPC, request))
-    if "error" in response:
-        raise RuntimeError(f"opening eth_call at block {block}: {response['error']}")
-    data = bytes.fromhex(response["result"][2:])
+    pin = {"blockHash": header.hash, "requireCanonical": True}
+    result = rpc_result(read, rpc, "eth_call", [query, pin], block)
+    data = bytes.fromhex(result[2:])
 
     def number(position):
         return int.from_bytes(data[position : position + 32], "big")
@@ -149,7 +124,7 @@ def pair_events(logs, block):
     return events
 
 
-def sqd_rows(first, last):
+def sqd_rows(read, first, last):
     """Read every header with this pair's Sync and Swap events, in contiguous pages."""
     rows = []
     next_block = first
@@ -158,12 +133,12 @@ def sqd_rows(first, last):
         query = {
             "type": "evm", "fromBlock": next_block, "toBlock": page_end, "includeAllBlocks": True,
             "fields": {
-                "block": {"number": True, "timestamp": True},
-                "log": {"logIndex": True, "topics": True, "data": True},
+                "block": {"number": True, "timestamp": True, "hash": True},
+                "log": {"address": True, "logIndex": True, "topics": True, "data": True},
             },
             "logs": [{"address": [POOL], "topic0": [SYNC, SWAP]}],
         }
-        lines = read_url(SQD, query).splitlines()
+        lines = read(SQD, query).splitlines()
         if not lines:
             raise RuntimeError(f"no historical header at block {next_block}")
         for line in lines:
@@ -171,52 +146,58 @@ def sqd_rows(first, last):
             block = entry["header"]["number"]
             if block != next_block or block > page_end:
                 raise RuntimeError(f"expected block {next_block}, got {block}")
-            events = pair_events(entry.get("logs", []), block)
-            rows.append([block, entry["header"]["timestamp"], events])
+            block_hash = entry["header"]["hash"]
+            if not re.fullmatch(r"0x[0-9a-fA-F]{64}", block_hash):
+                raise RuntimeError(f"bad SQD hash at block {block}")
+            logs = entry.get("logs", [])
+            if any(log["address"].lower() != POOL for log in logs):
+                raise RuntimeError(f"unexpected pool address from SQD at block {block}")
+            rows.append(Block(block, entry["header"]["timestamp"], block_hash.lower(), pair_events(logs, block)))
             next_block += 1
     return rows
 
 
-def rpc_log_page(first, last):
+def rpc_log_page(read, rpc, first, last):
     query = {"fromBlock": hex(first), "toBlock": hex(last), "address": POOL,
              "topics": [[SYNC, SWAP]]}
-    request = {"jsonrpc": "2.0", "id": first, "method": "eth_getLogs", "params": [query]}
-    reply = json.loads(read_url(LOG_RPC, request))
-    if not isinstance(reply, dict) or type(reply.get("id")) is not int or reply["id"] != first:
-        raise RuntimeError(f"unexpected eth_getLogs response id for blocks {first}..{last}")
-    return reply
+    return rpc_result(read, rpc, "eth_getLogs", [query], first)
 
 
-def check_log_page(rows, reply):
-    first, last = rows[0][0], rows[-1][0]
-    if not isinstance(reply, dict) or "error" in reply or not isinstance(reply.get("result"), list):
+def check_log_page(rows, logs):
+    first, last = rows[0].number, rows[-1].number
+    if not isinstance(logs, list):
         raise RuntimeError(f"missing eth_getLogs result for blocks {first}..{last}")
     by_block = {}
-    for log in reply["result"]:
+    for log in logs:
         block = int(log["blockNumber"], 16)
         if not first <= block <= last or log["address"].lower() != POOL or log.get("removed"):
             raise RuntimeError(f"unexpected pool log in eth_getLogs for blocks {first}..{last}")
+        if log["blockHash"].lower() != rows[block - first].hash:
+            raise RuntimeError(f"SQD and eth_getLogs disagree on the block hash at block {block}")
         by_block.setdefault(block, []).append({**log, "logIndex": int(log["logIndex"], 16)})
-    for block, _, events in rows:
-        if pair_events(by_block.get(block, []), block) != events:
-            raise RuntimeError(f"SQD and eth_getLogs disagree on pool events at block {block}")
+    for row in rows:
+        if pair_events(by_block.get(row.number, []), row.number) != row.events:
+            raise RuntimeError(f"SQD and eth_getLogs disagree on pool events at block {row.number}")
 
 
-def chain_rows(parent, last, *, offline=False):
-    """Check every in-window write. The opening reserves already include the parent's logs."""
-    def check(rows):
-        if [block for block, _, _ in rows] != list(range(parent, last + 1)):
-            raise RuntimeError("incomplete historical block range")
-        for offset in range(1, len(rows), 3000):
-            page = rows[offset:offset + 3000]
-            low, high = page[0][0], page[-1][0]
-            cached(f"usdc-weth-sync-swap-{hex(low)}-{hex(high)}", offline, rpc_log_page,
-                   low, high, validate=partial(check_log_page, page))
+def check_rpc_logs(read, rows, log_rpc):
+    # Once the primary refuses a range, keep the fallback for the remaining pages.
+    providers = iter((LOG_RPC, ARCHIVE_RPC) if log_rpc is None else (log_rpc,))
+    rpc = next(providers)
+    for offset in range(1, len(rows), 3000):
+        page = rows[offset:offset + 3000]
+        while True:
+            try:
+                logs = rpc_log_page(read, rpc, page[0].number, page[-1].number)
+                break
+            except (ProviderError, RpcError):
+                rpc = next(providers, None)
+                if rpc is None:
+                    raise
+        check_log_page(page, logs)
 
-    return cached(f"sync-swaps-{parent}-{last}", offline, sqd_rows, parent, last, validate=check)
 
-
-def price_page(first, last):
+def price_page(read, first, last):
     """Get consecutive ETHUSDC one-second closes in micro-USDC per ETH (PF-19, PF-84)."""
     if last + 1 > time.time():
         raise ValueError(f"the Binance candle for second {last} is still open")
@@ -224,7 +205,7 @@ def price_page(first, last):
         f"{BINANCE}?symbol=ETHUSDC&interval=1s&startTime={first * 1000}"
         f"&endTime={last * 1000 + 999}&limit=1000"
     )
-    rows = json.loads(read_url(url))
+    rows = json.loads(read(url))
     if len(rows) != last - first + 1:
         raise RuntimeError(f"incomplete Binance klines for seconds {first}..{last}")
     prices = []
@@ -236,31 +217,39 @@ def price_page(first, last):
     return prices
 
 
-def load_window(first_block=FIRST_BLOCK, last_block=LAST_BLOCK, *, offline=False):
-    """Return opening (USDC, WETH), block timestamps, ordered Syncs, and prices.
+def load_window(first_block=FIRST_BLOCK, last_block=LAST_BLOCK, *, offline=False,
+                log_rpc=None, state_rpc=RPC):
+    """Return opening reserves, block timestamps, ordered Syncs and one-second closes.
 
     Each Sync includes its block, log index, reserves and optional Swap flows.
     Price keys are candle open seconds, including the second before the parent.
     """
     if not 0 < first_block <= last_block:
         raise ValueError("expected a nonempty range of positive block numbers")
+    if log_rpc is not None and urlsplit(log_rpc).hostname == urlsplit(SQD).hostname:
+        raise ValueError("the log RPC and SQD must have different hosts")
     parent = first_block - 1
-    initial = cached(f"factory-reserves-{parent}", offline, opening_reserves, parent)
-    rows = chain_rows(parent, last_block, offline=offline)
-    timestamps = {block: timestamp for block, timestamp, _ in rows}
+    read = Evidence(DATA, offline=offline).read
+    rows = sqd_rows(read, parent, last_block)
+    timestamps = {row.number: row.timestamp for row in rows}
     if any(timestamps[b] <= timestamps[b - 1] for b in range(first_block, last_block + 1)):
         raise RuntimeError("incomplete or out-of-order block timestamps")
+
+    initial = pinned_reserves(read, state_rpc, rows[0])
+    final = pinned_reserves(read, state_rpc, rows[-1])
+    check_rpc_logs(read, rows, log_rpc)
     syncs = [
-        (block, index, usdc, weth, flows)
-        for block, _, events in rows if block >= first_block
-        for index, usdc, weth, flows in events
+        (row.number, index, usdc, weth, flows)
+        for row in rows[1:] for index, usdc, weth, flows in row.events
     ]
+    replayed = syncs[-1][2:4] if syncs else tuple(initial)
+    if replayed != tuple(final):
+        raise RuntimeError(f"replayed reserves {replayed} differ from getReserves() {tuple(final)} "
+                           f"at block {last_block}")
 
     prices = {}
     end = timestamps[last_block]
     for first in range(timestamps[parent] - 1, end + 1, 1000):
         last = min(first + 999, end)
-        # Older cache files could contain an interim price for the last second.
-        page = cached(f"ethusdc-1s-closed-{first}-{last}", offline, price_page, first, last)
-        prices.update(enumerate(page, first))
+        prices.update(enumerate(price_page(read, first, last), first))
     return tuple(initial), timestamps, syncs, prices

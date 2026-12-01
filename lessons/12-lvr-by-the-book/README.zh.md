@@ -12,7 +12,9 @@
 python3 lessons/12-lvr-by-the-book/lvr.py
 ```
 
-默认窗口固定在区块 26519000–26527999，包含两端。缓存为空时，脚本通过 MEV Blocker 读取期初储备，从 SQD Ethereum archive 获取区块头和池子日志，再通过 PublicNode 的 `eth_getLogs` 读取同一窗口的池子日志。ETHUSDC 已收盘的一秒 K 线从 Binance 下载。输入数据保存在本课已被 Git 忽略的 `data/` 目录下。加上 `--offline` 即可用缓存重跑。如果旧缓存缺少 RPC 日志页，联网运行一次即可补齐。脚本只复用按已收盘 K 线格式保存的价格数据（PF-19、PF-84）。[SQD Ethereum archive](https://sqd.dev/chains/ethereum/)
+默认窗口固定在区块 26519000–26527999，包含两端。脚本从 SQD 读取区块头和池子日志。对于首块的父区块和窗口末块，脚本先与 MEV Blocker 核对区块哈希和时间戳，再按各自的哈希查询工厂、代币顺序和储备（PF-22、PF-200）。脚本也向 PublicNode 请求窗口内的 `eth_getLogs` 日志。如果 PublicNode 拒绝某一页，就改从 MEV Blocker archive 读取该页和后续各页。价格取自 Binance 已收盘的 ETHUSDC 一秒 K 线（PF-19、PF-84）。[SQD Ethereum archive](https://sqd.dev/chains/ethereum/)
+
+每个请求各占一个 `data/raw/<服务商>/<请求哈希>/` 目录。`request.json` 记录主机名、HTTP 方法、URL 和请求参数。每次尝试按序号分目录保存，`attempt.json` 记录请求的 UTC 时间、HTTP 状态和 `Retry-After`，`reply.body` 保存原始响应字节。中断后再运行同一条命令，会复用已经读完的页面。旧缓存只保存了解码结果，需要重新下载原始响应。
 
 ## 计算过程
 
@@ -63,8 +65,12 @@ Fritsch 和 Canidio 在模拟中只做套利，将仓位逐块延续下去，并
 ```bash
 python3 -m unittest discover -s lessons/12-lvr-by-the-book -v
 python3 lessons/12-lvr-by-the-book/lvr.py --offline
+python3 lessons/12-lvr-by-the-book/figures.py --offline
+cmp lessons/12-lvr-by-the-book/data/fee-measures.svg lessons/12-lvr-by-the-book/figures/fee-measures.svg
 ```
 
-第一条命令检查取整、事件配对、能否识别漏掉的中间 `Sync`、K 线取价时刻，以及重新生成的 SVG 是否与仓库中的文件逐字节一致。第二条命令使用缓存重放全部 9,000 个区块，输出上表、假设交易可获利且没有 `Sync` 的区块数，以及模型预测与实测占比的比较。
+测试使用小样例，覆盖下载中断，也检查中间漏掉一次 `Sync`、期末储备恰好仍相同的情形。两条离线命令都会核验原始响应的长度和哈希，并重新执行测量时的检查。绘图命令用重新算出的六个百分比生成 `data/fee-measures.svg`。
 
-运行 `python3 lessons/12-lvr-by-the-book/figures.py` 重新生成图表。
+2026-12-01（UTC），从空的 `data/` 目录联网运行一次，读完了区块 26519000–26527999 和窗口的期初状态。共保存 19 页 SQD 数据、两个 RPC 区块头、两份按区块哈希查询的 Multicall3 响应、三页 RPC 日志和 109 页 Binance K 线。163 次 HTTP 请求中，SQD 有 27 次返回 HTTP 529，`Retry-After` 均为 10 秒。PublicNode 对区块 26519000–26521999 返回 HTTP 403，三页日志最终均由 MEV Blocker archive 提供。错误响应也已保存。
+
+两个来源的日志在窗口内逐块一致，最后一次更新与末块储备相符。按区块时间戳取价，用第 6 课的算法逐笔重算新下载的原始数据，835 笔兑换的参考价、手续费和带符号的池子净收益全部一致。表中每个数值、起止 UTC 时间、事件数和模型结果都与原文相符。375 个可获利的区块中，恰有 109 个没有 `Sync`。禁用网络后重放，文本输出与线上运行逐字节相同，重新生成的 SVG 也与已发布的文件逐字节相同。

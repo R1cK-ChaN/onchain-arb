@@ -9,7 +9,7 @@ from decimal import Decimal
 from fractions import Fraction
 
 from band import FEE_DEN, FEE_FACTOR, WETH_UNIT, band_edge_trade
-from data_source import FIRST_BLOCK, LAST_BLOCK, load_window
+from data_source import FIRST_BLOCK, LAST_BLOCK, RPC, load_window
 
 USDC_UNIT = 10**6
 FEE_NUM = FEE_DEN - FEE_FACTOR
@@ -121,14 +121,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--to-block", type=int, default=LAST_BLOCK, help="last block, inclusive")
     parser.add_argument("--blocks", type=int, default=LAST_BLOCK - FIRST_BLOCK + 1)
-    parser.add_argument("--offline", action="store_true", help="use only previously cached data")
+    parser.add_argument("--offline", action="store_true", help="replay the saved raw HTTP replies")
+    parser.add_argument("--log-rpc", help="use one public Ethereum endpoint for eth_getLogs")
+    parser.add_argument("--state-rpc", default=RPC, help="public Ethereum endpoint for pinned reserves")
     args = parser.parse_args()
     first = args.to_block - args.blocks + 1
     if args.blocks < 1 or first < 1:
         parser.error("the window must contain at least one block and have a parent")
 
     try:
-        reserves, timestamps, syncs, prices = load_window(first, args.to_block, offline=args.offline)
+        reserves, timestamps, syncs, prices = load_window(
+            first, args.to_block, offline=args.offline, log_rpc=args.log_rpc, state_rpc=args.state_rpc
+        )
     except (OSError, ValueError, RuntimeError) as error:
         parser.exit(1, f"{error}\n")
     readings = compare(reserves, timestamps, syncs, prices)
@@ -136,6 +140,9 @@ def main():
     print(f"UTC {utc(timestamps[first])} to {utc(timestamps[args.to_block])}")
     at_block = readings["block"]
     print(f"{len(syncs):,} Syncs, {at_block.full.swaps:,} swaps, {at_block.full.other:,} other changes")
+    final_reserves = syncs[-1][2:4] if syncs else reserves
+    print(f"Replayed reserves match getReserves() at block {args.to_block}: "
+          f"{final_reserves[0]}, {final_reserves[1]}.")
     print()
     print("Each price is the last fully closed Binance one-second candle as of the indicated time.")
     print("As of           band profit    actual fees   profit/fees   arb blocks   block share"
