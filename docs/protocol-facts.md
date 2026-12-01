@@ -1238,6 +1238,26 @@ Fee tiers are in millionths. At that block, token0 of the latter pool
   metadata through PF-22 at [block 20002247](https://etherscan.io/block/20002247).
 - **Checked:** 2026-11-30
 
+### PF-434
+
+The Uniswap V3 factory owner can enable a previously unused fee of zero with
+positive tick spacing below 16,384. After pool creation, `getPool` maps the
+token pair and fee to the pool address. A zero address means the factory has
+no pool for that key. See also PF-55.
+
+- **Source:** [Uniswap V3 factory v1.0.0, pool creation and fee enablement](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Factory.sol#L35-L72).
+- **Checked:** 2026-12-01
+
+### PF-435
+
+In transaction order, each Ethereum receipt's `cumulativeGasUsed` includes
+the execution gas of that transaction and every preceding transaction in
+the block. Geth derives `gasUsed` by subtracting the previous cumulative
+reading, starting from zero. See also PF-6 and PF-236.
+
+- **Source:** [Geth v1.16.5, receipt gas in transaction order](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/types/receipt.go#L389-L403).
+- **Checked:** 2026-12-01
+
 ## Binance
 
 These entries are about Binance's public spot market data, which needs no
