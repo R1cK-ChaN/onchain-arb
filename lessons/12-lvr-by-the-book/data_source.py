@@ -7,12 +7,14 @@ import time
 import urllib.error
 import urllib.request
 from email.utils import parsedate_to_datetime
+from functools import partial
 from pathlib import Path
 
 FIRST_BLOCK, LAST_BLOCK = 26_519_000, 26_527_999
 DATA = Path(__file__).resolve().parent / "data"
 
 RPC = "https://rpc.mevblocker.io"
+LOG_RPC = "https://ethereum-rpc.publicnode.com"
 SQD = "https://portal.sqd.dev/datasets/ethereum-mainnet/stream"
 BINANCE = "https://data-api.binance.vision/api/v3/klines"  # PF-19
 FACTORY = "0x5c69bee701ef814a2b6a3edd4b1652cb9cc5aa6f"  # PF-2
@@ -57,17 +59,22 @@ def read_url(url, payload=None):
         time.sleep(retry_delay(retry_after, attempt))
 
 
-def cached(name, offline, fetch, *args):
+def cached(name, offline, fetch, *args, validate=None):
     path = DATA / (name + ".json")
-    if path.exists():
-        return json.loads(path.read_bytes())
-    if offline:
+    hit = path.is_file()
+    if hit:
+        value = json.loads(path.read_bytes())
+    elif offline:
         raise RuntimeError(f"missing cached {path.name}; run once with network access")
-    value = fetch(*args)
-    DATA.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", dir=DATA, delete=False) as output:
-        json.dump(value, output, separators=(",", ":"))
-    Path(output.name).replace(path)
+    else:
+        value = fetch(*args)
+    if validate is not None:
+        validate(value)
+    if not hit:
+        DATA.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", dir=DATA, delete=False) as output:
+            json.dump(value, output, separators=(",", ":"))
+        Path(output.name).replace(path)
     return value
 
 
@@ -128,7 +135,7 @@ def pair_events(logs, block):
         if index == previous_index:
             raise RuntimeError(f"duplicate log index {index} at block {block}")
         previous_index = index
-        topic = log["topics"][0]
+        topic = log["topics"][0].lower()
         data = bytes.fromhex(log["data"][2:])
         if topic == SYNC and len(data) == 64:
             events.append([index, int.from_bytes(data[:32], "big"),
@@ -142,7 +149,7 @@ def pair_events(logs, block):
     return events
 
 
-def chain_rows(first, last):
+def sqd_rows(first, last):
     """Read every header with this pair's Sync and Swap events, in contiguous pages."""
     rows = []
     next_block = first
@@ -168,6 +175,45 @@ def chain_rows(first, last):
             rows.append([block, entry["header"]["timestamp"], events])
             next_block += 1
     return rows
+
+
+def rpc_log_page(first, last):
+    query = {"fromBlock": hex(first), "toBlock": hex(last), "address": POOL,
+             "topics": [[SYNC, SWAP]]}
+    request = {"jsonrpc": "2.0", "id": first, "method": "eth_getLogs", "params": [query]}
+    reply = json.loads(read_url(LOG_RPC, request))
+    if not isinstance(reply, dict) or type(reply.get("id")) is not int or reply["id"] != first:
+        raise RuntimeError(f"unexpected eth_getLogs response id for blocks {first}..{last}")
+    return reply
+
+
+def check_log_page(rows, reply):
+    first, last = rows[0][0], rows[-1][0]
+    if not isinstance(reply, dict) or "error" in reply or not isinstance(reply.get("result"), list):
+        raise RuntimeError(f"missing eth_getLogs result for blocks {first}..{last}")
+    by_block = {}
+    for log in reply["result"]:
+        block = int(log["blockNumber"], 16)
+        if not first <= block <= last or log["address"].lower() != POOL or log.get("removed"):
+            raise RuntimeError(f"unexpected pool log in eth_getLogs for blocks {first}..{last}")
+        by_block.setdefault(block, []).append({**log, "logIndex": int(log["logIndex"], 16)})
+    for block, _, events in rows:
+        if pair_events(by_block.get(block, []), block) != events:
+            raise RuntimeError(f"SQD and eth_getLogs disagree on pool events at block {block}")
+
+
+def chain_rows(parent, last, *, offline=False):
+    """Check every in-window write. The opening reserves already include the parent's logs."""
+    def check(rows):
+        if [block for block, _, _ in rows] != list(range(parent, last + 1)):
+            raise RuntimeError("incomplete historical block range")
+        for offset in range(1, len(rows), 3000):
+            page = rows[offset:offset + 3000]
+            low, high = page[0][0], page[-1][0]
+            cached(f"usdc-weth-sync-swap-{hex(low)}-{hex(high)}", offline, rpc_log_page,
+                   low, high, validate=partial(check_log_page, page))
+
+    return cached(f"sync-swaps-{parent}-{last}", offline, sqd_rows, parent, last, validate=check)
 
 
 def price_page(first, last):
@@ -200,10 +246,8 @@ def load_window(first_block=FIRST_BLOCK, last_block=LAST_BLOCK, *, offline=False
         raise ValueError("expected a nonempty range of positive block numbers")
     parent = first_block - 1
     initial = cached(f"factory-reserves-{parent}", offline, opening_reserves, parent)
-    rows = cached(f"sync-swaps-{parent}-{last_block}", offline, chain_rows, parent, last_block)
+    rows = chain_rows(parent, last_block, offline=offline)
     timestamps = {block: timestamp for block, timestamp, _ in rows}
-    if list(timestamps) != list(range(parent, last_block + 1)):
-        raise RuntimeError("incomplete historical block range")
     if any(timestamps[b] <= timestamps[b - 1] for b in range(first_block, last_block + 1)):
         raise RuntimeError("incomplete or out-of-order block timestamps")
     syncs = [

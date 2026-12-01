@@ -18,12 +18,14 @@ python3 lessons/12-lvr-by-the-book/lvr.py
 ```
 
 The default window is pinned to blocks 26519000–26527999, inclusive.
-On an empty cache, the script reads opening reserves through MEV Blocker,
-fetches block headers and pool logs from the SQD Ethereum archive, and
-downloads closed ETHUSDC one-second candles from Binance. It stores the
-inputs in this lesson's ignored `data/` directory. Use `--offline` to
-replay them. The reader only reuses candle pages saved in the closed-candle
-format (PF-19, PF-84). [SQD Ethereum archive](https://sqd.dev/chains/ethereum/)
+On an empty cache, the script reads opening reserves through MEV Blocker
+and headers and pool logs from the SQD Ethereum archive. It reads the same
+in-window logs through PublicNode's `eth_getLogs` and downloads closed
+ETHUSDC one-second candles from Binance. It stores the inputs in this
+lesson's ignored `data/` directory. Use `--offline` to replay them. If an
+older cache lacks the RPC log pages, run once online to fetch them. The
+reader only reuses candle pages saved in the closed-candle format
+(PF-19, PF-84). [SQD Ethereum archive](https://sqd.dev/chains/ethereum/)
 
 ## What it does
 
@@ -44,7 +46,10 @@ format (PF-19, PF-84). [SQD Ethereum archive](https://sqd.dev/chains/ethereum/)
    positive result, with the pool fee already paid. Count the block once.
    Milionis, Moallemi and Roughgarden give the fee-band rule in Lemma 2.
    [Arbitrage profits in the presence of fees](https://arxiv.org/pdf/2305.14604#page=10)
-4. Advance the reserves at every `Sync` in log order (PF-5). Identify
+4. Compare the two log sources for every measured block. Match each `Sync`
+   by log index and both reserves, and each paired `Swap` by its four gross
+   amounts. Stop at the first mismatch, even if the final reserves agree.
+   Advance the reserves at every `Sync` in log order (PF-5). Identify
    swaps by the accompanying `Swap` event (PF-150), even when one reserve
    stays unchanged. For each token, subtract the gross output from the
    gross input. The pool's net at the exchange price is
@@ -150,9 +155,9 @@ python3 -m unittest discover -s lessons/12-lvr-by-the-book -v
 python3 lessons/12-lvr-by-the-book/lvr.py --offline
 ```
 
-The first command tests rounding, event pairing, candle timing and
-byte-for-byte reproduction of the SVG. The second replays all 9,000
-blocks from the saved inputs and prints the table, the count of
-profitable blocks without a `Sync`, and the model comparison.
+The first command tests rounding, event pairing, a missing intermediate
+`Sync`, candle timing and byte-for-byte reproduction of the SVG. The second
+replays all 9,000 blocks from the saved inputs and prints the table, the
+count of profitable blocks without a `Sync`, and the model comparison.
 
 Regenerate the figure with `python3 lessons/12-lvr-by-the-book/figures.py`.
