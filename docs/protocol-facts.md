@@ -1291,6 +1291,16 @@ execution block number and hash in the payload header (PF-83).
 - **Source:** [Beacon API blinded-block response](https://github.com/ethereum/beacon-APIs/blob/master/apis/beacon/blocks/blinded_block.yaml).
 - **Checked:** 2026-12-01
 
+### PF-482
+
+At Ethereum block 26527857, the token at
+`0x557b933a7c2c45672b610f8954a3deb39a51a8ca` returned `REVV` from
+`symbol()` and 18 from `decimals()`.
+
+- **Source:** Both calls to the token contract in one pinned Multicall3
+  request (PF-22), using [lesson 15's metadata reader](../lessons/15-routing-by-prices/revv.py).
+- **Checked:** 2026-12-01
+
 ## Binance
 
 These entries are about Binance's public spot market data, which needs no
