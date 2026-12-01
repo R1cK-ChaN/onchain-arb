@@ -1,6 +1,7 @@
 """Offline checks for the Arbitrum auction reader using hand-made logs."""
 
 import io
+import json
 import unittest
 import urllib.error
 from contextlib import redirect_stderr, redirect_stdout
@@ -220,20 +221,21 @@ class SettingsTest(unittest.TestCase):
 
 
 class CacheTest(unittest.TestCase):
-    def test_offline_hit_and_miss_make_no_rpc_calls(self):
-        with TemporaryDirectory() as directory, patch("rounds.rpc") as request:
-            cache = rounds.Cache(True, Path(directory))
-            (Path(directory) / "header-90.json").write_text('{"number":"0x5a"}')
-            self.assertEqual(cache.header(90)["number"], "0x5a")
+    chain_request = {"jsonrpc": "2.0", "id": 1, "method": "eth_chainId", "params": []}
+
+    def test_legacy_cache_without_request_evidence_is_an_offline_miss(self):
+        with TemporaryDirectory() as directory, patch("rounds.urllib.request.urlopen") as request:
+            root = Path(directory)
+            (root / "header-90.json").write_text('{"number":"0x5a"}')
             with self.assertRaisesRegex(ValueError, "missing cached"):
-                cache.header(91)
+                rounds.Cache(True, root).header(90)
             request.assert_not_called()
 
     def test_rpc_rejects_wrong_response_id(self):
         reply = io.BytesIO(b'{"jsonrpc":"2.0","id":999,"result":"0x1"}')
         with patch("rounds.urllib.request.urlopen", return_value=reply):
             with self.assertRaisesRegex(ValueError, "response ID"):
-                rounds.rpc("eth_chainId", [])
+                rounds.rpc(self.chain_request, rounds.RPC_URL)
 
     def test_http_429_honors_retry_after_then_returns_the_read(self):
         retry_at = "Thu, 01 Jan 1970 00:02:00 GMT"
@@ -250,19 +252,127 @@ class CacheTest(unittest.TestCase):
                 with patch("rounds.urllib.request.urlopen", side_effect=[error, reply]), \
                      patch("rounds.time.time", return_value=now), patch("rounds.time.sleep") as sleep, \
                      redirect_stderr(io.StringIO()):
-                    self.assertEqual(rounds.rpc("eth_chainId", []), "0xa4b1")
+                    response = rounds.rpc(self.chain_request, rounds.RPC_URL)
+                    self.assertEqual(response["result"], "0xa4b1")
                     sleep.assert_called_once_with(delay)
 
     def test_failed_batch_leaves_a_cache_miss(self):
-        with TemporaryDirectory() as directory, patch("rounds.rpc", return_value="0xa4b1"):
-            cache = rounds.Cache(False, Path(directory))
-
-            def fail():
-                raise ValueError("incomplete request")
-
+        chain = io.BytesIO(b'{"jsonrpc":"2.0","id":1,"result":"0xa4b1"}')
+        failure = io.BytesIO(b'{"jsonrpc":"2.0","id":1,"error":{"code":-1,"message":"incomplete"}}')
+        with TemporaryDirectory() as directory, patch("rounds.urllib.request.urlopen",
+                                                      side_effect=[chain, failure]) as request:
+            root = Path(directory)
             with self.assertRaisesRegex(ValueError, "incomplete"):
-                cache.get("batch", fail)
-            self.assertEqual(list(Path(directory).iterdir()), [])
+                rounds.Cache(False, root).header(90)
+            with self.assertRaisesRegex(ValueError, "missing cached"):
+                rounds.Cache(True, root).header(90)
+            self.assertEqual(request.call_count, 2)
+
+
+class EvidenceReplayTest(unittest.TestCase):
+    # A one-hour window with one win and at least one empty log page at each RPC.
+    day = "1970-01-02"
+    first, last = 900, 50900
+    start = 86400
+    offset = start - 120 * 60
+
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        windows = patch.dict(rounds.WINDOWS, {self.day: (self.first, self.last, 1)})
+        windows.start()
+        self.addCleanup(windows.stop)
+        self.sent = []
+
+    def reply(self, request, timeout):
+        payload = json.loads(request.data)
+        method, params = payload["method"], payload["params"]
+        if method == "eth_chainId":
+            result = "0xa4b1"
+        elif method == "eth_getBlockByNumber":
+            block = int(params[0], 16)
+            time = {self.first: self.start - 120, self.last: self.start + 3600}[block]
+            result = {"number": hex(block), "timestamp": hex(time), "hash": "0x" + rounds.word(block),
+                      "parentHash": "0x" + rounds.word(block - 1), "transactions": []}
+        elif method == "eth_call":
+            self.assertEqual(params[1], {"blockHash": "0x" + rounds.word(self.last), "requireCanonical": True})
+            result = encoded_getters(self.offset, 120, 119)
+        elif method == "eth_getLogs":
+            low, high = (int(params[0][key], 16) for key in ("fromBlock", "toBlock"))
+            result = []
+            if low <= 901 <= high:
+                rows = award(120, block=901, offset=self.offset)
+                result = [dict(row, removed=False) for row in rows]
+                if request.full_url == rounds.STATE_URL:
+                    result = [dict(row, blockTimestamp=hex(self.start)) for row in reversed(result)]
+        else:
+            self.fail(f"unexpected RPC method {method}")
+        response = {"jsonrpc": "2.0", "id": payload["id"], "result": result}
+        self.sent.append({"endpoint": request.full_url, "request": payload, "response": response})
+        return io.BytesIO(json.dumps(response).encode())
+
+    def report(self, offline):
+        with redirect_stdout(io.StringIO()) as output:
+            rounds.report(rounds.Cache(offline, self.root), self.day, per_round=True, check_logs=True)
+        return output.getvalue()
+
+    def record(self):
+        with patch("rounds.urllib.request.urlopen", side_effect=self.reply), patch("rounds.time.sleep"):
+            return self.report(offline=False)
+
+    def test_records_every_reply_and_rebuilds_report_offline(self):
+        online = self.record()
+        self.assertIn("settled 1 |", online)
+        records = [json.loads(path.read_text()) for path in self.root.rglob("*.json")]
+        self.assertCountEqual(records, self.sent)
+        for endpoint in (rounds.RPC_URL, rounds.STATE_URL):
+            pages = [r for r in records if r["endpoint"] == endpoint and r["request"]["method"] == "eth_getLogs"]
+            self.assertIn([], [page["response"]["result"] for page in pages])
+            ranges = sorted((int(page["request"]["params"][0]["fromBlock"], 16),
+                             int(page["request"]["params"][0]["toBlock"], 16)) for page in pages)
+            start = self.first
+            for low, high in ranges:
+                self.assertEqual(low, start)
+                start = high + 1
+            self.assertEqual(start, self.last + 1)
+        with patch("rounds.urllib.request.urlopen", side_effect=AssertionError("unexpected network read")):
+            self.assertEqual(self.report(offline=True), online)
+
+    def test_offline_report_rechecks_log_positions_and_removal_flag(self):
+        self.record()
+        path, = (self.root / "tenderly").glob(f"logs-{self.first}-*.json")
+        original = path.read_text()
+        with patch("rounds.urllib.request.urlopen", side_effect=AssertionError("unexpected network read")):
+            for field, value, error in (("blockNumber", hex(902), "RPCs disagree"),
+                                        ("transactionIndex", "0x2", "RPCs disagree"), ("removed", True, "removed")):
+                with self.subTest(field=field):
+                    record = json.loads(original)
+                    record["response"]["result"][0][field] = value
+                    path.write_text(json.dumps(record))
+                    with self.assertRaisesRegex(ValueError, error):
+                        self.report(offline=True)
+
+    def test_offline_rejects_misfiled_or_missing_empty_page(self):
+        self.record()
+        path, = (self.root / "tenderly").glob(f"logs-{self.last}-{self.last}-*.json")
+        original = path.read_text()
+        with patch("rounds.urllib.request.urlopen", side_effect=AssertionError("unexpected network read")):
+            for field in ("endpoint", "request", "response"):
+                with self.subTest(field=field):
+                    record = json.loads(original)
+                    if field == "endpoint":
+                        record[field] = rounds.RPC_URL
+                    elif field == "request":
+                        record[field]["params"][0]["fromBlock"] = hex(self.last - 1)
+                    else:
+                        record[field]["id"] = 42
+                    path.write_text(json.dumps(record))
+                    with self.assertRaisesRegex(ValueError, "endpoint or request|response ID"):
+                        self.report(offline=True)
+            path.unlink()
+            with self.assertRaisesRegex(ValueError, "missing cached"):
+                self.report(offline=True)
 
 
 if __name__ == "__main__":

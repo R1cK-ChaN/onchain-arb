@@ -2,6 +2,7 @@
 """Read the Arbitrum One Timeboost auction. See PF-86 through PF-90."""
 
 import argparse
+import hashlib
 import json
 import sys
 import time
@@ -94,9 +95,18 @@ def decode_settings(encoded):
     return Settings(offset, timing[1], reserve, minimum, (resolved[1], resolved[3]))
 
 
-def rpc(method, params, url=RPC_URL):
-    request_id = 1
-    body = json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}).encode()
+def check_reply(payload, reply):
+    method = payload["method"]
+    reply_id = reply.get("id") if isinstance(reply, dict) else None
+    if type(reply_id) is not int or reply_id != payload["id"]:
+        raise ValueError(f"{method}: response ID does not match request")
+    if reply.get("jsonrpc") != "2.0" or ("result" in reply) == ("error" in reply):
+        raise ValueError(f"{method}: invalid JSON-RPC response")
+
+
+def rpc(payload, url):
+    method = payload["method"]
+    body = json.dumps(payload).encode()
     request = urllib.request.Request(
         url, body, {"Content-Type": "application/json", "User-Agent": "onchain-arb-lesson-23"}
     )
@@ -105,11 +115,9 @@ def rpc(method, params, url=RPC_URL):
         try:
             with urllib.request.urlopen(request, timeout=45) as response:
                 reply = json.load(response)
-            reply_id = reply.get("id") if isinstance(reply, dict) else None
-            if type(reply_id) is not int or reply_id != request_id:
-                raise ValueError(f"{method}: response ID does not match request")
+            check_reply(payload, reply)
             if "error" not in reply:
-                return reply["result"]
+                return reply
             error = reply["error"]
             message = str(error).lower()
             limited = error.get("code") == 429 or "rate limit" in message or "too many requests" in message
@@ -130,7 +138,7 @@ def rpc(method, params, url=RPC_URL):
                 else:
                     delay = max(delay, retry_at - time.time())
             reason = f"HTTP {error.code}"
-        except (urllib.error.URLError, TimeoutError) as error:
+        except (urllib.error.URLError, ConnectionError, TimeoutError) as error:
             reason = str(error)
         if attempt == 4:
             raise ValueError(f"{method}: {reason}")
@@ -144,57 +152,69 @@ class Cache:
         self.directory = directory
         self.checked_chains = set()
 
-    def get(self, name, fetch, url=RPC_URL):
-        path = self.directory / f"{name}.json"
-        if path.exists():
-            return json.loads(path.read_text())
-        if self.offline:
-            raise ValueError(f"missing cached {path.name}")
-        if url not in self.checked_chains:
-            if int(rpc("eth_chainId", [], url), 16) != 42161:
-                raise ValueError("expected Arbitrum One")
+    def get(self, name, method, params, url=RPC_URL):
+        if method != "eth_chainId" and url not in self.checked_chains:
+            self.get("chain-id", "eth_chainId", [], url)
             self.checked_chains.add(url)
-        value = fetch()
-        self.directory.mkdir(parents=True, exist_ok=True)
-        with NamedTemporaryFile(mode="w", dir=self.directory, delete=False) as temporary:
-            json.dump(value, temporary, separators=(",", ":"))
-        Path(temporary.name).replace(path)
-        return value
+
+        payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+        key = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        digest = hashlib.sha256(key).hexdigest()[:16]
+        provider = {RPC_URL: "arb1", STATE_URL: "tenderly"}[url]
+        path = self.directory / provider / f"{name}-{digest}.json"
+        # Check each live provider's chain once per run, including when resuming a scan.
+        cached = path.is_file() and (self.offline or method != "eth_chainId")
+        if cached:
+            record = json.loads(path.read_text())
+            if not isinstance(record, dict) or record.get("endpoint") != url or record.get("request") != payload:
+                raise ValueError(f"{path}: cached endpoint or request does not match")
+            reply = record.get("response")
+            check_reply(payload, reply)
+            if "error" in reply:
+                raise ValueError(f"{path}: cached RPC error: {reply['error']}")
+        else:
+            if self.offline:
+                raise ValueError(f"missing cached {path}")
+            reply = rpc(payload, url)
+
+        result = reply["result"]
+        if method == "eth_chainId" and int(result, 16) != 42161:
+            raise ValueError("expected Arbitrum One")
+        if method == "eth_getBlockByNumber":
+            block = int(params[0], 16)
+            if not isinstance(result, dict) or not {"number", "hash", "timestamp"} <= result.keys():
+                raise ValueError(f"missing block {block}")
+            if int(result["number"], 16) != block:
+                raise ValueError(f"missing block {block}")
+        if method == "eth_getLogs" and not isinstance(result, list):
+            raise ValueError(f"no log result for {name}")
+        if not cached:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as temporary:
+                json.dump({"endpoint": url, "request": payload, "response": reply},
+                          temporary, separators=(",", ":"))
+            Path(temporary.name).replace(path)
+            if method == "eth_getLogs":
+                time.sleep(0.2)
+        return result
 
     def header(self, block):
-        def fetch():
-            header = rpc("eth_getBlockByNumber", [hex(block), False])
-            if not header or int(header["number"], 16) != block:
-                raise ValueError(f"missing block {block}")
-            return {key: header[key] for key in ("number", "timestamp", "hash")}
-
-        return self.get(f"header-{block}", fetch)
+        return self.get(f"header-{block}", "eth_getBlockByNumber", [hex(block), False])
 
     def settings(self, block):
         call = {"to": MULTICALL3, "data": getter_calldata()}
         pin = {"blockHash": self.header(block)["hash"], "requireCanonical": True}
-        raw = self.get(f"getters-{block}", lambda: rpc("eth_call", [call, pin], STATE_URL),
-                       STATE_URL)
+        raw = self.get(f"getters-{block}", "eth_call", [call, pin], STATE_URL)
         return decode_settings(raw)
 
     def logs(self, first, last, cross_check=False):
-        if cross_check:
-            url, chunk, prefix = STATE_URL, 50000, "check-tenderly"
-        else:
-            url, chunk, prefix = RPC_URL, CHUNK, "events"
+        url, chunk = (STATE_URL, 50000) if cross_check else (RPC_URL, CHUNK)
         for start in range(first, last + 1, chunk):
             stop = min(start + chunk - 1, last)
             query = {"address": AUCTION, "fromBlock": hex(start), "toBlock": hex(stop),
                      "topics": [[RESOLVED, CONTROLLER, TIMING]]}
 
-            def fetch():
-                rows = rpc("eth_getLogs", [query], url)
-                if not isinstance(rows, list):
-                    raise ValueError(f"no log result for blocks {start} to {stop}")
-                time.sleep(0.2)
-                return rows
-
-            for row in self.get(f"{prefix}-{start}-{stop}", fetch, url):
+            for row in self.get(f"logs-{start}-{stop}", "eth_getLogs", [query], url):
                 if not start <= int(row["blockNumber"], 16) <= stop:
                     raise ValueError(f"log outside requested blocks {start} to {stop}")
                 yield row

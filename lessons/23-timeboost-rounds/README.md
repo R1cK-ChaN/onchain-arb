@@ -10,11 +10,11 @@ three windows when bidders could still buy the express lane.
 Run from the repository root with Python 3.9 or newer and its standard library.
 
 ```bash
-python3 lessons/23-timeboost-rounds/rounds.py
+python3 lessons/23-timeboost-rounds/rounds.py --check-logs
 ```
 
-The default prints all four pinned windows, every winning address, and hourly
-prices. This prints the exact payment for each round in the March window.
+The report lists every winning address and hourly prices for all four pinned
+windows. To print the exact payment for each round in the March window, run
 
 ```bash
 python3 lessons/23-timeboost-rounds/rounds.py --window 2026-03-01 --rounds
@@ -25,7 +25,8 @@ gateway serves the historical contract state. Both accepted reads without
 an account or key. With `--check-logs`, the reader stops if either endpoint
 marks a log as removed. It compares the block number and hash, transaction
 index and hash, log index, emitting address, topics and data.
-Each successful batch is cached in this lesson's ignored `data/` directory.
+Each file in `data/arb1/` or `data/tenderly/` holds the endpoint, the JSON-RPC
+request and its full reply. The filename includes a hash of the request.
 The reader pauses between batches and backs off on HTTP 429.
 
 ## What it does
@@ -51,14 +52,13 @@ The reader pauses between batches and backs off on HTTP 429.
 The contract address, event signatures, indexed fields and sources are in the
 [Arbitrum protocol facts](../../docs/protocol-facts.md#arbitrum).
 
-For the published windows below, the original cross-check matched block and
-transaction hashes, log indices, addresses, topics and data. The only
-difference recorded was in `blockTimestamp`. The reader counted wins and
-payments from the primary RPC and rejected logs marked as removed there.
-Both RPCs returned zero logs in November. The raw logs for January, March
-and September are unavailable here, so the saved results cannot show whether
-block numbers and transaction indices matched or whether the second RPC
-marked any log as removed.
+On 2026-12-01 UTC we reran `--check-logs` over all four published block ranges.
+We saved all 102 log pages from the two RPCs, including empty pages, along with
+the eight boundary blocks and four Multicall replies. In all 3,314 log pairs
+the block numbers and transaction indices matched, and both copies had
+`removed: false`. Only `blockTimestamp` differed. The rerun reproduced the
+published values in the tables, text and figure. Offline replay produced
+byte-identical output.
 
 ## Observed
 
@@ -159,10 +159,9 @@ The getter covers only the two most recent settlements at the ending block.
 If both RPCs omit an older round's settlement and its initial controller
 assignment, the reader can still miss that win.
 
-The saved results contain no RPC response IDs or HTTP headers, so they cannot
-show whether a reply had the wrong ID or a 429 specified a retry date. A retry
-reads the same pinned blocks, so its timing does not change the counts or
-payments in a completed scan.
+The cache retains the JSON-RPC response IDs and omits HTTP headers. The rerun
+received no HTTP 429. The tests use simulated replies to check how the reader
+handles a date in `Retry-After`.
 
 The auction logs identify who paid and who held control. They do not list
 which transactions used the lane, who paid for resale, or how much any
@@ -182,8 +181,11 @@ The unit tests build their own event logs and work with an empty `data/`.
 python3 -m unittest discover -s lessons/23-timeboost-rounds
 ```
 
-After the first `--check-logs` run, replay the observations and the
-cross-check from the cache.
+Keep both provider directories from a completed `--check-logs` run. The command
+below rebuilds the report from the saved blocks, contract reads and log pages.
+It repeats the same checks without a network connection or local node. A
+missing page stops the replay. If you have an older cache, run the online
+command once to collect the full replies.
 
 ```bash
 python3 lessons/23-timeboost-rounds/rounds.py --offline --check-logs

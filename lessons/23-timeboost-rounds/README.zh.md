@@ -10,10 +10,10 @@
 在仓库根目录运行，需要 Python 3.9 或更高版本，只用标准库。
 
 ```bash
-python3 lessons/23-timeboost-rounds/rounds.py
+python3 lessons/23-timeboost-rounds/rounds.py --check-logs
 ```
 
-默认输出四个固定窗口的结果，列出每个竞得地址和每小时的价格。要查看 3 月窗口内每一轮的确切付款金额，运行以下命令。
+这条命令输出四个固定窗口的结果，列出每个竞得地址和每小时的价格。要查看 3 月窗口内每一轮的确切付款金额，运行以下命令。
 
 ```bash
 python3 lessons/23-timeboost-rounds/rounds.py --window 2026-03-01 --rounds
@@ -21,7 +21,7 @@ python3 lessons/23-timeboost-rounds/rounds.py --window 2026-03-01 --rounds
 
 日志来自 Arbitrum One 官方 RPC，历史合约状态来自 Tenderly 的 Arbitrum 公共网关。
 观测时，两个端点都允许无账户、无密钥读取。加上 `--check-logs` 后，只要任一端点把日志标记为已移除，脚本就会停止。脚本比对两边日志的区块号与区块哈希、交易索引与交易哈希、日志索引、发出事件的合约地址、主题和数据。
-每批读取成功后，脚本把结果缓存在本课的 `data/` 目录，Git 会忽略该目录。
+脚本将两家 RPC 的记录分别保存在 `data/arb1/` 和 `data/tenderly/`。每个文件都保存端点地址、JSON-RPC 请求和完整响应，文件名包含请求的哈希值。
 脚本在批次之间暂停，遇到 HTTP 429 时会延长等待时间再试。
 
 ## 脚本做了什么
@@ -34,8 +34,7 @@ python3 lessons/23-timeboost-rounds/rounds.py --window 2026-03-01 --rounds
 
 合约地址、事件签名、索引字段和来源见 [Arbitrum 协议事实](../../docs/protocol-facts.md#arbitrum)。
 
-在下列已发布窗口中，原脚本核对了两边的区块哈希、交易哈希、日志索引、合约地址、主题和数据。观测记录中唯一提到的差异是 `blockTimestamp`。竞得轮数和付款金额取自主 RPC，遇到该端点标记为已移除的日志，原脚本就会报错。
-11 月窗口两个 RPC 都返回了零条日志。这里没有 1 月、3 月和 9 月窗口的原始日志，仅凭汇总结果无法核实两边的区块号和交易索引是否一致，也无法核实备用 RPC 当时是否把日志标记为已移除。
+2026-12-01（UTC），我们用 `--check-logs` 重新扫描了已发布的四个完整区块范围。两家 RPC 返回的 102 页日志（含空页）、八个起止区块和四份 Multicall 响应都已保存。逐条核对 3,314 对日志后，两边的区块号和交易索引全部一致，每条日志都明确标为 `removed: false`。唯一有差异的字段是 `blockTimestamp`。表格、正文和图中的观测数值全部复现，离线复算的输出与在线扫描逐字节一致。
 
 ## 观测结果
 
@@ -104,7 +103,7 @@ python3 lessons/23-timeboost-rounds/rounds.py --window 2026-03-01 --rounds
 
 结束区块上的合约记录只能核对最近两次结算。如果两个 RPC 同时漏掉更早一轮的结算事件和首次指定控制者的事件，脚本仍可能漏计那一轮。
 
-保存的结果没有 RPC 响应 ID 或 HTTP 响应头，无法查证当时是否收到过 ID 错配的响应，也无法查证 429 响应是否用日期指定了重试时间。重试读取同一批固定区块，等待时长不影响已完成扫描的轮数和付款金额。
+缓存保留了 JSON-RPC 响应 ID，没有保存 HTTP 响应头。本次扫描没有遇到 HTTP 429。对 `Retry-After` 日期的处理用模拟响应做了测试。
 
 拍卖日志能查出谁付款、谁持有控制权，但不列出哪些交易使用了快速通道、谁为转售付款，也不记录竞得者的收入。
 即使控制权转到另一个地址，也只能确认控制者变了。要证实是有偿转售，还需要单独的付款证据。
@@ -121,7 +120,7 @@ python3 lessons/23-timeboost-rounds/rounds.py --window 2026-03-01 --rounds
 python3 -m unittest discover -s lessons/23-timeboost-rounds
 ```
 
-首次加上 `--check-logs` 运行后，可以用缓存重现观测结果，并再次交叉核对。
+加上 `--check-logs` 完整运行一次，保留两家 RPC 的缓存目录。下面的命令从保存的区块、合约读取结果和日志分页重新计算，并执行与在线扫描相同的检查，无需联网或启动本地节点。缺少任何一页都会停止复算。如果只有旧版缓存，先运行一次上面的在线命令，保存完整响应。
 
 ```bash
 python3 lessons/23-timeboost-rounds/rounds.py --offline --check-logs
