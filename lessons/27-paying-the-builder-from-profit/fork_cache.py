@@ -5,6 +5,7 @@ import threading
 import time
 from contextlib import contextmanager, suppress
 from email.utils import parsedate_to_datetime
+from functools import partial
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
@@ -45,13 +46,15 @@ def retry_delay(header, backoff):
     return backoff
 
 
-def fetch(method, params):
+def fetch(method, params, *, requests=None):
     request_id = 1
     body = json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}).encode()
     request = Request(PUBLIC_RPC, body, {"Content-Type": "application/json", "User-Agent": "onchain-arb-lesson-27"})
     for attempt in range(4):
         delay = 2 ** attempt
         try:
+            if requests is not None:
+                requests[method] += 1
             with urlopen(request, timeout=30) as response:
                 reply = json.load(response)
             if not isinstance(reply, dict):
@@ -75,12 +78,13 @@ def matches_pinned_header(header):
 
 
 @contextmanager
-def cached_endpoint(offline):
+def cached_endpoint(offline, *, requests=None):
     path = DATA / f"mainnet-{BLOCK}.json"
     if offline and not path.exists():
         raise FileNotFoundError(f"Run measure.py once online to populate {path}")
     DATA.mkdir(exist_ok=True)
     saved = json.loads(path.read_text()) if path.exists() else {}
+    upstream = fetch if requests is None else partial(fetch, requests=requests)
 
     def answer(call):
         method, params = call["method"], call.get("params", [])
@@ -95,7 +99,7 @@ def cached_endpoint(offline):
         if saved.get(key) is None:
             if offline:
                 raise RuntimeError(f"Missing cached {method} at block {BLOCK}")
-            result = fetch(method, params)
+            result = upstream(method, params)
             if "error" in result:
                 return dict(reply, error=result["error"])
             value = result["result"]

@@ -12,7 +12,9 @@
 python3 lessons/27-paying-the-builder-from-profit/measure.py
 ```
 
-首次运行时，程序从免费的 dRPC 节点读取 Ethereum 区块 **26499325**。2026-11-30，通过 dRPC 读取这个区块无需账户。第 3 课用过的 PublicNode 节点在读取同一份历史状态时要求提供访问令牌。程序用 Multicall3 批量读取两个池子的储备（PF-22）。Foundry 还需要账户的代码和存储才能执行兑换。这些数据都从指定区块读取，结果缓存在 `data/` 下。遇到 HTTP 429 时，程序会按 `Retry-After` 指定的秒数或日期等待，再发起重试。缓存只接受 ID 与请求相符的 RPC 结果，还会核对区块头的高度和哈希。如果区块头缺失或与指定区块不符，下次在线读取时会重新请求。程序先运行 Forge 测试，再通过私有套接字在自己启动的 Anvil 本地 fork 上挖出区块。三种排序的结果写入 `data/local-blocks.json`，两次收益下限测试的结果写入 `data/floor-blocks.json`。两个文件都保存了相应的本地区块、交易回执和费用接收方的余额。Git 会忽略整个 `data/` 目录。
+首次运行时，程序从免费的 dRPC 节点读取 Ethereum 区块 **26499325**。2026-11-30，通过 dRPC 读取这个区块无需账户。第 3 课用过的 PublicNode 节点在读取同一份历史状态时要求提供访问令牌。程序用 Multicall3 批量读取两个池子的储备（PF-22）。Foundry 还需要账户的代码和存储才能执行兑换。这些数据都从指定区块读取，结果缓存在 `data/` 下。遇到 HTTP 429 时，程序会按 `Retry-After` 指定的秒数或日期等待，再发起重试。缓存只接受 ID 与请求相符的 RPC 结果，还会核对区块头的高度和哈希。如果区块头缺失或与指定区块不符，下次在线读取时会重新请求。程序先运行 Forge 测试，再用本机 Anvil 为 Alice 和 Bob 生成两个账户。每次发送交易前，程序都会确认 RPC 地址是本机回环地址。
+
+在 `data/` 下，`setup-blocks.json` 保存六笔准备交易，`local-blocks.json` 保存三种出价排序，`floor-blocks.json` 保存两次收益下限测试。每笔交易都保留了发送时返回的哈希、原始回执和完整的本地区块。对于测量用的子区块，还记录了费用接收方在出块前后的余额。`fork.json` 记录 fork 的区块号和哈希，`mainnet-26499325.json` 保存指定区块的 RPC 读取结果，`forge.txt` 保存 Forge 测试输出。Git 忽略整个 `data/` 目录。
 
 ## 实验步骤
 
@@ -78,14 +80,12 @@ python3 -m unittest discover -s lessons/27-paying-the-builder-from-profit -v
 ~/.foundry/bin/forge build --offline --root lessons/27-paying-the-builder-from-profit
 ```
 
-构建使用本地安装的 Solidity 0.8.30。测试 Bob 收益下限的 Python 用例从同一个父区块分别挖出两个子区块，每个子区块各包含一笔交易，再核对两份回执和费用接收方的余额变化。如果缺少指定区块的 RPC 缓存，就跳过这项测试。首次运行把数据缓存到 `data/` 后，以下命令可离线重跑 Forge 测试，并重新挖出全部五个子区块。
+构建使用本地安装的 Solidity 0.8.30。在线运行一次后，以下命令只用 Python 读取保存的文件并重算结果，全程不联网，也不启动本地节点。
 
 ```bash
 python3 lessons/27-paying-the-builder-from-profit/measure.py --offline
 ```
 
-缓存中两份区块头的高度都是 26499325，哈希也都与指定值一致。用这些缓存数据离线回放，复现了表中的三组出价结果和两次收益下限测试的结果。缓存只保存 RPC 的返回值，无法查证当时节点是否返回过 HTTP 429，或回复过与请求不符的 ID。
-
-在已发布的实验中，程序逐笔核对了子区块中回执的交易哈希与发送时返回的哈希。现在，六笔市场准备交易也会逐笔核对。实验没有保存准备交易的回执，因此无法从已发布的结果判断当时是否收到过其他交易的回执。
+2026-12-01（UTC），我们从空缓存开始，在区块 26499325 上重做了实验。dRPC 返回的两份区块头都与指定的高度和哈希相符。14 笔交易（含六笔准备交易）在发送时返回的哈希，都与原始回执及本地区块中相应位置的交易一致。逐项核对报价、WETH 转账、gas、优先费和直接付款后，三行出价、两次收益下限测试和图中的数值均与已发布结果一致。换用 Anvil 新生成的账户再做一次，数值也相同。离线重放会核对保存的 Forge 测试结果，再根据池子储备和回执重算。输出与在线测量逐字节相同。RPC 缓存只保存返回值，无法还原节点当时的 HTTP 或 JSON-RPC 错误记录。
 
 运行 `python3 lessons/27-paying-the-builder-from-profit/figures.py` 可重新生成图表。

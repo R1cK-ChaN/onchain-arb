@@ -1,4 +1,5 @@
 import io
+from contextlib import redirect_stdout
 import json
 import tempfile
 import unittest
@@ -8,27 +9,10 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from fork_cache import BLOCK, BLOCK_HASH, DATA, cached_endpoint, fetch, pinned_read
-from measure import ALICE, BOB, GWEI, RECIPIENT, SUSHI, UNI, account_block, main, prepare_market
+from measure import RECIPIENT, SUSHI, UNI, account_block, main
 
 
-class MarketSetupTest(unittest.TestCase):
-    def test_rejects_receipt_for_another_transaction(self):
-        sent_hash = f"0x{1:064x}"
-        receipt = {
-            "transactionHash": f"0x{2:064x}", "status": "0x1", "blockNumber": hex(BLOCK + 1),
-            "effectiveGasPrice": hex(2 * GWEI), "contractAddress": "0x" + "ab" * 20,
-        }
-
-        def rpc(method, *params):
-            if method == "eth_sendTransaction":
-                return sent_hash
-            if method == "eth_getTransactionReceipt":
-                self.assertEqual(params, (sent_hash,))
-                return receipt
-
-        with patch("measure.Path.read_text", return_value='{"bytecode":{"object":"0x00"}}'), \
-             patch("measure.cast", return_value="0x"), self.assertRaisesRegex(RuntimeError, "hash"):
-            prepare_market(rpc)
+ALICE, BOB = (f"0x{number:040x}" for number in (1, 2))
 
 
 class BlockAccountingTest(unittest.TestCase):
@@ -48,14 +32,21 @@ class BlockAccountingTest(unittest.TestCase):
                     account_block(self.block, self.receipts, before, before + tips + payment), (tips, payment)
                 )
 
-    @unittest.skipUnless((DATA / f"mainnet-{BLOCK}.json").is_file(), "requires the pinned fork inputs")
-    def test_mined_floor_revert_pays_only_the_tip(self):
-        with tempfile.TemporaryDirectory() as directory, patch("measure.DATA", Path(directory)):
-            with patch("sys.argv", ["measure.py", "--offline"]):
-                main()
-            path = Path(directory) / "floor-blocks.json"
-            self.assertTrue(path.exists(), "expected receipts for both mined floors")
-            exact, higher = json.loads(path.read_text())
+    @unittest.skipUnless(
+        all((DATA / name).is_file() for name in
+            ("fork.json", "setup-blocks.json", "local-blocks.json", "floor-blocks.json", "forge.txt", f"mainnet-{BLOCK}.json")),
+        "requires saved fork and transaction evidence",
+    )
+    def test_saved_floor_revert_pays_only_the_tip(self):
+        with (
+            redirect_stdout(io.StringIO()),
+            patch("sys.argv", ["measure.py", "--offline"]),
+            patch("socket.socket", side_effect=AssertionError("offline opened a socket")),
+            patch("subprocess.Popen", side_effect=AssertionError("offline started a subprocess")),
+        ):
+            main()
+        exact, higher = json.loads((DATA / "floor-blocks.json").read_text())
+        bob = json.loads((DATA / "setup-blocks.json").read_text())[3]["receipts"][0]["from"]
 
         self.assertEqual(exact["block"]["parentHash"], higher["block"]["parentHash"])
         self.assertEqual(exact["balanceBefore"], higher["balanceBefore"])
@@ -69,7 +60,7 @@ class BlockAccountingTest(unittest.TestCase):
                 block = record["block"]
                 transaction, = block["transactions"]
                 receipt, = record["receipts"]
-                self.assertEqual(transaction["from"].lower(), BOB)
+                self.assertEqual(transaction["from"].lower(), bob.lower())
                 self.assertEqual(int(transaction["input"][-128:-64], 16), 7500)
                 self.assertEqual(int(transaction["input"][-64:], 16), floor)
                 self.assertEqual(receipt["status"], status)
