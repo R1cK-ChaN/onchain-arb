@@ -11,7 +11,7 @@ from functools import lru_cache
 from statistics import median
 
 from recording import (
-    DATA, END_FROM, END_UNTIL, FIDELITY_MINUTES, LOOKBACK, RESOLVED_FROM,
+    DATA, WINDOWS, FIDELITY_MINUTES, LOOKBACK, RESOLVED_FROM,
     RESOLVED_UNTIL, Recording, array, cohort, epoch, iso, observations,
 )
 
@@ -21,7 +21,6 @@ SHARES = 100
 THRESHOLDS = (950_000, 970_000, 990_000)
 GROUPS = ("no dispute flag", "disputed", "unknown")
 YEAR = 365 * 86400
-DEFAULT_RECORDING = "nov24-16-22"
 
 
 class Excluded(ValueError):
@@ -178,11 +177,11 @@ class Study:
     rows: dict = field(default_factory=lambda: {threshold: [] for threshold in THRESHOLDS})
 
 
-def run(source):
-    frame, sample = cohort(source)
+def run(source, window="16-22", on_covered=None):
+    frame, sample = cohort(source, window)
     ids = "\n".join(market["conditionId"] for market in sample)
     study = Study(frame, len(sample), hashlib.sha256(ids.encode()).hexdigest())
-    for market, resolution, histories in observations(source, sample):
+    for market, resolution, histories in observations(source, sample, window):
         try:
             details = prepare(market, resolution)
             study.settlements["CTF log" if resolution.get("ctf_log") else "Data API"] += 1
@@ -191,6 +190,8 @@ def run(source):
             study.excluded[str(reason)] += 1
             continue
         study.covered[details.dispute] += 1
+        if on_covered is not None:
+            on_covered(market, resolution, details)
         study.rates[details.rate] += 1
         study.gaps.update(gaps)
         for threshold, position in entries.items():
@@ -222,8 +223,9 @@ def hours(seconds):
     return f"{whole}.{remainder:03d}"
 
 
-def report(study, read_times):
-    print(f"Scheduled ends [{END_FROM}, {END_UNTIL}); resolutions [{RESOLVED_FROM}, {RESOLVED_UNTIL})")
+def report(study, read_times, window="16-22"):
+    end_from, end_until = WINDOWS[window]
+    print(f"Scheduled ends [{end_from}, {end_until}); resolutions [{RESOLVED_FROM}, {RESOLVED_UNTIL})")
     print(f"Public responses: {len(read_times)}, {iso(min(read_times))} to {iso(max(read_times))}")
     print(f"Frame: {study.frame}; sampled: {study.sample}; condition-list SHA-256: {study.sample_hash}")
     print(f"Entry window: last {LOOKBACK // 3600} hours; requested fidelity: {FIDELITY_MINUTES} min")
@@ -271,18 +273,26 @@ def report(study, read_times):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--record", nargs="?", const=DEFAULT_RECORDING, metavar="NAME",
-                      help=f"save or resume public reads under data/NAME (default {DEFAULT_RECORDING})")
-    mode.add_argument("--replay", nargs="?", const=DEFAULT_RECORDING, metavar="NAME",
-                      help=f"use only the responses stored under data/NAME (default {DEFAULT_RECORDING})")
+    mode.add_argument("--record", nargs="?", const="", metavar="NAME",
+                      help="save or resume public reads under data/NAME")
+    mode.add_argument("--replay", "--offline", nargs="?", const="", metavar="NAME",
+                      help="use only the responses stored under data/NAME")
+    parser.add_argument("--window", choices=WINDOWS, default="16-22",
+                        help="November 24 scheduled-end hours in UTC")
     args = parser.parse_args()
-    name = args.record if args.replay is None else args.replay
+    offline = args.replay is not None
+    name = args.replay if offline else args.record
+    if not name:
+        name = f"dec01-{args.window}"
+        legacy = f"nov24-{args.window}"
+        if offline and not (DATA / name).exists() and (DATA / legacy).is_dir():
+            name = legacy
     if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
         parser.error("recording name must use only letters, numbers, hyphens or underscores")
-    source = Recording(DATA / name, offline=args.replay is not None)
+    source = Recording(DATA / name, offline=offline)
     try:
-        study = run(source)
-        report(study, source.read_times)
+        study = run(source, args.window)
+        report(study, source.read_times, args.window)
     except (ValueError, OSError, KeyError) as error:
         sys.exit(f"Could not measure the sample: {error}")
 

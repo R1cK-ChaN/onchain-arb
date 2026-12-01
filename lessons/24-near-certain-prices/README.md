@@ -12,16 +12,17 @@ was 2.536%.
 Run these commands from the repository root with Python 3.11 or later.
 
 ```bash
-python3 lessons/24-near-certain-prices/near_certain.py --record
-python3 lessons/24-near-certain-prices/near_certain.py --replay
+python3 lessons/24-near-certain-prices/near_certain.py --record my-16-22
+python3 lessons/24-near-certain-prices/near_certain.py --offline my-16-22
 ```
 
-`--record` saves each successful public response and its read time under the ignored
-`data/nov24-16-22/` directory beside the script. An interrupted recording resumes
-from that cache. `--replay` reads it offline and reports a missing response
-if it is incomplete. Both commands accept an optional recording name. Use a
-new name to request the fixed historical window again. The provider can
-revise metadata or return a different density of historical prices later.
+`--record` saves the exact HTTP response bodies under `data/NAME/raw/`.
+Each request has a journal with its host, method, query or JSON body, UTC
+times, attempt numbers, status and `Retry-After`. Run the same command to
+resume, or choose a new name for an independent recording. `--offline`
+checks the saved bodies and repeats the calculation. The earlier
+`--replay` spelling also works. Use `--window 17-23` with a separate name
+for the comparison window in “Reading the result”.
 
 ## What it does
 
@@ -161,25 +162,45 @@ hours, although all entries came in the last six hours before scheduled end.
 
 ## Offline checks
 
-Regenerate the figure with `python3 lessons/24-near-certain-prices/figures.py`.
-
 ```bash
-python3 -m unittest discover -s lessons/24-near-certain-prices
+L=lessons/24-near-certain-prices
+python3 -B -m unittest discover -s "$L"
+python3 -B "$L/near_certain.py" --offline dec01-16-22
+python3 -B "$L/near_certain.py" --offline dec01-17-23 --window 17-23
+python3 -B "$L/audit.py" --offline dec01-16-22
+python3 -B "$L/audit.py" --offline dec01-17-23 --window 17-23
+python3 -B "$L/figures.py" --offline dec01-16-22
+sh "$L/data/replay.sh"
 ```
 
-The tests use hand-made histories, payouts, public responses and a Polygon
-log. They check fractional-second entry boundaries, equivalent JSON fee
-exponents, outcome labels and the 800-condition selection across pages.
-They swap the payouts on a same-second tie and check that the first outcome
-still wins the tie. They also recover a missing API settlement from a Polygon
-log and check the displayed hours on an exact rounding tie. Other tests
-cover a reversal, a split, fee rounding, annualization and offline replay.
+The tests use small hand-made inputs. They cover raw HTTP bodies and retries,
+request IDs, payout recovery, sampling boundaries, fees and rounding.
+With the saved evidence, the two audit commands print each published value
+beside the measured value. The shell script compares the replayed reports,
+comparisons and figure with the saved outputs.
 
-The original responses for the November 24, 2026, 16:00–22:00 UTC window
-were unavailable for this audit. All 47 exclusions were due to settlement,
-so no sampled market was excluded for missing price histories. The totals
-do not show whether any two IDs in a market became identical as text, or
-whether a fee exponent was `true` or numeric `1`. The old code would have
-stopped on a nonempty fee schedule list for a fee-enabled market, a null
-Polygon log result, or a matching log without a timestamp. The recorder
-did not save HTTP error headers, so earlier retry delays cannot be checked.
+**Separate recording on 2026-12-01 UTC.** We started with an empty cache
+and repeated both November 24 windows with 800 markets each. For 16:00–22:00
+we saved 250 replies from 10:40:58 to 10:45:23 UTC. For 17:00–23:00 we
+saved 253 from 10:41:47 to 10:46:15 UTC. All 503 requests returned HTTP
+200 on the first attempt. Both runs used Gamma, the Data API, the CLOB
+and one Polygon RPC, PublicNode. We reread the resolution records, token
+histories and payout logs across the original blocks 97847000–98197000.
+Both ordered samples matched the hashes in the November 30 text reports.
+All table cells, examples, cash amounts, holding times and chart values
+matched. File-only replay reproduced the online reports and the published SVG
+byte for byte.
+
+The November 30 text reports survive for both original runs. A separate
+17:00–23:00 recording from 11:33:38 to 11:38:08 UTC that day also survives.
+All 655 threshold positions in that archive matched the December recording
+field by field. For market 7290731 the old formatter printed 2.027 hours
+and the current one prints 2.028 for the same 7,299 seconds.
+
+The raw replies from the two original recording intervals remain missing.
+Gamma offers the current list and metadata for these closed markets. We
+cannot query its November 30 view of the 9,244 eligible conditions, the
+114 and 639 markets at each fee rate, or the 13 dispute flags. The new
+counts agree. The CLOB can return revised price histories. The original
+reports do not preserve token-ID types, fee field types, HTTP statuses
+or retry delays. The fee schedules in force at entry remain unknown.

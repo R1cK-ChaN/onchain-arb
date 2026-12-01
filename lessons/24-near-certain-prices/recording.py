@@ -2,18 +2,20 @@
 
 import gzip
 import hashlib
+import http.client
 import json
 import re
 import sys
 import tempfile
 import time
+import zlib
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 GAMMA = "https://gamma-api.polymarket.com/markets/keyset"
@@ -26,6 +28,10 @@ FIRST_BLOCK = 97_847_000
 LAST_BLOCK = 98_197_000
 END_FROM = "2026-11-24T16:00:00Z"
 END_UNTIL = "2026-11-24T22:00:00Z"
+WINDOWS = {
+    "16-22": (END_FROM, END_UNTIL),
+    "17-23": ("2026-11-24T17:00:00Z", "2026-11-24T23:00:00Z"),
+}
 RESOLVED_FROM = "2026-11-24T00:00:00Z"
 RESOLVED_UNTIL = "2026-11-30T00:00:00Z"
 LOOKBACK = 6 * 3600
@@ -83,34 +89,50 @@ def backoff(attempt, retry_after):
         return delay
 
 
-def download(request):
-    for attempt in range(5):
-        time.sleep(0.4)
+class NoRedirect(HTTPRedirectHandler):
+    # A redirect would make another request outside the attempt journal.
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def urlopen(request, *, timeout):
+    return build_opener(NoRedirect()).open(request, timeout=timeout)
+
+
+def download(request, attempt):
+    """Capture the HTTP body before content decoding, including HTTP errors."""
+    try:
         try:
-            with urlopen(request, timeout=45) as response:
-                body = response.read()
-                if response.headers.get("Content-Encoding") == "gzip":
-                    return gzip.decompress(body)
-                return body
+            response = urlopen(request, timeout=45)
         except HTTPError as error:
-            if error.code not in (429, 500, 502, 503, 504) or attempt == 4:
-                raise
-            delay = backoff(attempt, error.headers.get("Retry-After"))
-        except (URLError, TimeoutError):
-            if attempt == 4:
-                raise
-            delay = backoff(attempt, None)
-        print(f"Retrying public read in {delay:.0f}s", file=sys.stderr)
-        time.sleep(delay)
+            response = error
+        with response:
+            attempt.update(http_status=response.status, retry_after=response.headers.get("Retry-After"),
+                           content_encoding=response.headers.get("Content-Encoding"))
+            return response.read()
+    except http.client.IncompleteRead as error:
+        attempt["transport_error"] = type(error).__name__
+        return error.partial
+    except (OSError, http.client.HTTPException) as error:
+        attempt["transport_error"] = type(error).__name__
+        return None
 
 
-def check_reply(endpoint, body, reply):
+def check_reply(endpoint, body, reply, *, legacy=False):
     if isinstance(reply, dict) and "error" in reply:
         raise ValueError(f"public read failed at {endpoint}: {reply['error']}")
     if endpoint != POLYGON:
         return
     if not isinstance(reply, dict) or reply.get("result") is None:
         raise ValueError(f"{body['method']} returned no result")
+    if not legacy:
+        if reply.get("jsonrpc") != "2.0":
+            raise ValueError("unexpected Polygon JSON-RPC version")
+        reply_id = reply.get("id")
+        if type(reply_id) is not type(body["id"]) or reply_id != body["id"]:
+            raise ValueError("Polygon response ID does not match the request")
+    if body["method"] == "eth_getLogs" and not isinstance(reply["result"], list):
+        raise ValueError("eth_getLogs did not return a list")
     if body["method"] == "eth_getBlockByHash":
         header = reply["result"]
         if not isinstance(header, dict) or str(header.get("hash")).lower() != body["params"][0]:
@@ -119,57 +141,140 @@ def check_reply(endpoint, body, reply):
             raise ValueError("Polygon header has no valid timestamp")
 
 
+def json_bytes(data):
+    return json.dumps(data, separators=(",", ":"), sort_keys=True).encode()
+
+
+def atomic_write(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+        temp.write(data)
+    Path(temp.name).replace(path)
+
+
+def request_key(url, payload):
+    return hashlib.sha256(url.encode() + b"\n" + (payload or b"")).hexdigest()
+
+
+def saved_body(directory, attempt):
+    if attempt["sha256"] is None:
+        if attempt["read_at"] is not None and not attempt["transport_error"]:
+            raise ValueError(f"incomplete recording, missing body digest in {directory}")
+        return None
+    path = directory / f"attempt-{attempt['attempt']:03}.body.gz"
+    try:
+        raw = gzip.decompress(path.read_bytes())
+    except (OSError, EOFError, zlib.error) as error:
+        raise ValueError(f"incomplete recording, unreadable {path}") from error
+    if hashlib.sha256(raw).hexdigest() != attempt["sha256"]:
+        raise ValueError(f"response digest mismatch for {path}")
+    return raw
+
+
+def decode_reply(endpoint, body, attempt, raw):
+    if attempt["transport_error"]:
+        raise ValueError(f"public read failed at {endpoint}: {attempt['transport_error']}")
+    status = attempt["http_status"]
+    if status is None or not 200 <= status < 300:
+        raise ValueError(f"HTTP {status} from {endpoint}")
+    if (attempt["content_encoding"] or "").lower() == "gzip":
+        raw = gzip.decompress(raw)
+    reply = json.loads(raw, parse_float=Decimal)
+    check_reply(endpoint, body, reply)
+    return reply
+
+
 class Recording:
     def __init__(self, directory, offline):
         self.directory = directory
         self.offline = offline
         self.read_times = []
+        self.network_requests = 0
+
+    def read_legacy(self, url, endpoint, query_body, normalized_body):
+        # The first recorder keyed some history batches with integer IDs.
+        for body in (query_body, normalized_body):
+            key = request_key(url, json_bytes(body) if body is not None else None)
+            path = self.directory / f"{endpoint.rsplit('/', 1)[1]}-{key}.json.gz"
+            if path.exists():
+                with gzip.open(path, "rt") as saved:
+                    result = json.load(saved, parse_float=Decimal)
+                check_reply(endpoint, body, result["body"], legacy=True)
+                self.read_times.append(result["read_at"])
+                return result["body"]
+        raise ValueError(f"incomplete recording, missing {path}")
 
     def read(self, endpoint, *, query=None, body=None):
         url = endpoint + ("?" + urlencode(query) if query else "")
-
-        def request_file(body):
-            payload = json.dumps(body, sort_keys=True, separators=(",", ":")).encode() if body else None
-            key = hashlib.sha256(url.encode() + b"\n" + (payload or b"")).hexdigest()
-            return payload, self.directory / f"{endpoint.rsplit('/', 1)[1]}-{key}.json.gz"
-
-        payload, path = request_file(body)
-        # Older recordings may have sent this batch with integer IDs.
-        if endpoint == HISTORY and body and not path.exists():
-            ids = body["markets"]
-            if any(type(token) is int for token in ids):
-                payload, path = request_file(body | {"markets": list(map(str, ids))})
-        result = None
+        original_body = body
+        if endpoint == HISTORY and body:
+            body = body | {"markets": list(map(str, body["markets"]))}
+        raw_dir = self.directory / "raw"
+        if self.offline and not raw_dir.exists():
+            return self.read_legacy(url, endpoint, original_body, body)
+        payload = json_bytes(body) if body is not None else None
+        request = Request(url, data=payload, headers={
+            "User-Agent": "onchain-arb-lesson-24", "Accept-Encoding": "gzip",
+            "Content-Type": "application/json",
+        })
+        directory = raw_dir / request.host / request_key(url, payload)
+        path = directory / "request.json"
+        identity = {"provider": request.host, "method": request.get_method(), "url": url, "body": body}
+        record = {"request": identity, "attempts": []}
         if path.exists():
-            with gzip.open(path, "rt") as saved:
-                result = json.load(saved, parse_float=Decimal)
+            record = json.loads(path.read_bytes())
+            if record["request"] != identity:
+                raise ValueError(f"request identity mismatch in {path}")
+            attempts = record["attempts"]
+            for index, attempt in enumerate(attempts, 1):
+                if attempt["attempt"] != index:
+                    raise ValueError(f"attempt sequence mismatch in {path}")
+                raw = saved_body(directory, attempt)
+            if attempts and attempt["read_at"] is not None:
+                try:
+                    reply = decode_reply(endpoint, body, attempt, raw)
+                except (ValueError, OSError, EOFError):
+                    if self.offline:
+                        raise
+                else:
+                    self.read_times.append(attempt["read_at"])
+                    return reply
+        if self.offline:
+            raise ValueError(f"incomplete recording, missing response for {path}")
+
+        directory.mkdir(parents=True, exist_ok=True)
+        attempts = record["attempts"]
+        for retry in range(5):
+            time.sleep(0.4)
+            attempt = {"attempt": len(attempts) + 1, "utc": datetime.now(timezone.utc).isoformat(),
+                       "http_status": None, "retry_after": None, "content_encoding": None,
+                       "sha256": None, "read_at": None, "transport_error": None}
+            attempts.append(attempt)
+            atomic_write(path, json_bytes(record))
+            self.network_requests += 1
+            raw = download(request, attempt)
+            attempt["read_at"] = int(time.time())
+            if raw is not None:
+                filename = f"attempt-{attempt['attempt']:03}.body.gz"
+                atomic_write(directory / filename, gzip.compress(raw, compresslevel=3, mtime=0))
+                attempt["sha256"] = hashlib.sha256(raw).hexdigest()
+            atomic_write(path, json_bytes(record))
             try:
-                check_reply(endpoint, body, result["body"])
+                reply = decode_reply(endpoint, body, attempt, raw)
             except ValueError:
-                if self.offline:
+                retryable = attempt["transport_error"] or attempt["http_status"] in (408, 429, 500, 502, 503, 504)
+                if not retryable or retry == 4:
                     raise
-                result = None
-        if result is None:
-            if self.offline:
-                raise ValueError(f"incomplete recording, missing {path.name}")
-            request = Request(url, data=payload, headers={
-                "User-Agent": "onchain-arb-lesson-24", "Accept-Encoding": "gzip",
-                "Content-Type": "application/json",
-            })
-            raw = download(request)
-            record = b'{"read_at":' + str(int(time.time())).encode() + b',"body":' + raw + b"}"
-            result = json.loads(record, parse_float=Decimal)
-            check_reply(endpoint, body, result["body"])
-            self.directory.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(dir=self.directory, delete=False) as temp:
-                temp.write(gzip.compress(record, compresslevel=3, mtime=0))
-            Path(temp.name).replace(path)
-        self.read_times.append(result["read_at"])
-        return result["body"]
+                delay = backoff(retry, attempt["retry_after"])
+                print(f"Retrying public read in {delay:.0f}s", file=sys.stderr)
+                time.sleep(delay)
+            else:
+                self.read_times.append(attempt["read_at"])
+                return reply
 
 
-def cohort(source):
-    query = dict(closed="true", end_date_min=END_FROM, end_date_max=END_UNTIL,
+def cohort(source, window="16-22"):
+    end_from, end_until = WINDOWS[window]
+    query = dict(closed="true", end_date_min=end_from, end_date_max=end_until,
                  order="id", ascending="true", limit=100)
     candidates = {}
     seen_cursors = set()
@@ -178,7 +283,7 @@ def cohort(source):
         for market in page["markets"]:
             if market.get("closed") is not True or not market.get("endDate"):
                 continue
-            if not epoch(END_FROM) <= epoch(market["endDate"]) < epoch(END_UNTIL):
+            if not epoch(end_from) <= epoch(market["endDate"]) < epoch(end_until):
                 continue
             condition = market.get("conditionId")
             sides = tokens(market)
@@ -258,7 +363,8 @@ def ctf_settlements(source, conditions):
     return recovered
 
 
-def observations(source, sample):
+def observations(source, sample, window="16-22"):
+    end_from, end_until = WINDOWS[window]
     resolutions = {}
     for group in batches(sample, 20):
         conditions = ",".join(market["conditionId"] for market in group)
@@ -277,8 +383,8 @@ def observations(source, sample):
     for markets in batches(sample, 10):
         ids = [token for market in markets for token in tokens(market)]
         result = source.read(HISTORY, body={
-            "markets": ids, "start_ts": epoch(END_FROM) - LOOKBACK,
-            "end_ts": epoch(END_UNTIL), "fidelity": FIDELITY_MINUTES,
+            "markets": ids, "start_ts": epoch(end_from) - LOOKBACK,
+            "end_ts": epoch(end_until), "fidelity": FIDELITY_MINUTES,
         })
         history = result["history"]
         for market in markets:

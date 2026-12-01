@@ -1,3 +1,6 @@
+import argparse
+import re
+from decimal import Decimal
 from pathlib import Path
 
 
@@ -10,7 +13,20 @@ THRESHOLDS = (
 )
 
 
-def returns_by_threshold():
+def measured_thresholds(study):
+    from near_certain import MICRO, percent, summary
+
+    result = []
+    for threshold, rows in study.rows.items():
+        if not rows:
+            return []
+        stats = summary(rows)
+        result.append((f"{Decimal(threshold) / MICRO:.2f}", len(rows), stats["losses"],
+                       Decimal(percent(stats["mean"])[:-1]), Decimal(percent(stats["median"])[:-1])))
+    return result
+
+
+def returns_by_threshold(thresholds=THRESHOLDS):
     title = "Returns on near-certain outcomes"
     parts = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="360" height="338" viewBox="0 0 360 338"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
@@ -24,7 +40,7 @@ def returns_by_threshold():
 
     left = 74
     pixels_per_percent = 76
-    for index, (threshold, positions, losses, mean, median) in enumerate(THRESHOLDS):
+    for index, (threshold, positions, losses, mean, median) in enumerate(thresholds):
         top = 79 + 75 * index
         parts.append(f'  <text x="12" y="{top}" font-weight="bold">{threshold} pUSD threshold</text>')
         parts.append(f'  <text x="348" y="{top}" text-anchor="end">{losses} of {positions} paid zero</text>')
@@ -48,7 +64,29 @@ def returns_by_threshold():
     return "\n".join(parts) + "\n"
 
 
+def main():
+    parser = argparse.ArgumentParser(description="Draw the November 24, 16:00–22:00 UTC threshold returns.")
+    parser.add_argument("--offline", nargs="?", const="dec01-16-22", metavar="NAME",
+                        help="recalculate the bars from a 16-22 recording under data/NAME")
+    parser.add_argument("--output", type=Path, help="write the SVG to this path")
+    args = parser.parse_args()
+    lesson = Path(__file__).resolve().parent
+    directory = lesson / "figures"
+    thresholds = THRESHOLDS
+    if args.offline is not None:
+        from near_certain import run
+        from recording import DATA, Recording
+
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", args.offline):
+            parser.error("invalid recording name")
+        directory = DATA / args.offline
+        thresholds = measured_thresholds(run(Recording(directory, offline=True)))
+        if not thresholds:
+            parser.error("some thresholds have no positions")
+    output = args.output or directory / "returns-by-threshold.svg"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(returns_by_threshold(thresholds).encode("utf-8"))
+
+
 if __name__ == "__main__":
-    directory = Path(__file__).resolve().parent / "figures"
-    directory.mkdir(exist_ok=True)
-    (directory / "returns-by-threshold.svg").write_bytes(returns_by_threshold().encode("utf-8"))
+    main()
