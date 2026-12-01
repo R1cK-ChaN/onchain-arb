@@ -3,11 +3,12 @@
 import argparse
 from datetime import datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 
 from baselines import EnumerationLimit, cycle_baselines
 from prices import solve, upper_wei
 from replay import integer_route
-from snapshot import WEI, WETH, filter_pools, load_snapshot
+from snapshot import WEI, WETH, filter_pools, load_snapshot, write_json
 
 
 def weth(amount, places=18):
@@ -37,7 +38,8 @@ def report(snapshot, max_hops, show_trades):
     print(f'Block {snapshot["block"]} · {time:%Y-%m-%d %H:%M:%S} UTC · {snapshot["hash"]}')
     total = len(snapshot["pools"])
     tokens = {p[key] for p in pools for key in ("token0", "token1")}
-    print(f'{snapshot["sushi_count"]:,} Sushi pairs, {total:,} pools read across both factories')
+    print(f'{snapshot["sushi_count"]:,} Sushi pairs, {total:,} pools read across both factories '
+          f'in {snapshot["multicall_batches"]:,} Multicall3 batches')
     print(f'Removed {excluded["empty"]:,} empty, {excluded["stale"]:,} older than 30 days, '
           f'{excluded["unpriced"]:,} without depth references, {excluded["shallow"]:,} below 1 WETH')
     print(f"Retained {len(pools):,} pools and {len(tokens):,} tokens")
@@ -76,12 +78,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--block", type=int, help="use this block (default: latest finalized block)")
     parser.add_argument("--rpc-url", help="free Ethereum RPC endpoint (default: RPC_URL or PublicNode)")
+    parser.add_argument("--offline", action="store_true", help="rebuild from the saved provider replies")
     parser.add_argument("--max-hops", type=int, help="cap only the simple-cycle benchmarks")
+    parser.add_argument("--pools-output", type=Path, metavar="FILE", help="write the rebuilt pool snapshot as JSON")
     parser.add_argument("--show-trades", action="store_true", help="print the ordered integer swaps")
     args = parser.parse_args()
     if args.max_hops is not None and args.max_hops < 2:
         parser.error("--max-hops must be at least two")
-    report(load_snapshot(args.block, rpc_url=args.rpc_url), args.max_hops, args.show_trades)
+    if args.offline and args.block is None:
+        parser.error("--offline requires --block to select the recorded evidence")
+    snapshot = load_snapshot(args.block, rpc_url=args.rpc_url, offline=args.offline)
+    if args.pools_output:
+        write_json(args.pools_output, snapshot)
+    report(snapshot, args.max_hops, args.show_trades)
 
 
 if __name__ == "__main__":

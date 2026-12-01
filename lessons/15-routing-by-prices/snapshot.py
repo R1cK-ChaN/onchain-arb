@@ -2,12 +2,12 @@
 
 import json
 import os
+import re
 import time
-import urllib.error
-import urllib.request
-from email.utils import parsedate_to_datetime
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, mkdtemp
+
+from evidence import EvidenceRpc
 
 DEFAULT_RPC_URL = "https://ethereum-rpc.publicnode.com"
 DATA_DIR = Path(__file__).resolve().parent / "data"
@@ -30,54 +30,16 @@ MONTH = 30 * 86400
 CALLS_PER_REQUEST = 300
 
 
-def retry_after_seconds(header):
-    if header.isdecimal():
-        return int(header)
-    try:
-        return parsedate_to_datetime(header).timestamp() - time.time()
-    except (TypeError, ValueError, OverflowError):
-        return 0
-
-
-class Rpc:
-    def __init__(self, url=None):
-        self.url = url or os.environ.get("RPC_URL") or DEFAULT_RPC_URL
-
-    def call(self, method, params):
-        body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
-        request = urllib.request.Request(
-            self.url,
-            data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json", "User-Agent": "lesson-script"},
-        )
-        for attempt in range(6):
-            try:
-                with urllib.request.urlopen(request, timeout=60) as response:
-                    reply = json.load(response)
-            except urllib.error.HTTPError as error:
-                if error.code not in (429, 500, 502, 503, 504) or attempt == 5:
-                    raise
-                delay = retry_after_seconds(error.headers.get("Retry-After", ""))
-            except (urllib.error.URLError, TimeoutError, ConnectionError):
-                if attempt == 5:
-                    raise
-                delay = 0
-            else:
-                reply_id = reply.get("id")
-                if type(reply_id) is not int or reply_id != body["id"]:
-                    raise RuntimeError(f"{method}: JSON-RPC response ID differs from request")
-                if "error" not in reply:
-                    return reply["result"]
-                message = str(reply["error"])
-                if not ("rate limit" in message.lower() or "429" in message) or attempt == 5:
-                    raise RuntimeError(f"{method} failed: {message}")
-                delay = 0
-            time.sleep(max(2**(attempt + 1), delay))
+class Rpc(EvidenceRpc):
+    def __init__(self, url, directory, offline=False):
+        super().__init__(url or os.environ.get("RPC_URL") or DEFAULT_RPC_URL, directory, offline)
+        self.multicall_batches = 0
 
     def eth_calls(self, calls, block):
         results = []
         for start in range(0, len(calls), CALLS_PER_REQUEST):
             chunk = calls[start : start + CALLS_PER_REQUEST]
+            network_before = self.network_requests
             reply = self.call(
                 "eth_call", [{"to": MULTICALL3, "data": encode_aggregate3(chunk)}, hex(block)]
             )
@@ -85,7 +47,9 @@ class Rpc:
             if len(decoded) != len(chunk) or None in decoded:
                 raise RuntimeError(f"Incomplete Multicall3 reply at block {block}")
             results.extend(decoded)
-            time.sleep(0.25)
+            self.multicall_batches += 1
+            if self.network_requests > network_before:
+                time.sleep(1)
         return results
 
 
@@ -189,41 +153,75 @@ def read_pools(rpc, block):
     return count, listed
 
 
-def load_snapshot(block=None, data_dir=DATA_DIR, rpc_url=None):
-    """Use a pinned local copy, or read once and cache the completed snapshot."""
-    rpc = Rpc(rpc_url)
-    header = None
-    if block is None:
-        header = rpc.call("eth_getBlockByNumber", ["finalized", False])
-        block = int(header["number"], 16)
-    path = data_dir / f"pools-{block}.json"
-    if path.exists():
-        with path.open() as file:
-            snapshot = json.load(file)
-        if snapshot["block"] != block:
-            raise ValueError(f"Wrong block in {path}")
-        if header is None or snapshot["hash"] == header["hash"]:
-            return snapshot
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as temp:
+        json.dump(value, temp, separators=(",", ":"))
+    Path(temp.name).replace(path)
 
-    if header is None:
-        header = rpc.call("eth_getBlockByNumber", [hex(block), False])
+
+def finalized_header(rpc):
+    header = rpc.call("eth_getBlockByNumber", ["finalized", False])
+    if not header or not re.fullmatch(r"0x[0-9a-fA-F]{64}", header.get("hash", "")):
+        raise ValueError("Missing finalized block hash")
+    return header
+
+
+def load_snapshot(block=None, data_dir=DATA_DIR, rpc_url=None, offline=False):
+    """Rebuild from checked RPC replies, fetching any missing ones when online."""
+    selection = None
+    selected = None
+    if block is None:
+        if offline:
+            raise ValueError("--offline requires --block to select the recorded evidence")
+        data_dir.mkdir(parents=True, exist_ok=True)
+        selection = Path(mkdtemp(dir=data_dir, prefix="finalized-")).name
+        selected = finalized_header(Rpc(rpc_url, data_dir / selection))
+        block = int(selected["number"], 16)
+    root = data_dir / f"rpc-{block}"
+    rpc = Rpc(rpc_url, root, offline)
+    # Remember which finalized selection to check when replaying by height.
+    pointer = rpc.directory / f"selection-{rpc.endpoint_sha256}.json"
+    if selected is None and pointer.exists():
+        name = json.loads(pointer.read_text())
+        if not isinstance(name, str) or not re.fullmatch(r"finalized-[a-z0-9_]+", name):
+            raise ValueError(f"Invalid finalized selection in {pointer}")
+        selected = finalized_header(Rpc(rpc_url, data_dir / name, offline=True))
+    if selected is not None:
+        if int(selected["number"], 16) != block:
+            raise ValueError(f"Wrong finalized selection for block {block}")
+        # Separate different hashes at one height, including interrupted reads.
+        rpc = Rpc(rpc_url, root / selected["hash"], offline)
+
+    header = rpc.call("eth_getBlockByNumber", [hex(block), False])
     if not header or int(header["number"], 16) != block:
         raise ValueError(f"Missing header for block {block}")
-    sushi_count, pools = read_pools(rpc, block)
-    confirmed = rpc.call("eth_getBlockByNumber", [hex(block), False])
-    if not confirmed or header["hash"] != confirmed["hash"]:
-        raise RuntimeError(f"Block {block} changed during the read")
+    if selected is not None and selected["hash"] != header["hash"]:
+        raise RuntimeError(f"Finalized hash differs from pinned header for block {block} in {rpc.directory}")
+    try:
+        sushi_count, pools = read_pools(rpc, block)
+    except (ValueError, RuntimeError) as error:
+        # Raw replies are preserved even when ABI decoding fails.
+        message = (f"{error}. Evidence: {rpc.directory}. Rerun to resume, or move the directory aside "
+                   "for a fresh capture.")
+        raise RuntimeError(message) from error
+    confirmed = rpc.call("eth_getBlockByNumber", [hex(block), False], confirm_after_reads=True)
+    if not confirmed or int(confirmed["number"], 16) != block or header["hash"] != confirmed["hash"]:
+        raise RuntimeError(f"Block {block} changed during the read. "
+                           f"Move {rpc.directory} aside before starting a fresh capture.")
     snapshot = {
         "block": block,
         "hash": header["hash"],
         "timestamp": int(header["timestamp"], 16),
         "sushi_count": sushi_count,
+        "multicall_batches": rpc.multicall_batches,
         "pools": pools,
     }
-    data_dir.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(mode="w", dir=data_dir, delete=False) as temp:
-        json.dump(snapshot, temp, separators=(",", ":"))
-    Path(temp.name).replace(path)
+    if offline:
+        return snapshot
+    write_json(data_dir / f"pools-{block}.json", snapshot)
+    if selection is not None:
+        write_json(pointer, selection)
     return snapshot
 
 

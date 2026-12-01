@@ -1,3 +1,4 @@
+import argparse
 from math import log10
 from pathlib import Path
 
@@ -18,7 +19,7 @@ def shortfall_position(wei):
     return 20 + (log10(wei) - 3) * 320 / 11
 
 
-def route_shortfalls():
+def route_shortfalls(block=BLOCK, upper_wei=UPPER_WEI, route_gains=ROUTE_GAINS_WEI):
     title = "Shortfalls from the upper bound"
     parts = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="360" height="267" viewBox="0 0 360 267"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
@@ -28,12 +29,12 @@ def route_shortfalls():
     :root {{ color-scheme: light dark; color: CanvasText; background-color: Canvas; }}
   </style>
   <text x="12" y="26" font-size="21" font-weight="bold">{title}</text>
-  <text x="12" y="49">Before gas at block {BLOCK:,}</text>
-  <text x="12" y="70">Upper bound of {UPPER_WEI:,} wei</text>"""]
+  <text x="12" y="49">Before gas at block {block:,}</text>
+  <text x="12" y="70">Upper bound of {upper_wei:,} wei</text>"""]
 
-    for row, (route, gain) in enumerate(ROUTE_GAINS_WEI):
+    for row, (route, gain) in enumerate(route_gains):
         y = 112 + row * 46
-        shortfall = UPPER_WEI - gain
+        shortfall = upper_wei - gain
         parts.append(f'  <text x="12" y="{y - 10}">{route}</text>')
         parts.append(f'  <text x="348" y="{y - 10}" text-anchor="end">{shortfall:,} wei</text>')
         parts.append(f'  <path d="M20 {y}h320" stroke="currentColor" stroke-opacity=".45"/>')
@@ -49,7 +50,36 @@ def route_shortfalls():
     return "\n".join(parts) + "\n"
 
 
+def measured_shortfalls(block, upper, single, greedy, joint):
+    return route_shortfalls(block, upper, (
+        ("Best single cycle", single), ("Greedy cycles", greedy), ("Joint integer replay", joint),
+    ))
+
+
+def from_evidence(rpc_url):
+    from baselines import cycle_baselines
+    from prices import solve, upper_wei
+    from replay import integer_route
+    from snapshot import WETH, filter_pools, load_snapshot
+
+    snapshot = load_snapshot(BLOCK, rpc_url=rpc_url, offline=True)
+    pools, _ = filter_pools(snapshot["pools"], snapshot["timestamp"])
+    cycles = cycle_baselines(pools, WETH)
+    solution = solve(pools, WETH)
+    upper = upper_wei(pools, solution.prices)
+    _, _, net, _ = integer_route(pools, solution, WETH)
+    return measured_shortfalls(BLOCK, upper, cycles.best_profit, cycles.greedy_profit, net[WETH])
+
+
 if __name__ == "__main__":
-    directory = Path(__file__).resolve().parent / "figures"
-    directory.mkdir(exist_ok=True)
-    (directory / "route-shortfalls.svg").write_bytes(route_shortfalls().encode("utf-8"))
+    parser = argparse.ArgumentParser(description="Draw the three published route shortfalls.")
+    parser.add_argument("--offline", action="store_true", help="recompute the figure from raw RPC evidence")
+    parser.add_argument("--rpc-url", help="provider whose saved replies to use with --offline")
+    parser.add_argument("--output", type=Path, help="destination SVG")
+    args = parser.parse_args()
+    directory = Path(__file__).resolve().parent / ("data" if args.offline else "figures")
+    filename = "replayed-route-shortfalls.svg" if args.offline else "route-shortfalls.svg"
+    path = args.output or directory / filename
+    svg = from_evidence(args.rpc_url) if args.offline else route_shortfalls()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(svg.encode("utf-8"))

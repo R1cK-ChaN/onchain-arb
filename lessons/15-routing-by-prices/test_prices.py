@@ -65,7 +65,10 @@ class PricesTest(unittest.TestCase):
         solution = solve(pools, "USDC")
         self.assertEqual(int(solution.trades[0].amount_in), dx)
         profit = round_trip([(x, y), (z, w)], dx) - dx
-        replayed = integer_route(pools, solution, "USDC")[2]["USDC"]
+        swaps, _, net, _ = integer_route(pools, solution, "USDC")
+        replayed = net["USDC"]
+        self.assertEqual(swaps[0].amount_in, dx + 1)
+        self.assertEqual(replayed, 48_111_576)
         self.assertEqual(replayed, profit)
         bound = upper_wei(pools, solution.prices)
         self.assertLessEqual(profit, bound)
@@ -95,8 +98,11 @@ class PricesTest(unittest.TestCase):
             ctx.prec = 65
             self.assertLess(abs(solution.net["WETH"] - solution.upper), Decimal("1e-8"))
         profit = round_trip(hops, dx) - dx
-        replayed = integer_route(pools, solution, "WETH")[2]["WETH"]
-        self.assertLessEqual(abs(replayed - profit), 1)
+        swaps, _, net, _ = integer_route(pools, solution, "WETH")
+        replayed = net["WETH"]
+        self.assertEqual(swaps[0].amount_in, dx + 1)
+        self.assertEqual(replayed, 152_225_468_097_665_026)
+        self.assertEqual(replayed, profit - 1)
         self.assertLessEqual(profit, solution.upper)
         self.assertLessEqual(upper_wei(pools, solution.prices) - profit, 2)
         self.assertLess(solution.residual, Decimal("1e-8"))

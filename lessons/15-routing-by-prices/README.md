@@ -10,21 +10,24 @@ At block 26,527,857, the joint route used 26 pools. Its integer replay gained
 Run this command from the repository root with Python 3 and its standard library.
 
 ```bash
-python3 lessons/15-routing-by-prices/routing.py --block 26527857
+L=lessons/15-routing-by-prices
+python3 "$L/routing.py" --block 26527857 --rpc-url https://eth.drpc.org --show-trades
 ```
 
-The first run reads Ethereum through a free public RPC endpoint. It makes
-batches of up to 300 calls through Multicall3 and backs off on HTTP 429.
-It rejects a truncated reply before using it to count pools. It checks the
-block hash again before saving the raw reserves in
-`data/pools-26527857.json`. Subsequent runs with that block use the cache
-offline. A fresh download needs an endpoint that serves historical contract
-state at the chosen block. To switch from the default PublicNode endpoint,
-set `RPC_URL=https://eth.drpc.org` or pass `--rpc-url https://eth.drpc.org`.
-The command-line option takes precedence.
+The reader asks for the block header, reads up to 300 calls per Multicall3
+batch, then asks for the header again and checks its number and hash.
+It saves the raw replies and request records under `data/rpc-26527857/`.
+If interrupted, repeat the command to reuse completed requests. The reader
+backs off on HTTP 429 and rejects incomplete batches. It also writes the
+decoded pools to `data/pools-26527857.json`. Replay decodes the raw replies
+again, including when an older pool file exists.
 
-Omit `--block` to sample one finalized block. In that mode the reader reuses
-a cache at the selected height only if its hash matches the finalized header.
+A fresh download needs a free endpoint that serves the chosen block's state.
+The command above selects dRPC. Without `--rpc-url`, the reader uses
+`RPC_URL` if set, then PublicNode.
+
+Omit `--block` to sample one finalized block. In that mode the reader checks
+the pinned header against the finalized header it just received.
 Add `--show-trades` to print each integer input and output in funding order.
 The default checks single
 cycles of every length. On a denser graph, `--max-hops N` can limit the two
@@ -182,12 +185,25 @@ Makers*](https://arxiv.org/abs/2204.05238).
 
 ## What this lesson cannot tell
 
-The pool snapshot and RPC exchanges from this run are unavailable for replay.
-The saved results do not show whether a cache was used, the original address
-padding, the response IDs or any HTTP retry headers. A retry delay changes
-how long a pinned read takes. The solver rejects pools with identical
-tokens, so none of the 465 retained pools had identical tokens. The
-discarded pools cannot be checked individually.
+The original capture is unavailable. Its cache use, raw replies and retry
+history remain unknown. On 2026-12-01 UTC we started with an empty
+`data/` and requested the historical state again. PublicNode returned the
+published header for block 26527857 and HTTP 403 for the first factory
+read. dRPC supplied the complete pool reads. For each request we kept the
+provider, parameters and each attempt's UTC time, HTTP status,
+`Retry-After` if present, and unmodified response body. The new evidence
+covers the discarded pools as well as the retained ones.
+
+At each of blocks 26527474 and 26527857, dRPC returned matching opening
+and closing headers and 93 complete pool batches. Across both blocks and
+the extra metadata batch, we saved 229 HTTP responses from the two
+providers. Of these, 36 were HTTP 429, all without `Retry-After`. The
+reader retried each successfully. The earlier router reproduced the
+216,171,870,733 wei advantage at block 26527474. At block 26527857 the
+filter, route sizes, gains and bounds matched the published values. The
+earlier router also gave the same integer gain on those reserves.
+File-only replay reproduced both reports, both decoded snapshots, the
+value-by-value comparisons and the published SVG byte for byte.
 
 The upper bound covers the selected pools and their reserves at this one
 block. The depth marks come from those pools, so a distorted direct price
@@ -203,7 +219,28 @@ terms, transaction inclusion and profit after costs remain unchecked here.
 
 ## Offline checks
 
-Regenerate the figure with `python3 lessons/15-routing-by-prices/figures.py`.
+From the repository root, replay the saved requests for either published
+block. The provider URL selects the local evidence directory. The first
+command prints the routes. The next two compare the published numbers with
+the recomputed values. The last command uses `cmp` on both pool files, both
+route reports, both comparison tables and the figure.
+
+```bash
+L=lessons/15-routing-by-prices
+RPC=https://eth.drpc.org
+python3 -B "$L/routing.py" --block 26527857 --rpc-url "$RPC" --show-trades --offline
+python3 -B "$L/compare.py" --block 26527857 --rpc-url "$RPC" --offline
+python3 -B "$L/compare.py" --block 26527474 --rpc-url "$RPC" --offline
+sh "$L/data/replay.sh"
+```
+
+To collect fresh evidence, start with an empty `data/` and run the same
+Python commands without `--offline`. The comparison saves the earlier
+router from commit `bcd9557` on its first run and checks the three source
+files by SHA-256 on every replay. Its separate metadata batch checks the
+unit used for the REVV trades. [PF-482](../../docs/protocol-facts.md#pf-482)
+
+The unit tests use small fixtures and run without the evidence directory.
 
 ```bash
 python3 -m unittest discover -s lessons/15-routing-by-prices

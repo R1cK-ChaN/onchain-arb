@@ -145,6 +145,7 @@ class Step:
     pools: tuple
     amount_in: int
     profit: int
+    upper: int
 
 
 @dataclass
@@ -182,10 +183,11 @@ def cycle_baselines(pools, weth, max_hops=None):
         selected = sizes[i]
         if selected.profit == 0:
             break
-        max_step_gap = max(max_step_gap, max(s.upper for s in sizes) - selected.profit)
+        round_upper = max(s.upper for s in sizes)
+        max_step_gap = max(max_step_gap, round_upper - selected.profit)
         path = routes[i]
         addresses = tuple(pools[j]["address"] for j, _ in path)
-        steps.append(Step(addresses, selected.amount_in, selected.profit))
+        steps.append(Step(addresses, selected.amount_in, selected.profit, round_upper))
         amount = selected.amount_in
         affected = set()
         for j, side in path:
