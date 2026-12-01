@@ -7,19 +7,28 @@ large payments can carry when income is summed across the window.
 
 ## Run it
 
-From the repository root, use Python 3.9+ on Linux or macOS. To see the
-main result from the saved recording, run the summarizer offline.
+From the repository root, use Python 3.9+ on Linux or macOS. To measure the
+published window again, run the following commands.
 
 ```bash
 L=lessons/19-direct-payments-over-time
 F="$L/data/26527619-26528118.jsonl"
-python3 "$L/summarize.py" "$F"
+python3 "$L/record.py" --start-block 26527619 --blocks 500 --require-complete \
+    --rpc-url https://rpc.mevblocker.io/archive --file "$F"
+mkdir -p "$L/data/online"
+python3 "$L/summarize.py" "$F" > "$L/data/online/summary.txt"
+python3 "$L/compare.py" "$F" --figure "$L/data/online/direct-share.svg" \
+    > "$L/data/online/comparison.tsv"
 ```
 
-The SHA-256 of that JSONL file is
-`ff094294a848cc368693c13df8f3c115578dc6f97c07b08ef6f0d0337a95569e`.
-All 500 rows include the blob burn and raw extraData. The repaired
-summarizer could use the saved rows without any new RPC reads.
+The recorder saves each HTTP reply under `data/rpc/`, keyed by the provider
+and the request. The request record lists each attempt, its UTC time, HTTP
+status, Retry-After, content encoding and body hash. The compressed body
+preserves the bytes received. Repeating the command checks existing rows
+against the raw replies and fetches missing evidence. `--require-complete`
+stops at a height it cannot measure. The TSV compares the publication with
+the new values, and the SVG uses the new measurements. With the recording
+already installed, `python3 "$L/summarize.py" "$F"` prints its report offline.
 
 Use the recorder to start a new window near the head.
 
@@ -173,12 +182,22 @@ block alone raises the window share from 41.65% to 48.39%.
 
 ## What this lesson cannot tell
 
-The 500 rows cover one part of 2026-11-30. They were recorded before the
-recorder added its receipt-to-header blob gas check (PF-236). The saved
-rows contain the blob fees burned. They omit the individual receipts and
-header gas totals needed to rerun that check. The offline replay checked
-each remainder against the saved amounts and verified the block sequence
-and parent hashes.
+The original cache held only the 500 JSONL rows for this part of 2026-11-30.
+On 2026-12-01 UTC we reread blocks 26527619–26528118 from an empty cache.
+PublicNode returned the first two blocks but could not serve the historical
+balance at their opening state. MEV Blocker archive supplied the full window.
+Across both providers we made 534 HTTP attempts, saved all 507 reply bodies
+and recorded 27 timeouts. One reply was HTTP 429.
+
+We matched all 140,057 receipts to their transactions and blocks, checked
+execution and blob gas against each header (PF-236), and reconciled each
+remainder with balances at the parent and child hashes. The rebuilt JSONL
+matched the original byte for byte (SHA-256
+`ff094294a848cc368693c13df8f3c115578dc6f97c07b08ef6f0d0337a95569e`).
+All 98 comparisons in `data/online/comparison.tsv` matched, including the
+published SVG. With networking disabled, the raw replies produced the same
+JSONL, report, comparison table and SVG. The complete window comes from
+one provider. We did not independently reconstruct the receipt roots.
 
 A balance remainder measures net ETH received through the unaccounted paths.
 The block total does not identify the paying transaction, its motive or the
@@ -195,45 +214,20 @@ Daily and weekly averages were not measured.
 
 ## Offline checks
 
-Run this command from the repository root to reproduce the full observation.
-It prints the same report as the summarizer, plus the file hash, timestamps,
-total recipient income, group counts and the effect of leaving out each
-of the two blocks discussed above.
+With the evidence installed under `data/`, run these commands from the repository root.
 
 ```bash
 L=lessons/19-direct-payments-over-time
-PYTHONPATH="$L" python3 - "$L/data/26527619-26528118.jsonl" <<'PY'
-import sys
-from datetime import datetime, timezone
-from hashlib import sha256
-from pathlib import Path
-from recording import read_rows
-from summarize import eth, pct, report, statistics
-
-data = Path(sys.argv[1]).read_bytes()
-print("SHA-256", sha256(data).hexdigest())
-rows = read_rows(data.splitlines())
-report(rows, draws=2000, seed=19, local_labels=set())
-blocks = [row for row in rows if row["status"] == "ok"]
-for block in (blocks[0], blocks[-1]):
-    print(block["number"], datetime.fromtimestamp(block["timestamp"], timezone.utc))
-print("Recipient income (ETH)", eth(sum(b["priority"] + b["direct"] for b in blocks)))
-for field in ("label", "recipient"):
-    print(field, len({b[field] for b in blocks}))
-for field in ("direct", "priority"):
-    peak = max(blocks, key=lambda b: b[field])
-    print(peak["number"], "priority ETH", eth(peak["priority"]), "remainder ETH", eth(peak["direct"]))
-    others = [b for b in blocks if b["number"] != peak["number"]]
-    stats = statistics(others, draws=2000, seed=19)
-    print("Without", peak["number"], "window share", pct(stats["share"]),
-          "median", pct(stats["quartiles"][1]))
-PY
+sh "$L/data/replay.sh"
+python3 -B -m unittest discover -s "$L"
 ```
 
-```bash
-python3 -m unittest discover -s lessons/19-direct-payments-over-time
-python3 lessons/19-direct-payments-over-time/figures.py
-```
+The shell script runs `record.py --offline` with the same provider, start
+block and count. It rebuilds all rows from the raw HTTP replies, summarizes
+them and renders the figure from the rebuilt values. It writes the results
+under `data/offline/` and compares the JSONL, report, comparison table and
+SVG with the online outputs using `cmp`. Its last line names any difference
+or reads `REPLAY OK`.
 
 The tests use offline block, receipt and recording fixtures. They check the wei
 accounting, inconsistent or incomplete rows, interrupted appends, missing
@@ -241,3 +235,6 @@ state, a changed block hash, and both forms of Retry-After. They also check whic
 bootstrap draws are retained, income weighting, block ranking and raw client
 signatures. The figure tests check both ranges in the descriptions and
 regenerate the saved SVG byte for byte.
+The evidence tests use hand-made HTTP replies to check retries, wire
+compression, batch IDs and replay with the network disabled. A missing
+or damaged reply stops replay even when a complete JSONL is available.

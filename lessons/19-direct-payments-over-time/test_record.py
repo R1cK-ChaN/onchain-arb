@@ -9,7 +9,8 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from record import Rpc, follow
+from record import Rpc, follow, record_file
+from rpc_evidence import EvidenceError
 
 
 def block_hash(number):
@@ -65,10 +66,10 @@ class RecorderTest(unittest.TestCase):
         self.path = Path(temp.name) / "blocks.jsonl"
         self.rpc = Chain()
 
-    def follow(self, total):
+    def follow(self, total, *, require_complete=False):
         with self.path.open("a+b") as f, patch("record.time.sleep"), \
                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-            follow(self.rpc, f, start=100, blocks=total)
+            follow(self.rpc, f, start=100, blocks=total, require_complete=require_complete)
 
     def rows(self):
         return [json.loads(line) for line in self.path.read_bytes().splitlines()]
@@ -125,8 +126,96 @@ class RecorderTest(unittest.TestCase):
         self.assertEqual(self.rpc.measured, [])
         self.assertEqual(len(self.rows()), 1)
 
+    def test_required_window_stops_at_unavailable_state_and_can_resume(self):
+        self.rpc.unavailable.add(102)
+        with self.assertRaisesRegex(RuntimeError, "block 102 missing"):
+            self.follow(4, require_complete=True)
+        self.assertEqual([r["number"] for r in self.rows()], [100, 101])
+        self.rpc.unavailable.clear()
+        self.follow(4, require_complete=True)
+        self.assertEqual([r["number"] for r in self.rows()], [100, 101, 102, 103])
+
+    def test_required_window_refuses_existing_missing_rows_or_longer_file(self):
+        self.rpc.unavailable.add(101)
+        self.follow(3)
+        previous = self.path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "missing block 101"):
+            self.follow(3, require_complete=True)
+        self.assertEqual(self.path.read_bytes(), previous)
+        self.path.unlink()
+        self.rpc.unavailable.clear()
+        self.follow(3)
+        with self.assertRaisesRegex(ValueError, "extends beyond"):
+            self.follow(2, require_complete=True)
+
 
 class RpcTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.evidence = self.root / "rpc"
+
+    def public_reply(self, request, timeout):
+        chain = Chain()
+        payload = json.loads(request.data)
+        batch = isinstance(payload, list)
+        items = payload if batch else [payload]
+        replies = []
+        for call in items:
+            method, params = call["method"], call["params"]
+            if method in ("eth_getBlockByNumber", "eth_chainId", "eth_blockNumber"):
+                value = chain.call(method, params)
+            else:
+                value = chain.batch([(method, params)])[0]
+            replies.append({"id": call["id"], "jsonrpc": "2.0", "result": value})
+        body = json.dumps(replies if batch else replies[0]).encode()
+        response = io.BytesIO(body)
+        response.status, response.headers = 200, {}
+        return response
+
+    def test_fills_missing_raw_evidence_for_existing_historical_journal(self):
+        online = self.root / "published.jsonl"
+        offline = self.root / "replay.jsonl"
+        with patch("record.time.sleep"), redirect_stdout(io.StringIO()):
+            with online.open("a+b") as f:
+                follow(Chain(), f, start=100, blocks=2)
+            expected = online.read_bytes()
+            self.assertFalse(self.evidence.exists())
+            with patch("rpc_evidence.open_rpc", side_effect=self.public_reply):
+                record_file(Rpc(self.evidence), online, 100, 2, require_complete=True)
+            with patch("rpc_evidence.open_rpc", side_effect=AssertionError("network access")):
+                record_file(Rpc(self.evidence, offline=True), offline, 100, 2, require_complete=True)
+            self.assertEqual(online.read_bytes(), expected)
+            self.assertEqual(offline.read_bytes(), expected)
+            # A locally consistent row still has to agree with the source.
+            changed = expected.replace(b'"withdrawn":0', b'"withdrawn":1', 1)
+            changed = changed.replace(b'"direct":0', b'"direct":-1', 1)
+            online.write_bytes(changed)
+            with patch("rpc_evidence.open_rpc", side_effect=self.public_reply):
+                with self.assertRaisesRegex(ValueError, "row differs.*block 100"):
+                    record_file(Rpc(self.evidence), online, 100, 2, require_complete=True)
+            self.assertEqual(online.read_bytes(), changed)
+
+    def test_replays_full_rows_after_an_odd_length_extension(self):
+        online = self.root / "online.jsonl"
+        offline = self.root / "offline.jsonl"
+        with patch("rpc_evidence.open_rpc", side_effect=self.public_reply), patch("record.time.sleep"), \
+                redirect_stdout(io.StringIO()):
+            rpc = Rpc(self.evidence)
+            record_file(rpc, online, 100, 1, require_complete=True)
+            record_file(rpc, online, 100, 4, require_complete=True)
+        offline.write_bytes(b"discard this old output during replay")
+        with patch("rpc_evidence.open_rpc", side_effect=AssertionError("network access")), \
+                redirect_stdout(io.StringIO()):
+            rpc = Rpc(self.evidence, offline=True)
+            record_file(rpc, offline, 100, 4, require_complete=True)
+            self.assertEqual(online.read_bytes(), offline.read_bytes())
+            self.assertEqual(rpc.network_requests, 0)
+            with self.assertRaises(EvidenceError):
+                record_file(rpc, offline, 100, 6, require_complete=True)
+            self.assertEqual(online.read_bytes(), offline.read_bytes())
+
     def test_429_retry_after_seconds_or_http_date(self):
         for header, expected in (
             ("120", 120),
@@ -138,10 +227,11 @@ class RpcTest(unittest.TestCase):
                 error = urllib.error.HTTPError("", 429, "rate limited", {"Retry-After": header}, None)
                 reply = io.BytesIO(b'{"id":0,"result":"0x1"}')
                 reply.headers = {}
-                with patch("record.urllib.request.urlopen", side_effect=[error, reply]), \
+                reply.status = 200
+                with patch("rpc_evidence.open_rpc", side_effect=[error, reply]), \
                         patch("record.time.time", return_value=0), patch("record.time.sleep") as sleep, \
                         redirect_stderr(io.StringIO()):
-                    self.assertEqual(Rpc().call("eth_chainId", []), "0x1")
+                    self.assertEqual(Rpc(self.evidence).call("eth_chainId", []), "0x1")
                 sleep.assert_called_once_with(expected)
 
     def test_http_429_retries_after_delay_and_reorders_batch_by_id(self):
@@ -160,11 +250,12 @@ class RpcTest(unittest.TestCase):
             ]
             response = io.BytesIO(json.dumps(items).encode())
             response.headers = {}
+            response.status = 200
             return response
 
-        with patch("record.urllib.request.urlopen", urlopen), patch("record.time.sleep") as sleep, \
+        with patch("rpc_evidence.open_rpc", urlopen), patch("record.time.sleep") as sleep, \
                 redirect_stderr(io.StringIO()):
-            result = Rpc().batch([
+            result = Rpc(self.evidence).batch([
                 ("eth_getBlockByNumber", ["0x64", False]),
                 ("eth_getBlockByNumber", ["0x65", False]),
             ])

@@ -6,15 +6,20 @@
 
 ## 运行方法
 
-在 Linux 或 macOS 上，使用 Python 3.9+ 从仓库根目录运行以下命令，即可离线查看这份记录的主要结果。
+在 Linux 或 macOS 上使用 Python 3.9+，从仓库根目录运行以下命令，即可重新测量发表时的区块窗口。
 
 ```bash
 L=lessons/19-direct-payments-over-time
 F="$L/data/26527619-26528118.jsonl"
-python3 "$L/summarize.py" "$F"
+python3 "$L/record.py" --start-block 26527619 --blocks 500 --require-complete \
+    --rpc-url https://rpc.mevblocker.io/archive --file "$F"
+mkdir -p "$L/data/online"
+python3 "$L/summarize.py" "$F" > "$L/data/online/summary.txt"
+python3 "$L/compare.py" "$F" --figure "$L/data/online/direct-share.svg" \
+    > "$L/data/online/comparison.tsv"
 ```
 
-这份 JSONL 文件的 SHA-256 为 `ff094294a848cc368693c13df8f3c115578dc6f97c07b08ef6f0d0337a95569e`。全部 500 行都保存了已销毁的 blob 基础费和原始 extraData，修复后的汇总脚本直接读取这些记录即可，无需再次查询 RPC。
+记录脚本把每次收到的 HTTP 回复原样压缩，按服务商和请求存入 `data/rpc/`。请求记录列出每次尝试的序号、UTC 时间、HTTP 状态、Retry-After、内容编码和回复正文的哈希。中断后重复运行同一命令，脚本会用原始回复核对已写入的行，补齐缺少的证据。使用 `--require-complete` 时，若有区块无法测量，脚本就会停止。TSV 逐项列出发表值和重算值，SVG 按重算值绘制。已有这份记录时，运行 `python3 "$L/summarize.py" "$F"` 即可离线查看报告。
 
 要在链头附近开始记录新的窗口，可运行以下命令。
 
@@ -90,7 +95,9 @@ direct = balance_after - balance_before - priority - withdrawn + recipient_spent
 
 ## 本课无法回答的问题
 
-这 500 行记录仅覆盖 2026-11-30 当天的一段时间。录制完成后，脚本才加入了把收据中的 blob gas 用量与区块头核对的检查（PF-236）。记录里有已销毁的 blob 基础费，但没有逐笔交易收据和区块头中的 gas 用量总计，无法用这份记录重做该项检查。本次离线复算用保存的金额逐块核对了净差额，同时检查了区块顺序和父区块哈希。
+原缓存只保留了 2026-11-30 这段时间的 500 行 JSONL。2026-12-01 UTC，我们从空缓存重新读取了区块 26527619–26528118。PublicNode 返回了最初两个区块，但无法提供第一个区块执行前的历史余额。MEV Blocker archive 提供了整个窗口的数据。向两家服务商共发起 534 次 HTTP 请求，收到的 507 份回复正文全部保存，另有 27 次超时也已记录。其中一份回复的状态为 HTTP 429。
+
+我们将 140,057 张收据逐一与交易及所属区块核对，按块汇总执行 gas 和 blob gas，与区块头比对（PF-236），再用父区块和当前区块哈希对应的余额核算每一块的净差额。重建的 JSONL 与原文件逐字节相同，SHA-256 为 `ff094294a848cc368693c13df8f3c115578dc6f97c07b08ef6f0d0337a95569e`。`data/online/comparison.tsv` 中的 98 项核对全部相符，包括发表的 SVG。断网后从原始回复重建的 JSONL、汇总报告、逐项对照表和 SVG 也都与线上结果逐字节相同。完整窗口的数据来自一家服务商，本次未独立重建收据树的根哈希。
 
 余额差额衡量的是通过尚未单独核算的途径净收到的 ETH。仅凭区块总额，无法确定是哪笔交易付款、付款的动机，或内部转账的总金额。如果费用接收方在另一笔交易执行期间花费了 ETH，这笔支出可能会使差额变小。区块构建者的交易利润是多少、验证者最后留下多少钱，是另外两个问题。
 
@@ -98,41 +105,15 @@ direct = balance_after - balance_before - priority - withdrawn + recipient_spent
 
 ## 离线检查
 
-从仓库根目录运行以下命令，即可复现全部观测结果。除了汇总脚本的完整报告，命令还会输出文件哈希、起止时间、费用接收方的实测总收入、标签和地址的数量，以及分别剔除上述两个区块后的占比。
+把证据放在本课的 `data/` 目录下，从仓库根目录运行以下命令。
 
 ```bash
 L=lessons/19-direct-payments-over-time
-PYTHONPATH="$L" python3 - "$L/data/26527619-26528118.jsonl" <<'PY'
-import sys
-from datetime import datetime, timezone
-from hashlib import sha256
-from pathlib import Path
-from recording import read_rows
-from summarize import eth, pct, report, statistics
-
-data = Path(sys.argv[1]).read_bytes()
-print("SHA-256", sha256(data).hexdigest())
-rows = read_rows(data.splitlines())
-report(rows, draws=2000, seed=19, local_labels=set())
-blocks = [row for row in rows if row["status"] == "ok"]
-for block in (blocks[0], blocks[-1]):
-    print(block["number"], datetime.fromtimestamp(block["timestamp"], timezone.utc))
-print("Recipient income (ETH)", eth(sum(b["priority"] + b["direct"] for b in blocks)))
-for field in ("label", "recipient"):
-    print(field, len({b[field] for b in blocks}))
-for field in ("direct", "priority"):
-    peak = max(blocks, key=lambda b: b[field])
-    print(peak["number"], "priority ETH", eth(peak["priority"]), "remainder ETH", eth(peak["direct"]))
-    others = [b for b in blocks if b["number"] != peak["number"]]
-    stats = statistics(others, draws=2000, seed=19)
-    print("Without", peak["number"], "window share", pct(stats["share"]),
-          "median", pct(stats["quartiles"][1]))
-PY
+sh "$L/data/replay.sh"
+python3 -B -m unittest discover -s "$L"
 ```
 
-```bash
-python3 -m unittest discover -s lessons/19-direct-payments-over-time
-python3 lessons/19-direct-payments-over-time/figures.py
-```
+回放脚本使用相同的服务商、起始高度和区块数运行 `record.py --offline`。它从原始 HTTP 回复重建全部记录，重新汇总并绘图，结果写入 `data/offline/`。脚本用 `cmp` 分别比较线上和离线生成的 JSONL、汇总报告、逐项对照表和 SVG。最后一行会指明哪项有差异，全部相同则输出 `REPLAY OK`。
 
 测试使用离线的区块、交易收据和记录样本，检查以 wei 为单位的收支核算、金额不符或字段缺失的记录行、追加写入中断、状态缺失、区块哈希变化，以及 Retry-After 的两种写法。测试还核对自助法保留哪些抽样、如何按收入加权、区块排名，以及原始字节里的客户端标识。图表测试核对图注中的两种范围，并将重新生成的 SVG 与已保存的文件逐字节比较。
+证据测试用手工构造的 HTTP 回复检查重试、传输压缩、批量回复的 ID 和断网回放。即使已有完整的 JSONL，只要所需的原始回复缺失或损坏，回放就会停止。
