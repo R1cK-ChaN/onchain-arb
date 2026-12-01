@@ -3,10 +3,10 @@
 import io
 import unittest
 from contextlib import redirect_stdout
-from unittest.mock import patch
+from unittest.mock import Mock
 
 import yes_no
-from test_yes_no import NO, YES, book
+from test_yes_no import NO, YES, book, timed_batches
 
 
 def run_report(books, **fee_fields):
@@ -26,9 +26,8 @@ def run_report(books, **fee_fields):
             dict(yes, asset_id="1", timestamp=str(i), hash=f"YES-{i}"),
             dict(no, asset_id="2", timestamp=str(i), hash=f"NO-{i}"),
         ])
-    with patch.object(yes_no, "fetch_json", side_effect=[[listing], *polls]):
-        markets = yes_no.pick_markets(1)
-        measurements, skipped = yes_no.observe(markets, len(polls), 0)
+    markets = yes_no.pick_markets(1, Mock(return_value=[listing]))
+    measurements, skipped, _ = yes_no.observe(markets, timed_batches(polls))
     output = io.StringIO()
     with redirect_stdout(output):
         yes_no.report(markets, measurements, skipped, len(polls))

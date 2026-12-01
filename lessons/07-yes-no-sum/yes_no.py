@@ -17,16 +17,20 @@ docs/protocol-facts.md.
 """
 
 import argparse
+import fcntl
 import json
 import math
+import os
+import re
 import time
-import urllib.error
-import urllib.request
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
-from email.utils import parsedate_to_datetime
 from pathlib import Path
 
+from evidence import Evidence, atomic_write
+
+DATA = Path(__file__).resolve().parent / "data"
 GAMMA_URL = "https://gamma-api.polymarket.com"
 CLOB_URL = "https://clob.polymarket.com"
 
@@ -115,44 +119,6 @@ def quantile(values, q):
     return ordered[max(rank, 1) - 1]
 
 
-def retry_delay(header, attempt):
-    delay = 1 + attempt
-    if header:
-        try:
-            seconds = int(header)
-        except ValueError:
-            try:
-                seconds = parsedate_to_datetime(header).timestamp() - time.time()
-            except (ValueError, TypeError, OverflowError):
-                return delay
-        delay = max(delay, seconds)
-    return delay
-
-
-def fetch_json(url, payload=None, cache_path=None):
-    body = None if payload is None else json.dumps(payload).encode()
-    request = urllib.request.Request(
-        url,
-        data=body,
-        headers={"Content-Type": "application/json", "User-Agent": "lesson-script"},
-    )
-    for attempt in range(4):
-        try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                raw = response.read()
-            decoded = json.loads(raw, parse_float=Decimal)
-            if cache_path is not None:
-                cache_path.write_bytes(raw)
-            return decoded
-        except (urllib.error.URLError, TimeoutError) as error:
-            if attempt == 3:
-                raise RuntimeError(f"{url} failed: {error}") from None
-            retry_after = None
-            if isinstance(error, urllib.error.HTTPError) and error.code == 429:
-                retry_after = (error.headers or {}).get("Retry-After")
-            time.sleep(retry_delay(retry_after, attempt))
-
-
 def fee_rate(market):
     """The market's taker fee rate in millionths, or None if it cannot be applied."""
     enabled = market.get("feesEnabled")
@@ -171,14 +137,15 @@ def fee_rate(market):
     return rate if rate >= 0 else None
 
 
-def listed_markets(page_size, cache_dir):
+def listed_markets(page_size, request_json, cached_before):
     """Walk the volume-ordered Gamma listing until the caller has enough markets."""
     offset = 0
     while True:
-        listed = fetch_json(
+        listed = request_json(
+            f"markets-{offset}",
             f"{GAMMA_URL}/markets?active=true&closed=false"
             f"&order=volume24hr&ascending=false&limit={page_size}&offset={offset}",
-            cache_path=cache_dir / f"markets-{offset}.json" if cache_dir is not None else None,
+            cached_only=offset < cached_before,
         )
         yield from listed
         if len(listed) < page_size:
@@ -186,10 +153,10 @@ def listed_markets(page_size, cache_dir):
         offset += len(listed)
 
 
-def pick_markets(count, cache_dir=None):
+def pick_markets(count, request_json, cached_before=-1):
     """Up to `count` distinct binary markets that accept orders, by 24h volume (PF-14)."""
     markets = {}
-    for market in listed_markets(min(count * 3, 100), cache_dir):
+    for market in listed_markets(min(count * 3, 100), request_json, cached_before):
         if not (market.get("enableOrderBook") and market.get("acceptingOrders")):
             continue
         condition = market.get("conditionId")
@@ -227,15 +194,30 @@ def pick_markets(count, cache_dir=None):
     return list(markets.values())
 
 
-def observe(markets, polls, interval, cache_dir=None):
-    """Poll the books. Returns (measurements, counts of pairs left out)."""
+def book_batches(markets, polls, interval, store, last_recorded):
+    """Read each numbered batch and expose its recorded UTC request window."""
     request = [{"token_id": market[side]} for market in markets for side in ("yes", "no")]
+    for poll in range(1, polls + 1):
+        batch = store.request_json(
+            f"books-{poll:04d}", f"{CLOB_URL}/books", request, cached_only=poll < last_recorded
+        )
+        started, ended = store.last_started_utc, store.last_ended_utc
+        yield batch, started, ended
+        if not store.offline and poll < polls:
+            elapsed = (datetime.now(timezone.utc) - started).total_seconds()
+            if elapsed < interval:
+                time.sleep(interval - max(0, elapsed))
+
+
+def observe(markets, batches):
+    """Apply the same book and state checks to each pair in every batch."""
     measurements = []
     skipped = {"missing": 0, "different_state": 0, "empty_side": 0}
-    for poll in range(polls):
-        started = time.monotonic()
-        cache_path = cache_dir / f"books-{poll + 1}.json" if cache_dir is not None else None
-        batch = fetch_json(f"{CLOB_URL}/books", request, cache_path=cache_path)
+    windows = []
+    for batch, started, ended in batches:
+        if windows and started < windows[-1][1]:
+            raise ValueError("Book requests are out of time order.")
+        windows.append((started, ended))
         books = {book["asset_id"]: book for book in batch}
         for market in markets:
             yes, no = books.get(market["yes"]), books.get(market["no"])
@@ -259,9 +241,7 @@ def observe(markets, polls, interval, cache_dir=None):
             result["state"] = (yes["timestamp"], yes["hash"], no["hash"])
             result["differences"] = mirror_differences(yes, no)
             measurements.append(result)
-        if poll + 1 < polls:
-            time.sleep(max(0.0, interval - (time.monotonic() - started)))
-    return measurements, skipped
+    return measurements, skipped, windows
 
 
 def pusd(amount, places=4):
@@ -378,37 +358,101 @@ def report(markets, measurements, skipped, polls):
         )
 
 
+def validate_settings(markets, polls, interval):
+    if type(markets) is not int or not 1 <= markets <= 250:
+        raise ValueError("--markets must be between 1 and 250 (one request carries all books)")
+    if type(polls) is not int or polls < 1:
+        raise ValueError("--polls must be positive")
+    if type(interval) not in (int, float) or not math.isfinite(interval) or interval <= 0:
+        raise ValueError("--interval must be finite and positive")
+
+
+def run_settings(args, guards):
+    """Lock the named run and read its settings before opening any request."""
+    if args.offline and not args.run:
+        raise ValueError("--offline needs --run NAME")
+    name = args.run or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
+        raise ValueError("--run must be a directory name under data/")
+    directory = DATA / name
+    config = directory / "run.json"
+    defaults = {"markets": 20, "polls": 30, "interval": 2.0}
+    supplied = {key: getattr(args, key) for key in defaults if getattr(args, key) is not None}
+    settings = {**defaults, **supplied}
+    validate_settings(**settings)
+    if not args.offline:
+        directory.mkdir(parents=True, exist_ok=True)
+    handle = os.open(directory, os.O_DIRECTORY | os.O_RDONLY)
+    guards.callback(os.close, handle)
+    mode = fcntl.LOCK_SH if args.offline else fcntl.LOCK_EX
+    try:
+        fcntl.flock(handle, mode | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise ValueError(f"Another process is using {directory}") from None
+    if config.is_file():
+        settings = json.loads(config.read_bytes())
+        if not isinstance(settings, dict) or set(settings) != set(defaults):
+            raise ValueError(f"Invalid settings in {config}")
+        validate_settings(**settings)
+        for key, value in supplied.items():
+            if value != settings[key]:
+                raise ValueError(f"--{key} conflicts with the recorded settings in {config}")
+    else:
+        if args.offline:
+            raise ValueError(f"Missing run settings: {config}")
+        if any(directory.iterdir()):
+            raise ValueError(f"Run directory has files but no run settings: {directory}")
+        atomic_write(config, (json.dumps(settings, indent=2) + "\n").encode())
+    return directory, settings
+
+
+def last_request(directory, host, prefix):
+    """The next live request can only follow the already recorded prefix."""
+    names = (path.name[len(prefix):] for path in (directory / "raw" / host).glob(f"{prefix}*"))
+    return max((int(name) for name in names if name.isascii() and name.isdecimal()), default=-1)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--markets", type=int, default=20, help="markets to watch (default: 20)")
-    parser.add_argument("--polls", type=int, default=30, help="reads of every book (default: 30)")
-    parser.add_argument(
-        "--interval", type=float, default=2.0, help="seconds between reads (default: 2)"
-    )
+    parser.add_argument("--markets", type=int, help="markets to watch (default: 20)")
+    parser.add_argument("--polls", type=int, help="reads of every book (default: 30)")
+    parser.add_argument("--interval", type=float, help="target seconds between reads (default: 2)")
+    parser.add_argument("--run", help="directory name under data/ (default: new UTC timestamp)")
+    parser.add_argument("--offline", action="store_true", help="only use saved replies from --run")
     args = parser.parse_args()
-    if not 1 <= args.markets <= 250:
-        parser.error("--markets must be between 1 and 250 (one request carries all books)")
-    if args.polls < 1 or not math.isfinite(args.interval) or args.interval <= 0:
-        parser.error("--polls must be positive and --interval must be finite and positive")
+    with ExitStack() as guards:
+        try:
+            directory, settings = run_settings(args, guards)
+        except (ValueError, OSError) as error:
+            parser.error(str(error))
+        sample(
+            directory, args.offline, settings["markets"], settings["polls"], settings["interval"]
+        )
 
-    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
-    cache_dir = Path(__file__).resolve().parent / "data" / run_id
-    cache_dir.mkdir(parents=True)
-    print(f"Raw market listings and book batches: {cache_dir}", flush=True)
-    markets = pick_markets(args.markets, cache_dir=cache_dir)
+
+def sample(directory, offline, count, polls, interval):
+    store = Evidence(directory, offline=offline)
+    print(f"Raw market listings and book batches: data/{directory.name}", flush=True)
+    last_poll = last_request(directory, "clob.polymarket.com", "books-")
+    last_page = last_request(directory, "gamma-api.polymarket.com", "markets-")
+    # After polling starts, every page selecting the markets must already exist.
+    markets = pick_markets(count, store.request_json, math.inf if last_poll >= 1 else last_page)
     if not markets:
         raise SystemExit("The listing contained no eligible binary markets.")
-    if len(markets) < args.markets:
-        print(f"Listing exhausted: selected {len(markets)} of {args.markets} requested markets.")
+    if len(markets) < count:
+        print(f"Listing exhausted: selected {len(markets)} of {count} requested markets.")
 
-    started = datetime.now(timezone.utc)
-    measurements, skipped = observe(markets, args.polls, args.interval, cache_dir=cache_dir)
-    ended = datetime.now(timezone.utc)
+    batches = book_batches(markets, polls, interval, store, last_poll)
+    measurements, skipped, windows = observe(markets, batches)
+    started, ended = windows[0][0], windows[-1][1]
     print(
-        f"{len(markets)} markets, {args.polls} reads {args.interval:g} s apart,"
-        f" {started:%Y-%m-%d %H:%M:%S} .. {ended:%H:%M:%S} UTC"
+        f"{len(markets)} markets, {polls} reads, target interval {interval:g} s,"
+        f" {started:%Y-%m-%d %H:%M:%S} .. {ended:%Y-%m-%d %H:%M:%S} UTC"
     )
-    report(markets, measurements, skipped, args.polls)
+    if len(windows) > 1:
+        gaps = [(b[0] - a[0]).total_seconds() for a, b in zip(windows, windows[1:])]
+        print(f"Largest gap between book request starts: {max(gaps):.3f} s")
+    report(markets, measurements, skipped, polls)
 
 
 if __name__ == "__main__":

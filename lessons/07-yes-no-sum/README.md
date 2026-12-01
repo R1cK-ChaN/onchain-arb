@@ -16,9 +16,11 @@ python3 lessons/07-yes-no-sum/yes_no.py
 ```
 
 The default requests 20 markets and polls 30 times at two-second intervals.
-Each run prints the directory under `data/` where it saves the raw listing
-pages and book batches. The following command requests 50 markets for about
-ten minutes.
+Each run saves the listing pages and book batches under `data/`. Use
+`--run NAME` to name a run. After an interruption, repeat the command with
+the same name to reuse completed requests. A gap between polls remains part
+of that run's time window. The following command requests 50 markets for
+about ten minutes.
 
 ```bash
 python3 lessons/07-yes-no-sum/yes_no.py --markets 50 --polls 300
@@ -127,19 +129,60 @@ unavailable for a like-for-like replay.
 - PF-16 specifies fee precision and leaves the rounding direction above
   the minimum open. We did not check settlement rounding, the USDC/pUSD
   exchange rate or the gas cost of a merge.
-- The raw listing and books for the November 30 11:45 UTC window
-  (`data/20261130T114533.653042Z/`) were unavailable for replay. The window
-  recorded no ask sum below 1 pUSD. The summary gives no individual sizes
-  for the 43 shallow ask pairs and cannot show whether empty levels affected
-  prices or depth. It also omits the token IDs and state hashes. The script
-  did not record rate-limit headers.
+- On 2026-12-01 UTC we checked the lesson's Git history and the original
+  cache location. We found no raw listing or books for the November 26
+  window or either November 30 window. The reports give no market names,
+  condition IDs, token IDs or pinned block for these samples. We could not
+  match them to historical market metadata, outcomes or trades. The old
+  ranking, book states, fee inputs and all statistics derived from them
+  cannot be read again. In particular, the 11:45 UTC summary gives no
+  individual sizes for its 43 shallow ask pairs. We cannot check whether
+  zero-size levels affected prices or depth. The original requests and
+  rate-limit headers are also missing.
 - Each comparison concerns one binary market. It does not test whether
   prices across several markets with mutually exclusive outcomes sum to 1.
 
 ## Offline checks
 
+The published summaries still allow arithmetic checks. In the November 30
+11:45 UTC window, `0 + 1 + 116 + 483 = 600`, `483 − 199 = 284` repeats
+and `483 − 440 = 43` shallow quotes. At 09:45 UTC the reported size
+difference was `1,060 − 560 = 500` shares. The November 26 report counted
+`12,227 − 9,075 = 3,152` shallow quotes. The figure draws the published
+spread values from constants in `figures.py`. These checks use the summaries
+alone.
+
+**Separate samples, 2026-12-01 UTC.** We used the two published settings
+with a two-second target interval and the current depth and fee checks.
+The first run started with an empty `data/` directory. The second used its
+own empty run directory. Both read Polymarket's Gamma listing and CLOB
+books. Each row below describes its own window.
+
+| UTC book requests | Markets × polls | Requested pairs | Both sums | Full mirrors | Ask / bid crossings | Priced at 100 pairs | Median loss before gas (pUSD) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 10:42:34–10:43:33 | 20 × 30 | 600 | 569 | 568 | 0 / 0 | 425 | 0.22933 |
+| 10:43:54–10:53:53 | 50 × 300 | 15,000 | 14,345 | 14,342 | 0 / 0 | 8,713 | 0.34213 |
+
+Polymarket supplied both feeds. All 332 requests (2 listing pages and 330
+book batches) returned HTTP 200 on the first attempt. Offline replay made
+no network requests and reproduced both online reports byte for byte.
+
+Each run's `run.json` gives its sampling settings. Under
+`raw/<provider>/<request>/`, `request.json` records the method, query or
+token list and each attempt's UTC times, HTTP status and `Retry-After`.
+The `.body.gz` files preserve the response bytes. Replay checks the request
+and body digest, selects the markets again, then recomputes each book
+comparison and the fee and loss distributions. Run these commands from
+the repository root.
+
 ```bash
-python3 -m unittest discover -s lessons/07-yes-no-sum
+L=lessons/07-yes-no-sum
+python3 -B -m unittest discover -s "$L"
+python3 -B "$L/yes_no.py" --offline --run 20261201-short
+python3 -B "$L/yes_no.py" --offline --run 20261201-long
+sh "$L/data/replay.sh"
 ```
 
-Regenerate the figure with `python3 lessons/07-yes-no-sum/figures.py`.
+The shell script compares both reports with the online output using
+`cmp`. The unit tests use hand-made replies and also check that the figure
+generator produces the published SVG byte for byte.

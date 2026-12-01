@@ -1,12 +1,14 @@
 """Offline checks for Gamma market selection and fee metadata."""
 
 import io
+import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from unittest.mock import patch
+from decimal import Decimal
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
-from yes_no import fee_rate, fetch_json, main, pick_markets
+from yes_no import fee_rate, main, pick_markets
 
 
 class FeeMetadataTest(unittest.TestCase):
@@ -32,9 +34,7 @@ class FeeMetadataTest(unittest.TestCase):
         ):
             with self.subTest(literal=literal):
                 raw = '{"feesEnabled":true,"feeSchedule":{"exponent":1,"rate":%s}}' % literal
-                response = io.BytesIO(raw.encode())
-                with patch("urllib.request.urlopen", return_value=response):
-                    self.assertEqual(fee_rate(fetch_json("https://example.test")), expected)
+                self.assertEqual(fee_rate(json.loads(raw, parse_float=Decimal)), expected)
 
 
 def listing(condition, **fields):
@@ -54,8 +54,7 @@ def listing(condition, **fields):
 class MarketVersionTest(unittest.TestCase):
     def test_only_supported_versions_select_their_own_ids(self):
         listings = [listing(str(version), version=version) for version in ("v3", None, "v2", "v1")]
-        with patch("yes_no.fetch_json", return_value=listings):
-            selected = pick_markets(2)
+        selected = pick_markets(2, Mock(return_value=listings))
         self.assertEqual(
             [(market["yes"], market["no"]) for market in selected],
             [("21", "22"), ("11", "12")],
@@ -70,29 +69,26 @@ class MarketVersionTest(unittest.TestCase):
         ):
             with self.subTest(fields=fields):
                 rows = [listing("bad", **fields), listing("good")]
-                with patch("yes_no.fetch_json", return_value=rows):
-                    selected = pick_markets(1)
+                selected = pick_markets(1, Mock(return_value=rows))
                 self.assertEqual([m["condition"] for m in selected], ["good"])
 
     def test_eligible_market_after_full_ineligible_page(self):
         rows = [listing(str(i), acceptingOrders=False) for i in range(3)] + [listing("good")]
 
-        def page(url, *, cache_path=None):
+        def page(key, url, *, cached_only):
             query = parse_qs(urlsplit(url).query)
             offset = int(query.get("offset", ["0"])[0])
             limit = int(query["limit"][0])
             return rows[offset:offset + limit]
 
-        with patch("yes_no.fetch_json", side_effect=page):
-            selected = pick_markets(1)
+        selected = pick_markets(1, page)
         self.assertEqual([m["condition"] for m in selected], ["good"])
 
     def test_same_token_cannot_supply_both_outcomes(self):
         for ids in (["23", "23"], [23, "23"]):
             with self.subTest(ids=ids):
                 rows = [listing("repeated", positionIds=ids), listing("binary")]
-                with patch("yes_no.fetch_json", return_value=rows):
-                    selected = pick_markets(1)
+                selected = pick_markets(1, Mock(return_value=rows))
                 self.assertEqual([m["condition"] for m in selected], ["binary"])
 
     def test_decimal_id_aliases_cannot_supply_both_outcomes(self):
@@ -102,8 +98,7 @@ class MarketVersionTest(unittest.TestCase):
         ):
             with self.subTest(fields=fields):
                 rows = [listing("alias", **fields), listing("binary", positionIds=["00", "002"])]
-                with patch("yes_no.fetch_json", return_value=rows):
-                    selected = pick_markets(1)
+                selected = pick_markets(1, Mock(return_value=rows))
                 self.assertEqual(
                     [(m["condition"], m["yes"], m["no"]) for m in selected],
                     [("binary", "0", "2")],
@@ -111,8 +106,8 @@ class MarketVersionTest(unittest.TestCase):
 
     def test_exhausted_listing_counts_a_repeated_condition_once(self):
         row = listing("one")
-        with patch("yes_no.fetch_json", side_effect=[[row, row], []]) as fetch:
-            selected = pick_markets(2)
+        fetch = Mock(side_effect=[[row, row], []])
+        selected = pick_markets(2, fetch)
         self.assertEqual([m["condition"] for m in selected], ["one"])
         fetch.assert_called_once()
 
@@ -126,13 +121,12 @@ class PollSettingsTest(unittest.TestCase):
                 with (
                     patch("sys.argv", ["yes_no.py", *args]),
                     patch("yes_no.Path.mkdir") as mkdir,
-                    patch("yes_no.fetch_json", side_effect=[[listing("one")], [], []]) as fetch,
-                    patch("yes_no.time.sleep"),
+                    patch("yes_no.Evidence") as store,
                     redirect_stdout(io.StringIO()),
                     redirect_stderr(io.StringIO()),
                     self.assertRaises(SystemExit) as error,
                 ):
                     main()
                 self.assertEqual(error.exception.code, 2)
-                fetch.assert_not_called()
+                store.assert_not_called()
                 mkdir.assert_not_called()
