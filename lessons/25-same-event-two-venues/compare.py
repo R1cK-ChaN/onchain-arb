@@ -12,8 +12,9 @@ from datetime import datetime, timedelta
 from fractions import Fraction
 from itertools import zip_longest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from capture import ROOT, poly_open, token_ids
+from capture import ROOT, poly_open, run_capture, token_ids
 
 UNIT = 1_000_000
 KALSHI_SIZE_STEP = UNIT // 100
@@ -360,12 +361,12 @@ def report_pair(pair, metadata, samples, summary):
         summarize(name, [observation[index] for observation in history])
 
 
-def report(directory, summary=False):
+def report(directory, summary=False, capture_name=None):
     metadata = read(directory / "metadata.json.gz")
     digest = hashlib.sha256()
     samples = [read(path, digest) for path in sorted(directory.glob("sample-*.json.gz"))]
     clarification_path = directory / "clarifications.json.gz"
-    print(f"Replaying {directory.name}")
+    print(f"Replaying {capture_name or directory.name}")
     if clarification_path.exists():
         metadata["clarifications"] = read(clarification_path)
         for key, batch in metadata["clarifications"].items():
@@ -390,14 +391,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", nargs="?", type=Path, help="capture directory (default: newest local capture)")
     parser.add_argument("--summary", action="store_true", help="only show hold scenarios and ranges")
+    parser.add_argument("--offline", action="store_true",
+                        help="rebuild new captures from raw replies before pricing; old captures use saved books")
     args = parser.parse_args()
     directory = args.directory
     if directory is None:
-        runs = sorted((ROOT / "data").glob("*/metadata.json.gz"))
+        data = ROOT / "data"
+        runs = {path.parent for path in data.glob("*/metadata.json.gz")}
+        if args.offline:
+            runs.update(path.parent for path in data.glob("*/run.json"))
         if not runs:
             parser.error("no capture found, run capture.py first")
-        directory = runs[-1].parent
-    report(directory, args.summary)
+        directory = max(runs)
+    if args.offline and (directory / "run.json").is_file():
+        with TemporaryDirectory(dir=directory) as temporary:
+            rebuilt = Path(temporary)
+            run_capture(directory, offline=True, quiet=True, output_directory=rebuilt)
+            report(rebuilt, args.summary, directory.name)
+    else:
+        report(directory, args.summary)
 
 
 if __name__ == "__main__":

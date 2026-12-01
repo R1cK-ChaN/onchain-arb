@@ -21,18 +21,19 @@ python3 capture.py --samples 5 --interval 30
 python3 compare.py
 ```
 
-`capture.py` reads public market data and prints the capture directory.
-`compare.py` reads the newest local capture. It prints the rule
-texts side by side, both books' best bids and asks, both purchase costs, and
-the hold times. This command replays the published window from its original cache.
+`capture.py` prints its directory under the Git-ignored `data/`. It saves
+the pair list, sample count and interval in `run.json`. Under `raw/`, each
+provider and request has a journal and the original response bytes for
+each attempt. The journal records the method, URL, POST parameters, UTC
+times, attempt number, HTTP status, `Retry-After` and response SHA-256.
+To resume, pass the same directory with `--directory`. The request times
+are preserved across retries and restarts.
 
-```bash
-python3 compare.py data/20261130T120021602843Z --summary
-```
-
-Each run gets a separate directory under `data/`, ignored by Git. Only a
-local copy can replay that exact window. A fresh checkout can read whichever
-of the listed markets still trade. Closed or missing pairs are reported.
+`compare.py` reads the newest local capture. It prints the rules, best
+bids and asks, purchase costs and hold estimates. It lists closed or
+missing markets. Pass a capture directory to select another run.
+To query the published historical windows, give `history.py` that capture
+directory and a separate directory under `data/` for the history replies.
 
 ## What it does
 
@@ -156,7 +157,7 @@ Earlier November 30 windows reported Dallas B below $1 per unit for a
 100-unit purchase on 11 of 11 reads (09:42:06.134–09:50:53.250 UTC) and
 four of five (10:08:27.763–10:10:34.581 UTC). Their raw books were
 unavailable for replay. In the 12:00–12:02 UTC window, Dallas B was
-above $1 on all five reads. The change was in the displayed markets.
+reported above $1 on all five reads.
 The size correction applies only to the best-ask quote.
 
 When both venues give Yes the same payout, either direction pays $1 per
@@ -175,13 +176,38 @@ The full descriptions and deadlines print together on replay.
 
 ## What this lesson cannot tell
 
-The raw files for the November 30, 12:00–12:02 UTC window were unavailable
-for replay. All seven pairs showed different Polymarket Yes and No asks on
-the first read. Each pair used the same token IDs across all five reads, so
-none priced both outcomes from one token. The published tables omit the
-book timestamps and hashes. We could not verify how many of the 65 quotes
-pass those checks. The capture saved no retry headers, so we could not tell
-whether a date in a 429 response affected the sampling time.
+On 2026-12-01 UTC we found no original book files or request records for
+any of the three November 30 windows. We re-read the seven Gamma market IDs
+and Kalshi tickers. The opening and closing fields place all seven pairs
+inside their trading windows at the published metadata read. Gamma still
+listed a five-share minimum for each market and returned zero clarifications
+for both searches. Using the published 12:00:26.548 UTC purchase time, the
+saved terms and the reference times in `pairs.json` reproduced all 21 hold
+estimates and both weather timing scenarios.
+
+We also read the seven market descriptions and all six distinct Kalshi
+contract PDFs. The 7 or 8 am ET weather scenarios use the individual
+markets' early-close fields (PF-100, PF-496). The December 1 documents
+support the rule examples. Their November 30 versions were unavailable.
+Polymarket reported No for Espanyol, Tampa Bay and NYC. For Dallas its
+resolution record omitted the payout vector, but the CLOB marked Yes as
+the winner (PF-95). Kalshi reported No for both sports markets. Its
+two weather markets had closed and still had no result.
+
+For the three November 30 windows in time order, Polymarket returned 126,
+19 and 28 chart points inside the stated times (PF-94). Kalshi returned
+37, 11 and 15 one-minute candles overlapping those windows (PF-497).
+In the minute ending at 12:01 UTC the reported Yes bid and ask each had
+equal highs and lows for Espanyol, Tampa Bay, NYC, Dallas and Boston.
+Those prices and their No complements agree with all 20 Kalshi prices in
+those five rows. Fed and Vance had no candle for that minute.
+
+These checks used each venue's own public feeds. Neither history supplies
+the two original ladders with sizes. The 65
+depth quotes, their ranges and counts below $1, and the two costs plotted
+in the figure cannot be read again. The Dallas fee breakdown adds up
+using the printed amounts. Its fills, the original request times, any
+retries and the Polymarket timestamp and hash checks remain unverified.
 
 None of the seven reviews establishes equivalent claims. The dollar
 benchmark assumes the two purchased sides sum to one at settlement. The
@@ -189,8 +215,9 @@ rules allow totals below one, including zero, and sometimes above one.
 
 The snapshots show displayed orders in two separate reads. Orders can move
 before either fill. The public ladders aggregate orders by price, so actual
-fill splits and fee rounding are unknown. No order was placed and no payout
-or cash withdrawal time was observed. The estimates omit transfers,
+fill splits and fee rounding are unknown. No order was placed. Neither
+the original capture nor the later checks measured when a trader received
+or withdrew cash. The estimates omit transfers,
 financing, collateral conversion and the cost of selling early.
 
 Seven hand-picked pairs over a few minutes cannot establish how long a gap
@@ -199,7 +226,13 @@ comes from the wording. Later rule updates and disputes can affect payout.
 
 ## Offline checks
 
-Regenerate the figure with `python3 lessons/25-same-event-two-venues/figures.py`.
+The figure uses the printed first-read costs. To compare the drawing
+with the published SVG, run this from the repository root.
+
+```bash
+L=lessons/25-same-event-two-venues
+python3 -B "$L/figures.py" --offline | cmp - "$L/figures/weather-costs.svg"
+```
 
 Run the tests from the repository root.
 
@@ -212,11 +245,34 @@ units, and a size that falls below the minimum after rounding. Other tests
 cover fees, partially priced reads, both Kalshi timing fields in replay,
 and the weather figure and its descriptions in both languages.
 
-With the original cache, this command in the lesson directory identifies
-the exact book responses and request windows used above.
+With the saved evidence installed, run this from the repository root.
 
 ```bash
-gzip -cd data/20261130T120021602843Z/sample-*.json.gz | sha256sum
+sh lessons/25-same-event-two-venues/data/replay.sh
 ```
 
-The SHA-256 is `970c2fc80e7db668df79f4305af779595fa234f36df0dafdc7ec89b4bbb3b2b7`.
+To inspect the outputs separately, run these commands in the lesson directory.
+
+```bash
+python3 -B capture.py --offline --directory data/20261201-rerun --output-directory data/rebuilt/books
+python3 -B compare.py --offline data/20261201-rerun
+python3 -B history.py --offline data/20261201-rerun data/history-20261201
+python3 -B audit.py --offline data/20261201-rerun data/history-20261201
+```
+
+`data/published.tsv` lists each published value, its comparison and the
+evidence used. The published digest of the original five book files was
+`970c2fc80e7db668df79f4305af779595fa234f36df0dafdc7ec89b4bbb3b2b7`.
+Those files were missing on 2026-12-01.
+
+**Separate sample, 2026-12-01 UTC.** We started with an empty `data/` and
+the same seven pairs, five reads, 30-second interval and 100-unit orders.
+From 10:40:32.487 to 10:42:37.830 UTC, only the Fed, Boston and Vance
+pairs were still open on both venues. The four closed pairs could supply
+no new paired books. Across the three open pairs, 23 of 30 direction
+quotes could be priced. The Fed had no Kalshi No ask on all five reads.
+Vance's two Polymarket timestamps differed on the first read. None of the
+23 priced quotes cost less than $1. The capture made 28 requests and
+the historical checks made 14. All 42 returned HTTP 200 on the first
+attempt. The five paired reads and the pricing and history reports
+rebuilt byte for byte offline.

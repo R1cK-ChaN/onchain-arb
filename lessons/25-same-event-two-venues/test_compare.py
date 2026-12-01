@@ -6,11 +6,12 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
 import capture
 import compare
+from evidence import Evidence
 
 
 AS_OF = "2026-11-30T12:00:00Z"
@@ -188,13 +189,15 @@ class CaptureTest(unittest.TestCase):
             with self.subTest(header=header, now=now):
                 limit = HTTPError(capture.KALSHI, 429, "rate limit", {"Retry-After": header}, None)
                 reply = io.BytesIO(b'{"price":0.0251}')
+                reply.status = 200
                 reply.headers = {}
                 with (
-                    patch("urllib.request.urlopen", side_effect=[limit, reply]) as opened,
+                    TemporaryDirectory() as directory,
+                    patch("evidence.open_request", side_effect=[limit, reply]) as opened,
                     patch("time.time", return_value=now),
                     patch("time.sleep") as sleep,
                 ):
-                    result = capture.public_read(capture.KALSHI + "/markets/orderbooks?tickers=GAME")
+                    result = Evidence(directory).read(capture.KALSHI + "/markets/orderbooks?tickers=GAME")
                 self.assertEqual(result["data"]["price"], "0.0251")
                 sleep.assert_called_once_with(delay)
                 request = opened.call_args.args[0]
@@ -204,12 +207,12 @@ class CaptureTest(unittest.TestCase):
     def test_auth_denial_stops_and_archived_event_does_not(self):
         for code in (401, 403, 404):
             error = HTTPError(capture.KALSHI, code, "denied or missing", {}, None)
-            with patch("urllib.request.urlopen", side_effect=error) as opened:
+            with TemporaryDirectory() as directory, patch("evidence.open_request", side_effect=error) as opened:
                 if code == 404:
-                    self.assertIsNone(capture.public_read(capture.KALSHI, allow_missing=True)["data"])
+                    self.assertIsNone(Evidence(directory).read(capture.KALSHI, allow_missing=True)["data"])
                 else:
                     with self.assertRaisesRegex(RuntimeError, "anonymous"):
-                        capture.public_read(capture.KALSHI, allow_missing=True)
+                        Evidence(directory).read(capture.KALSHI, allow_missing=True)
                 opened.assert_called_once()
 
     def test_only_paired_open_markets_go_in_the_book_batches(self):
@@ -225,8 +228,8 @@ class CaptureTest(unittest.TestCase):
         meta = metadata()
         meta["gamma"]["data"][0]["events"] = [{"id": "999"}]
         pages = [batch([{}] * 100), batch([{}]), batch([])]
-        with patch("capture.public_read", side_effect=pages) as fetch:
-            notes = capture.fetch_clarifications(meta)
+        fetch = Mock(side_effect=pages)
+        notes = capture.fetch_clarifications(meta, fetch)
         self.assertEqual(len(notes["market_id"]["data"]), 101)
         self.assertIn("market_id=44", fetch.call_args_list[0].args[0])
         self.assertIn("offset=100", fetch.call_args_list[1].args[0])

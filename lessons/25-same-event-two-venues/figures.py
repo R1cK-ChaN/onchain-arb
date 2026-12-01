@@ -1,3 +1,5 @@
+import argparse
+import sys
 from fractions import Fraction
 from pathlib import Path
 
@@ -49,6 +51,12 @@ def weather_costs():
 
 
 if __name__ == "__main__":
-    directory = Path(__file__).resolve().parent / "figures"
-    directory.mkdir(exist_ok=True)
-    (directory / "weather-costs.svg").write_bytes(weather_costs().encode("utf-8"))
+    parser = argparse.ArgumentParser(description="Render the two published weather costs.")
+    parser.add_argument("--offline", action="store_true", help="write the SVG to stdout for comparison")
+    svg = weather_costs().encode("utf-8")
+    if parser.parse_args().offline:
+        sys.stdout.buffer.write(svg)
+    else:
+        directory = Path(__file__).resolve().parent / "figures"
+        directory.mkdir(exist_ok=True)
+        (directory / "weather-costs.svg").write_bytes(svg)
