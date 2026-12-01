@@ -2,12 +2,11 @@
 
 import json
 import time
-import urllib.error
-import urllib.request
 from dataclasses import dataclass
-from email.utils import parsedate_to_datetime
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, mkdtemp
+
+from evidence import Evidence, MissingEvidence, Unavailable
 
 
 RPC = "https://ethereum-rpc.publicnode.com"
@@ -43,57 +42,12 @@ POOLS = (
 )
 
 
-class Unavailable(RuntimeError):
-    pass
-
-
-def request_json(url, body=None):
-    request = urllib.request.Request(
-        url,
-        data=None if body is None else json.dumps(body).encode(),
-        headers={"User-Agent": "onchain-arb-lesson-22", "Content-Type": "application/json"},
-    )
-    for attempt in range(5):
-        delay = 2 ** (attempt + 1)
-        try:
-            with urllib.request.urlopen(request, timeout=40) as response:
-                result = json.load(response)
-            if body is None:
-                return result
-            messages = result if isinstance(result, list) else [result]
-            errors = [str(item["error"]) for item in messages if "error" in item]
-            if not errors:
-                return result
-            reason = errors[0]
-            if not any(term in reason.lower() for term in ("429", "rate limit", "too many")):
-                raise Unavailable(reason)
-        except urllib.error.HTTPError as error:
-            reason = f"HTTP {error.code} from {request.host}"
-            if error.code not in (408, 429, 500, 502, 503, 504):
-                raise Unavailable(reason) from error
-            retry_after = error.headers.get("Retry-After", "")
-            if retry_after.isdigit():
-                delay = max(delay, int(retry_after))
-            elif retry_after:
-                try:
-                    remaining = parsedate_to_datetime(retry_after).timestamp() - time.time()
-                except (ValueError, TypeError, OverflowError):
-                    pass
-                else:
-                    delay = max(delay, remaining)
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
-            reason = str(error)
-        if attempt == 4:
-            raise Unavailable(reason)
-        time.sleep(delay)
-
-
-def rpc_batch(method, params, endpoint=RPC):
+def rpc_batch(evidence, method, params, endpoint=RPC):
     calls = [
         {"jsonrpc": "2.0", "id": index, "method": method, "params": arguments}
         for index, arguments in enumerate(params)
     ]
-    replies = request_json(endpoint, calls if len(calls) > 1 else calls[0])
+    replies = evidence.request_json(endpoint, calls if len(calls) > 1 else calls[0])
     if isinstance(replies, dict):
         replies = [replies]
     ordered = {reply["id"]: reply["result"] for reply in replies}
@@ -117,60 +71,72 @@ class Window:
         self.last = last
         self.directory = DATA / f"{first}-{last}"
         self.offline = offline
+        self.archive_methods = set()
+        self.evidence = Evidence(self.directory, offline)
 
-    def cached(self, name, fetch):
-        path = self.directory / f"{name}.json"
-        if path.exists():
-            return json.loads(path.read_text())
-        if self.offline:
-            raise Unavailable(f"missing cached {name}")
-        value = fetch()
-        write_json(path, value)
-        return value
+    def selected_end_hash(self):
+        """Replay any finalized-head requests that originally selected this window."""
+        hashes = set()
+        for selection in self.directory.glob("selection-*"):
+            head = finalized_head(Evidence(selection, True))
+            if int(head["number"], 16) != self.last:
+                raise ValueError("finalized head selection belongs to another window")
+            hashes.add(head["hash"])
+        if len(hashes) > 1:
+            raise ValueError("finalized head selections disagree on the end hash")
+        return next(iter(hashes), None)
 
-    def many(self, method, keys, params, project, usable=lambda key, row: True):
+    def rpc_batch(self, method, params):
+        if method in self.archive_methods:
+            return rpc_batch(self.evidence, method, params, ARCHIVE_RPC)
+        if method not in ("eth_call", "eth_getLogs", "eth_getBlockReceipts", "eth_getTransactionReceipt"):
+            return rpc_batch(self.evidence, method, params)
+        if not self.offline:
+            # Resume a completed request even when its primary provider refused it.
+            try:
+                return self.primary_or_archive(Evidence(self.directory, True), method, params)
+            except (MissingEvidence, Unavailable):
+                pass
+        return self.primary_or_archive(self.evidence, method, params)
+
+    def primary_or_archive(self, evidence, method, params):
+        try:
+            return rpc_batch(evidence, method, params)
+        except Unavailable:
+            rows = rpc_batch(evidence, method, params, ARCHIVE_RPC)
+        # Keep the provider that serves this method for the rest of this window.
+        self.archive_methods.add(method)
+        return rows
+
+    def many(self, method, keys, params):
         result = {}
-        missing = []
-        for key in sorted(set(keys)):
-            path = self.directory / method / f"{key}.json"
-            if path.exists():
-                row = json.loads(path.read_text())
-                if usable(key, row):
-                    result[key] = row
-                    continue
-            missing.append(key)
-        if self.offline and missing:
-            raise Unavailable(f"rerun online to complete cached {method} for {missing[0]}")
-        for start in range(0, len(missing), BATCH_SIZE):
-            chunk = missing[start : start + BATCH_SIZE]
-            rows = rpc_batch(method, [params(key) for key in chunk])
-            for key, row in zip(chunk, rows, strict=True):
-                result[key] = project(row)
-                write_json(self.directory / method / f"{key}.json", result[key])
-            time.sleep(1)
+        keys = sorted(set(keys))
+        for start in range(0, len(keys), BATCH_SIZE):
+            chunk = keys[start : start + BATCH_SIZE]
+            count = self.evidence.network_requests
+            rows = self.rpc_batch(method, [params(key) for key in chunk])
+            result.update(zip(chunk, rows, strict=True))
+            if self.evidence.network_requests > count:
+                time.sleep(1)
         return result
 
     def logs(self):
         result = []
-        for low in range(self.first, self.last + 1, 250):
-            high = min(low + 249, self.last)
+        for low in range(self.first, self.last + 1, 100):
+            high = min(low + 99, self.last)
             query = {
                 "fromBlock": hex(low), "toBlock": hex(high),
                 "address": [pool.address for pool in POOLS], "topics": [[V2_SWAP, V3_SWAP]],
             }
-            rows = self.cached(f"swaps-{low}-{high}", lambda: rpc_batch("eth_getLogs", [[query]])[0])
+            rows = self.rpc_batch("eth_getLogs", [[query]])[0]
             if any(not low <= int(row["blockNumber"], 16) <= high or row["removed"] for row in rows):
                 raise ValueError("removed log or block outside the requested window")
             result.extend(rows)
         return result
 
     def headers(self):
-        fields = ("number", "hash", "parentHash", "timestamp", "baseFeePerGas", "miner",
-                  "extraData", "transactions")
         result = self.many(
             "eth_getBlockByNumber", range(self.first, self.last + 1), lambda block: [hex(block), False],
-            lambda header: {field: header[field] for field in fields},
-            lambda block, header: block == self.first or "parentHash" in header,
         )
         for block, header in result.items():
             if int(header["number"], 16) != block:
@@ -180,43 +146,25 @@ class Window:
         return result
 
     def receipts(self, hashes):
-        fields = ("transactionHash", "blockHash", "blockNumber", "transactionIndex", "from", "gasUsed",
-                  "effectiveGasPrice", "status", "logs")
-        return self.many(
-            "eth_getTransactionReceipt", hashes, lambda tx_hash: [tx_hash],
-            lambda receipt: {field: receipt[field] for field in fields},
-        )
+        return self.many("eth_getTransactionReceipt", hashes, lambda tx_hash: [tx_hash])
 
     def block_receipts(self, header):
         """Account for every transaction in this pinned block, including empty receipts."""
         block_hash, number = header["hash"], header["number"]
-
-        def load_hashes():
-            block = rpc_batch("eth_getBlockByHash", [[block_hash, False]])[0]
-            if block["hash"] != block_hash or block["number"] != number:
-                raise ValueError("transaction list belongs to a different block")
-            return block["transactions"]
-
-        hashes = header.get("transactions")
-        if hashes is None:
-            hashes = self.cached(f"transactions/{block_hash}", load_hashes)
+        hashes = header["transactions"]
         positions = {tx: index for index, tx in enumerate(hashes)}
         if len(positions) != len(hashes):
             raise ValueError("duplicate transaction in pinned block")
 
-        def load_batch():
+        count = self.evidence.network_requests
+        batch = self.rpc_batch("eth_getBlockReceipts", [[number]])[0]
+        if self.evidence.network_requests > count:
             time.sleep(1)
-            return rpc_batch("eth_getBlockReceipts", [[number]])[0]
-
-        try:
-            batch = self.cached(f"eth_getBlockReceipts/{block_hash}", load_batch)
-        except Unavailable:
-            batch = []
         indexed = {}
 
         def add(row):
             tx = row["transactionHash"]
-            if (row["blockHash"] != block_hash or row.get("blockNumber", number) != number
+            if (row["blockHash"] != block_hash or row["blockNumber"] != number
                     or positions.get(tx) != int(row["transactionIndex"], 16)):
                 raise ValueError(f"receipt does not match pinned block and transaction index for {tx}")
             if tx in indexed:
@@ -242,16 +190,14 @@ class Window:
             url = (f"{KLINES}?symbol={symbol}&interval=1s&startTime={low * 1000}"
                    f"&endTime={high * 1000 + 999}&limit={high - low + 1}")
 
-            def closed_page():
-                wait = high + 1 - time.time()
-                if wait > horizon + 1:
-                    raise Unavailable("requested candle window is still in the future")
-                if wait > 0:
-                    time.sleep(wait)
-                return request_json(url)
-
             try:
-                rows = self.cached(f"{symbol}-{low}-{high}", closed_page)
+                if not self.offline:
+                    wait = high + 1 - time.time()
+                    if wait > horizon + 1:
+                        raise ValueError("requested candle window is still in the future")
+                    if wait > 0:
+                        time.sleep(wait)
+                rows = self.evidence.request_json(url)
             except Unavailable as error:
                 print(f"{symbol} candle page unavailable for opening seconds {low}..{high}: {error}")
                 continue
@@ -267,44 +213,71 @@ class Window:
                     trades += row[8]
         return closes, trades
 
+    def beacon_clock(self):
+        genesis = self.evidence.request_json(BEACON + "/beacon/genesis")
+        spec = self.evidence.request_json(BEACON + "/config/spec")
+        return int(genesis["data"]["genesis_time"]), int(spec["data"]["SECONDS_PER_SLOT"])
+
+    def beacon_block(self, header, clock):
+        genesis, seconds_per_slot = clock
+        slot, remainder = divmod(int(header["timestamp"], 16) - genesis, seconds_per_slot)
+        if remainder:
+            raise ValueError(f"execution timestamp is off the slot clock at block {header['number']}")
+        count = self.evidence.network_requests
+        response = self.evidence.request_json(f"{BEACON}/beacon/blinded_blocks/{slot}")
+        if self.evidence.network_requests > count:
+            time.sleep(0.4)
+        message = response["data"]["message"]
+        payload = message["body"]["execution_payload_header"]
+        if (response["execution_optimistic"] is not False or int(message["slot"]) != slot
+                or int(payload["block_number"]) != int(header["number"], 16)
+                or payload["block_hash"] != header["hash"]):
+            raise ValueError(f"Beacon block at slot {slot} does not match the execution header")
+        return response
+
+    def check_finalized(self, header):
+        """Verify the exact last execution block in its historical Beacon slot."""
+        response = self.beacon_block(header, self.beacon_clock())
+        if response["finalized"] is not True:
+            raise ValueError("Beacon did not mark the end block as finalized")
+
     def proposers(self, headers):
         """Join each candidate block to its Beacon proposer by execution hash (PF-83)."""
         proposers = {}
         if not headers:
             return proposers
-
-        def clock():
-            genesis = request_json(BEACON + "/beacon/genesis")
-            spec = request_json(BEACON + "/config/spec")
-            return [int(genesis["data"]["genesis_time"]), int(spec["data"]["SECONDS_PER_SLOT"])]
-
-        def proposer(slot, block_hash):
-            time.sleep(0.4)
-            response = request_json(f"{BEACON}/beacon/blinded_blocks/{slot}")
-            message = response["data"]["message"]
-            payload = message["body"]["execution_payload_header"]
-            if (response["execution_optimistic"] or int(message["slot"]) != slot
-                    or payload["block_hash"] != block_hash):
-                raise ValueError(f"Beacon block at slot {slot} does not match the execution header")
-            return int(message["proposer_index"])
-
         try:
-            genesis, seconds_per_slot = self.cached("beacon-clock", clock)
+            clock = self.beacon_clock()
         except Unavailable as error:
             print(f"Incomplete Beacon proposer coverage: {error}")
             return proposers
         for block, header in sorted(headers.items()):
-            slot, remainder = divmod(int(header["timestamp"], 16) - genesis, seconds_per_slot)
-            if remainder:
-                raise ValueError(f"execution timestamp is off the slot clock at block {block}")
-            block_hash = header["hash"]
             try:
-                proposers[block] = self.cached(
-                    f"proposers/{block_hash}", lambda: proposer(slot, block_hash)
-                )
+                response = self.beacon_block(header, clock)
+                proposers[block] = int(response["data"]["message"]["proposer_index"])
             except Unavailable as error:
                 print(f"Beacon proposer unavailable for block {block}: {error}")
         return proposers
+
+
+def finalized_head(evidence):
+    return rpc_batch(evidence, "eth_getBlockByNumber", [["finalized", False]])[0]
+
+
+def latest_window(blocks):
+    # The moving head must be read afresh before we know its window directory.
+    DATA.mkdir(parents=True, exist_ok=True)
+    selection = Path(mkdtemp(prefix="selection-", dir=DATA))
+    evidence = Evidence(selection, False)
+    head = finalized_head(evidence)
+    last = int(head["number"], 16)
+    if last < blocks - 1:
+        raise ValueError("window begins before block zero")
+    window = Window(last - blocks + 1, last, False)
+    window.directory.mkdir(parents=True, exist_ok=True)
+    selection.rename(window.directory / selection.name)
+    window.evidence.network_requests += evidence.network_requests
+    return window, head["hash"]
 
 
 PRICE_UNIT = 10**8
@@ -324,7 +297,7 @@ def word(value):
     return f"{value:064x}" if isinstance(value, int) else value[2:].rjust(64, "0")
 
 
-def multicall_words(calls, block_hash):
+def multicall_words(window, calls, block_hash):
     """PF-22. Every requested function must return one ABI word at this hash."""
     heads, tails = [], []
     offset = 32 * len(calls)
@@ -336,10 +309,7 @@ def multicall_words(calls, block_hash):
         offset += len(tail) // 2
     data = "0x82ad56cb" + word(32) + word(len(calls)) + "".join(heads + tails)
     params = [{"to": MULTICALL, "data": data}, {"blockHash": block_hash, "requireCanonical": True}]
-    try:
-        reply = rpc_batch("eth_call", [params])
-    except Unavailable:
-        reply = rpc_batch("eth_call", [params], ARCHIVE_RPC)
+    reply = window.rpc_batch("eth_call", [params])
     raw = bytes.fromhex(reply[0][2:])
 
     def number(position):
@@ -374,7 +344,7 @@ def pool_balances(window, block_hash):
             calls.append((V3_FACTORY, "1698ee82" + pair + word(500)))
         calls.extend([(pool.address, "0dfe1681"), (pool.address, "d21220a7"),
                       (WETH, "70a08231" + word(pool.address))])
-    values = window.cached(f"pool-state-{block_hash}", lambda: multicall_words(calls, block_hash))
+    values = multicall_words(window, calls, block_hash)
     if values[:3] != [18, 6, 6]:
         raise ValueError("unexpected token decimals")
     balances = {}

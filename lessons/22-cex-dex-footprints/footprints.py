@@ -2,13 +2,14 @@
 """Measure exchange-to-pool footprints over a pinned range of Ethereum blocks."""
 
 import argparse
+import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from public_data import (
     POOLS, PRICE_UNIT, QUOTES, V2_SWAP, V3_SWAP, WETH, Pool, Unavailable, Window,
-    pool_balances, rpc_batch, write_json,
+    latest_window, pool_balances, write_json,
 )
 
 
@@ -17,6 +18,8 @@ MICRO = 10**6
 MARK_UNIT = WEI * PRICE_UNIT
 HORIZONS = (0, 1, 2, 5, 10)
 LESSON6_LOOKBACK = 60
+PUBLISHED_LAST = 26527999
+PUBLISHED_HASH = "0xfc67c4ddc3d0a744183a1572b7bf0cda5337011381e5134cf50145fee16cd268"
 BY_ADDRESS = {pool.address: pool for pool in POOLS}
 TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 APPROVAL = "0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925"
@@ -112,7 +115,7 @@ def swap_log_key(log):
 
 
 def verified_receipts(window, headers, logs):
-    """Compare the range scan with every receipt in each block where it reported a swap."""
+    """Check each header's full receipt set, including blocks with no scan results."""
     reported = defaultdict(Counter)
     for log in logs:
         block = int(log["blockNumber"], 16)
@@ -120,9 +123,14 @@ def verified_receipts(window, headers, logs):
             raise ValueError("a swap log and its numbered block header disagree")
         reported[block][swap_log_key(log)] += 1
     receipts = {}
-    for block, expected in reported.items():
+    total = in_swap_blocks = 0
+    for block, header in headers.items():
         found = Counter()
-        for tx, receipt in window.block_receipts(headers[block]).items():
+        block_receipts = window.block_receipts(header)
+        total += len(block_receipts)
+        if block in reported:
+            in_swap_blocks += len(block_receipts)
+        for tx, receipt in block_receipts.items():
             for log in active_receipt_logs(receipt["logs"]):
                 if (log["address"].lower() not in BY_ADDRESS or not log["topics"]
                         or log["topics"][0] not in (V2_SWAP, V3_SWAP)):
@@ -131,8 +139,11 @@ def verified_receipts(window, headers, logs):
                     raise ValueError(f"swap log does not match its receipt for {tx}")
                 found[swap_log_key(log)] += 1
                 receipts[tx] = receipt
-        if found != expected:
+        if found != reported.get(block, {}):
             raise ValueError(f"pool log scan and receipts disagree at block {block}")
+    print(f"Receipt audit: {total} receipts in {len(headers)} blocks;"
+          f" {in_swap_blocks} in {len(reported)} blocks with watched swaps,"
+          f" {total - in_swap_blocks} in {len(headers) - len(reported)} blocks with none.")
     return receipts
 
 
@@ -367,8 +378,12 @@ def save_candidates(window, candidates, headers, marks, proposers, prices):
 
 def run(window, end_hash=None):
     headers = window.headers()
-    if end_hash is not None and headers[window.last]["hash"] != end_hash:
+    end = headers[window.last]
+    if end_hash is not None and end["hash"] != end_hash:
         raise ValueError(f"block {window.last} does not match the finalized end hash {end_hash}")
+    if window.last == PUBLISHED_LAST and end["hash"] != PUBLISHED_HASH:
+        raise ValueError(f"block {window.last} does not match the published end hash {PUBLISHED_HASH}")
+    window.check_finalized(end)
     low, high = timestamp(headers[window.first]), timestamp(headers[window.last])
     print(f"Blocks {window.first}..{window.last}, {utc(low)} to {utc(high)}", flush=True)
     print(f"End hash {headers[window.last]['hash']}", flush=True)
@@ -424,15 +439,17 @@ def main():
         parser.error("--offline requires --to-block")
     if args.blocks < 1:
         parser.error("--blocks must be positive")
-    last = args.to_block
-    end_hash = None
-    if last is None:
-        head = rpc_batch("eth_getBlockByNumber", [["finalized", False]])[0]
-        last = int(head["number"], 16)
-        end_hash = head["hash"]
-    if last < args.blocks - 1:
-        parser.error("window begins before block zero")
-    run(Window(last - args.blocks + 1, last, args.offline), end_hash)
+    if args.to_block is None:
+        window, end_hash = latest_window(args.blocks)
+    else:
+        if args.to_block < args.blocks - 1:
+            parser.error("window begins before block zero")
+        window = Window(args.to_block - args.blocks + 1, args.to_block, args.offline)
+        end_hash = window.selected_end_hash()
+    try:
+        run(window, end_hash)
+    finally:
+        print(f"HTTP attempts this invocation: {window.evidence.network_requests}", file=sys.stderr)
 
 
 if __name__ == "__main__":

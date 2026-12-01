@@ -4,12 +4,13 @@ import io
 import json
 import tempfile
 import unittest
-import urllib.error
+from urllib.parse import parse_qs, urlsplit
 from contextlib import redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from evidence import MissingEvidence
 import footprints as fp
 import public_data as public
 
@@ -51,57 +52,64 @@ def candle(second, price, trades=1):
     return [second * 1000, price, price, price, price, "1", second * 1000 + 999, "1", trades]
 
 
-def cache_pool_state(directory):
-    state = [18, 6, 6]
+def pool_state_reply():
+    values = [18, 6, 6]
     for pool in public.POOLS:
         addresses = [int(public.WETH, 16), int(public.QUOTES[pool.quote], 16)]
-        state.extend([int(pool.address, 16), *sorted(addresses), 1000 * fp.WEI])
-    public.write_json(directory / f"pool-state-{HASH}.json", state)
+        values.extend([int(pool.address, 16), *sorted(addresses), 1000 * fp.WEI])
+    heads = [32 * len(values) + 128 * index for index in range(len(values))]
+    payloads = [word for value in values for word in (1, 64, 32, value)]
+    return "0x" + "".join(public.word(word) for word in [32, len(values), *heads, *payloads])
 
 
-def cache_block_receipts(directory, header, receipts):
-    block = int(header["number"], 16)
+def block_fixture(receipts):
     indexed = {int(row["transactionIndex"], 16): row for row in receipts}
-    hashes = [f"0x{block * 1000 + index:064x}" for index in range(max(indexed) + 1)]
+    hashes = [f"0x{7000 + index:064x}" for index in range(max(indexed, default=-1) + 1)]
     rows = [
-        indexed.get(index, {"transactionHash": tx, "transactionIndex": hex(index), "logs": []})
-        | {"blockHash": header["hash"], "blockNumber": header["number"]}
+        indexed.get(index, {"transactionHash": tx, "transactionIndex": hex(index),
+                            "blockHash": HASH, "blockNumber": "0x7", "logs": []})
         for index, tx in enumerate(hashes)
     ]
-    public.write_json(directory / f"eth_getBlockByNumber/{block}.json", dict(header, transactions=hashes))
-    public.write_json(directory / f"eth_getBlockReceipts/{header['hash']}.json", rows)
+    return dict(HEADER, transactions=hashes), rows
+
+
+def beacon_reply(header=HEADER):
+    return {
+        "execution_optimistic": False, "finalized": True,
+        "data": {"message": {
+            "slot": str((int(header["timestamp"], 16) - 40) // 12), "proposer_index": "123",
+            "body": {"execution_payload_header": {
+                "block_number": str(int(header["number"], 16)), "block_hash": header["hash"],
+            }},
+        }},
+    }
+
+
+def http_reply(value):
+    response = io.BytesIO(json.dumps(value, indent=2).encode())
+    response.status, response.headers = 200, {}
+    return response
 
 
 class AuditTest(unittest.TestCase):
     def test_omitted_earlier_swap_stops_report(self):
         early = swap_log(tx_index=2, log_index=10)
         late = swap_log(tx_index=3, log_index=11)
-        receipts = [receipt(early, rate=0), receipt(late, rate=9)]
-        with tempfile.TemporaryDirectory() as temp, patch("urllib.request.urlopen", side_effect=AssertionError):
-            window = public.Window(7, 7, True)
-            window.directory = Path(temp)
-            cache_block_receipts(window.directory, HEADER, receipts)
-            for row in receipts:
-                path = window.directory / f"eth_getTransactionReceipt/{row['transactionHash']}.json"
-                public.write_json(path, row)
-            cache_pool_state(window.directory)
-            for symbol in ("ETHUSDC", "ETHUSDT"):
-                public.write_json(window.directory / f"{symbol}-99-109.json", [candle(100, "200")])
-            scan = window.directory / "swaps-7-7.json"
-            public.write_json(scan, [late])
-            batch = window.directory / f"eth_getBlockReceipts/{HASH}.json"
-            full = json.loads(batch.read_text())
-            for rows in (full, [row for row in full if row["transactionHash"] != early["transactionHash"]]):
-                public.write_json(batch, rows)
-                with self.subTest(batch_size=len(rows)), redirect_stdout(io.StringIO()):
-                    with self.assertRaisesRegex(ValueError, "scan and receipts disagree"):
-                        fp.run(window)
-                    self.assertFalse((window.directory / "candidates.json").exists())
-            public.write_json(scan, [late, early])
-            with redirect_stdout(io.StringIO()) as output:
-                fp.run(window)
-            self.assertIn("zero priority fee: 1", output.getvalue())
-            self.assertEqual(json.loads((window.directory / "candidates.json").read_text()), [])
+        early_receipt = receipt(early, rate=0)
+        header, full = block_fixture([early_receipt, receipt(late, rate=9)])
+        window = public.Window(7, 7, True)
+        partial = [row for row in full if row["transactionHash"] != early["transactionHash"]]
+        for batch in (full, partial):
+            with self.subTest(batch_size=len(batch)), patch.object(
+                window, "rpc_batch", side_effect=[[batch], [early_receipt]]
+            ), self.assertRaisesRegex(ValueError, "scan and receipts disagree"):
+                fp.verified_receipts(window, {7: header}, [late])
+        with patch.object(window, "rpc_batch", return_value=[full]), redirect_stdout(io.StringIO()):
+            verified = fp.verified_receipts(window, {7: header}, [late, early])
+        first = fp.first_swaps([fp.decode_swap(late), fp.decode_swap(early)])
+        passed, rejected = fp.select(first, {7: header}, verified, {"USDC"})
+        self.assertEqual(passed, [])
+        self.assertEqual(rejected, {"zero priority fee": 1})
 
     def test_removed_receipt_log_stops_selection(self):
         row = swap_log()
@@ -116,39 +124,27 @@ class AuditTest(unittest.TestCase):
         row = receipt(swap_log(tx_index=0))
         tx = row["transactionHash"]
         header = dict(HEADER, transactions=[tx])
-        with tempfile.TemporaryDirectory() as temp:
-            window = public.Window(7, 7, True)
-            window.directory = Path(temp)
-            batch = window.directory / f"eth_getBlockReceipts/{HASH}.json"
-            for field in ("blockHash", "blockNumber", "transactionHash", "transactionIndex"):
-                with self.subTest(field=field):
-                    public.write_json(batch, [dict(row, **{field: "0xff"})])
-                    with self.assertRaisesRegex(ValueError, "pinned block"):
-                        window.block_receipts(header)
-            public.write_json(batch, [row, row])
-            with self.assertRaisesRegex(ValueError, "duplicate receipt"):
+        window = public.Window(7, 7, True)
+        for field in ("blockHash", "blockNumber", "transactionHash", "transactionIndex"):
+            with self.subTest(field=field), patch.object(
+                window, "rpc_batch", return_value=[[dict(row, **{field: "0xff"})]]
+            ), self.assertRaisesRegex(ValueError, "pinned block"):
                 window.block_receipts(header)
-            public.write_json(batch, [])
-            with self.assertRaisesRegex(public.Unavailable, tx):
-                window.block_receipts(header)
+        with patch.object(window, "rpc_batch", return_value=[[row, row]]), self.assertRaisesRegex(
+            ValueError, "duplicate receipt"
+        ):
+            window.block_receipts(header)
+        with patch.object(window, "rpc_batch", side_effect=[[[]], [row]]) as rpc:
+            self.assertEqual(window.block_receipts(header), {tx: row})
+        self.assertEqual(rpc.call_args.args, ("eth_getTransactionReceipt", [[tx]]))
 
-    def test_legacy_header_fetches_transactions_by_pinned_hash_once(self):
-        row = receipt(swap_log(tx_index=0))
-        header = dict(HEADER, transactions=[row["transactionHash"]])
-        with tempfile.TemporaryDirectory() as temp, patch("time.sleep"), \
-             patch.object(public, "rpc_batch", side_effect=[[header], [[row]]]) as rpc:
-            window = public.Window(7, 7, True)
-            window.directory = Path(temp)
-            with self.assertRaisesRegex(public.Unavailable, "transactions"):
-                window.block_receipts(HEADER)
-            window.offline = False
-            result = window.block_receipts(HEADER)
-            self.assertEqual(result, {row["transactionHash"]: row})
-            window.offline = True
-            self.assertEqual(window.block_receipts(HEADER), result)
-            self.assertEqual([call.args for call in rpc.call_args_list], [
-                ("eth_getBlockByHash", [[HASH, False]]), ("eth_getBlockReceipts", [["0x7"]]),
-            ])
+    def test_missing_block_receipts_do_not_trigger_unbounded_fallback(self):
+        header, _ = block_fixture([receipt(swap_log(tx_index=4))])
+        window = public.Window(7, 7, False)
+        with patch.object(window, "rpc_batch", side_effect=public.Unavailable("HTTP 429")) as rpc:
+            with self.assertRaisesRegex(public.Unavailable, "429"):
+                window.block_receipts(header)
+            rpc.assert_called_once_with("eth_getBlockReceipts", [["0x7"]])
 
 
 class FilterTest(unittest.TestCase):
@@ -342,7 +338,7 @@ class MarkoutTest(unittest.TestCase):
     def test_asof_excludes_the_unfinished_second(self):
         window = public.Window(7, 7, True)
         rows = [candle(99, "199", 300), candle(100, "206", 7), candle(101, "206", 0)]
-        with patch.object(window, "cached", return_value=rows):
+        with patch.object(window.evidence, "request_json", return_value=rows):
             prices, trades = window.prices("ETHUSDC", 100, 100, 2)
         self.assertEqual(prices, {100: 199 * public.PRICE_UNIT, 101: 206 * public.PRICE_UNIT,
                                   102: 206 * public.PRICE_UNIT})
@@ -351,9 +347,8 @@ class MarkoutTest(unittest.TestCase):
     def test_live_fetch_waits_for_the_last_requested_candle_to_close(self):
         window = public.Window(7, 7, False)
         rows = [candle(second, "200") for second in range(99, 110)]
-        with tempfile.TemporaryDirectory() as temp, patch("time.time", return_value=104), \
-             patch("time.sleep") as sleep, patch.object(public, "request_json", return_value=rows):
-            window.directory = Path(temp)
+        with patch("time.time", return_value=104), patch("time.sleep") as sleep, \
+             patch.object(window.evidence, "request_json", return_value=rows):
             prices, _ = window.prices("ETHUSDC", 100, 100, 10)
         sleep.assert_called_once_with(6)
         self.assertIn(110, prices)
@@ -361,19 +356,18 @@ class MarkoutTest(unittest.TestCase):
     def test_missing_page_preserves_earlier_prices_and_listing_evidence(self):
         window = public.Window(7, 7, True)
         pages = [[candle(99, "200"), candle(100, "201", 4)], public.Unavailable("missing page")]
-        with patch.object(window, "cached", side_effect=pages), redirect_stdout(io.StringIO()):
+        with patch.object(window.evidence, "request_json", side_effect=pages), redirect_stdout(io.StringIO()):
             prices, trades = window.prices("ETHUSDC", 100, 1100, 10)
         self.assertEqual((len(prices), trades), (2, 4))
         self.assertNotIn(1110, prices)
 
     def test_missing_first_page_preserves_later_prices_and_listing_evidence(self):
         window = public.Window(7, 7, True)
-        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()):
-            window.directory = Path(temp)
-            for low, high in ((1099, 2098), (2099, 3098), (3099, 3697)):
-                rows = [candle(second, "200", 4 if second < 1793 else 3)
-                        for second in range(low, high + 1)]
-                public.write_json(window.directory / f"ETHUSDC-{low}-{high}.json", rows)
+        pages = [public.Unavailable("HTTP 404")]
+        for low, high in ((1099, 2098), (2099, 3098), (3099, 3697)):
+            pages.append([candle(second, "200", 4 if second < 1793 else 3)
+                          for second in range(low, high + 1)])
+        with patch.object(window.evidence, "request_json", side_effect=pages), redirect_stdout(io.StringIO()):
             prices, trades = window.prices("ETHUSDC", 100, 3688, 10)
         self.assertEqual((len(prices), trades), (2599, 8464))
         self.assertEqual(set(prices), set(range(1100, 3699)))
@@ -384,7 +378,7 @@ class Lesson6ComparisonTest(unittest.TestCase):
         swap = fp.decode_swap(swap_log())
         window = public.Window(7, 7, True)
         for opened, expected in ((39, None), (40, fp.MICRO)):
-            with self.subTest(opened=opened), patch.object(window, "cached", return_value=[candle(opened, "199")]):
+            with self.subTest(opened=opened), patch.object(window.evidence, "request_json", return_value=[candle(opened, "199")]):
                 prices, _ = window.prices("ETHUSDC", 40, 100, 0)
                 self.assertEqual(fp.lesson6_pool_result(swap, prices, 100), expected)
 
@@ -412,150 +406,191 @@ class Lesson6ComparisonTest(unittest.TestCase):
 
 class InputsTest(unittest.TestCase):
     def test_default_window_requires_finalized_end_hash(self):
-        finalized = dict(HEADER, hash="0x" + "bb" * 32)
-        with tempfile.TemporaryDirectory() as temp, patch.object(public, "DATA", Path(temp)), \
-             patch("sys.argv", ["footprints.py", "--blocks", "1"]), \
-             patch.object(fp, "rpc_batch", return_value=[finalized]) as head, \
-             patch("urllib.request.urlopen", side_effect=AssertionError), redirect_stdout(io.StringIO()) as output:
-            directory = Path(temp) / "7-7"
-            public.write_json(directory / "eth_getBlockByNumber/7.json", HEADER)
-            public.write_json(directory / "swaps-7-7.json", [])
-            cache_pool_state(directory)
-            for symbol in ("ETHUSDC", "ETHUSDT"):
-                public.write_json(directory / f"{symbol}-99-109.json", [])
-
-            with self.assertRaisesRegex(ValueError, "end hash"):
-                fp.main()
-            head.assert_called_once_with("eth_getBlockByNumber", [["finalized", False]])
-            self.assertNotIn("End hash", output.getvalue())
-            self.assertFalse((directory / "candidates.json").exists())
-
-            head.return_value = [HEADER]
+        window = public.Window(7, 7, True)
+        wrong_hash = "0x" + "bb" * 32
+        with patch("sys.argv", ["footprints.py", "--blocks", "1"]), \
+             patch.object(fp, "latest_window", return_value=(window, wrong_hash)) as select_head, \
+             patch.object(window, "headers", return_value={7: HEADER}), \
+             patch.object(window, "check_finalized") as beacon, self.assertRaisesRegex(ValueError, "end hash"):
             fp.main()
-            self.assertIn(f"End hash {HASH}", output.getvalue())
-            self.assertEqual(json.loads((directory / "candidates.json").read_text()), [])
+        select_head.assert_called_once_with(1)
+        beacon.assert_not_called()
 
-    def test_legacy_header_cache_fetches_missing_parent_hash_once(self):
-        window = public.Window(7, 8, True)
-        legacy = dict(HEADER, number="0x8", hash="0x" + "88" * 32)
-        with tempfile.TemporaryDirectory() as temp:
-            window.directory = Path(temp)
-            header_dir = window.directory / "eth_getBlockByNumber"
-            public.write_json(header_dir / "7.json", HEADER)
-            public.write_json(header_dir / "8.json", legacy)
-            complete = dict(legacy, parentHash=HASH, transactions=[])
-            with patch.object(public, "rpc_batch", return_value=[complete]) as rpc, \
-                 patch("time.sleep"):
-                with self.assertRaisesRegex(public.Unavailable, "rerun online"):
-                    window.headers()
-                rpc.assert_not_called()
-                window.offline = False
-                headers = window.headers()
-                self.assertEqual(headers[8]["parentHash"], HASH)
-                window.offline = True
-                self.assertEqual(window.headers(), headers)
-                rpc.assert_called_once_with("eth_getBlockByNumber", [["0x8", False]])
+    def test_default_selection_fetches_a_fresh_head_and_keeps_each_reply(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(public, "DATA", Path(temp)), \
+             patch("evidence.open_request") as fetch:
+            parsed = []
+            for number in (7, 8):
+                header = dict(HEADER, number=hex(number), hash=f"0x{number:064x}")
+                fetch.return_value = http_reply({"id": 0, "result": header})
+                window, end_hash = public.latest_window(1)
+                self.assertEqual((window.first, window.last, end_hash), (number, number, header["hash"]))
+                parsed.append(json.loads(fetch.call_args.args[0].data))
+                fetch.side_effect = AssertionError("offline selection opened network")
+                offline = public.Window(number, number, True)
+                self.assertEqual(offline.selected_end_hash(), end_hash)
+                fetch.side_effect = None
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual([row["params"] for row in parsed], [["finalized", False]] * 2)
+
+    def test_replay_requires_recorded_requests_even_with_legacy_files(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(public, "DATA", Path(temp)), \
+             patch("evidence.open_request", side_effect=AssertionError):
+            window = public.Window(7, 7, True)
+            public.write_json(window.directory / "eth_getBlockByNumber/7.json", dict(HEADER, transactions=[]))
+            public.write_json(window.directory / "ETHUSDC-99-109.json", [])
+            public.write_json(window.directory / f"proposers/{HASH}.json", 123)
+            for read in (window.headers, lambda: window.prices("ETHUSDC", 100, 100, 10),
+                         lambda: window.proposers({7: HEADER}), lambda: window.check_finalized(HEADER)):
+                with self.subTest(read=read), self.assertRaises(MissingEvidence):
+                    read()
 
     def test_candidate_block_must_be_an_ancestor_of_the_end_block(self):
         window = public.Window(7, 9, True)
-        first_hash, other_parent, end_hash = ("0x" + byte * 32 for byte in ("77", "a8", "a9"))
-        log = swap_log(block=8)
-        end = dict(HEADER, number="0x9", hash=end_hash, parentHash=other_parent)
-        with tempfile.TemporaryDirectory() as temp:
-            window.directory = Path(temp)
-            header_dir = window.directory / "eth_getBlockByNumber"
-            public.write_json(header_dir / "7.json", dict(HEADER, hash=first_hash))
-            cache_block_receipts(window.directory, dict(HEADER, number="0x8", parentHash=first_hash),
-                                 [receipt(log)])
-            public.write_json(header_dir / "9.json", end)
-            public.write_json(window.directory / "swaps-7-9.json", [log])
-            with patch.object(fp, "pool_balances", return_value=dict.fromkeys(public.POOLS, 0)), \
-                 patch.object(window, "prices", return_value=({100: public.PRICE_UNIT}, 1)), \
-                 patch.object(window, "proposers", return_value={}), redirect_stdout(io.StringIO()) as output:
-                with self.assertRaisesRegex(ValueError, "parent"):
-                    fp.run(window)
-                self.assertFalse((window.directory / "candidates.json").exists())
-                public.write_json(header_dir / "9.json", dict(end, parentHash=HASH))
-                fp.run(window)
-                self.assertIn("Passing: 1", output.getvalue())
+        first = dict(HEADER, hash="0x" + "77" * 32, transactions=[])
+        middle = dict(HEADER, number="0x8", parentHash=first["hash"], transactions=[])
+        end = dict(HEADER, number="0x9", hash="0x" + "a9" * 32, parentHash="0xbad", transactions=[])
+        with patch.object(window, "rpc_batch", return_value=[first, middle, end]):
+            with self.assertRaisesRegex(ValueError, "parent"):
+                window.headers()
+            end["parentHash"] = middle["hash"]
+            self.assertEqual(window.headers(), {7: first, 8: middle, 9: end})
 
     def test_unavailable_pool_state_retries_same_canonical_hash(self):
+        window = public.Window(7, 7, False)
         words = (32, 1, 32, 1, 64, 32, 18)
         reply = {"id": 0, "result": "0x" + "".join(public.word(word) for word in words)}
-        with patch.object(public, "request_json", side_effect=[public.Unavailable("HTTP 403"), reply]) as request:
-            self.assertEqual(public.multicall_words([(public.WETH, "313ce567")], HASH), [18])
+        with patch.object(window.evidence, "request_json",
+                          side_effect=[public.Unavailable("HTTP 403"), reply]) as request:
+            self.assertEqual(public.multicall_words(window, [(public.WETH, "313ce567")], HASH), [18])
         primary, fallback = (call.args for call in request.call_args_list)
         self.assertEqual((primary[0], fallback[0]), (public.RPC, "https://eth.drpc.org"))
         self.assertEqual(primary[1], fallback[1])
         self.assertEqual(primary[1]["method"], "eth_call")
         self.assertEqual(primary[1]["params"][1], {"blockHash": HASH, "requireCanonical": True})
 
-    def test_http_429_backoff_honors_retry_after(self):
-        for header, wait in (("120", 120), ("Thu, 01 Jan 1970 00:02:00 GMT", 120),
-                             ("Thu, 01 Jan 1970 00:00:01 GMT", 2), ("invalid", 2)):
-            error = urllib.error.HTTPError(public.RPC, 429, "rate limit", {"Retry-After": header}, None)
-            with self.subTest(header=header), patch("time.time", return_value=0), patch("time.sleep") as sleep, \
-                 patch("urllib.request.urlopen", side_effect=[error, io.BytesIO(b"[42]")]):
-                self.assertEqual(public.request_json(public.KLINES), [42])
-                sleep.assert_called_once_with(wait)
+    def test_log_and_receipt_providers_selected_per_method_replay_offline(self):
+        header, receipts = block_fixture([receipt(swap_log(tx_index=0))])
+        second = dict(HEADER, number="0x8", hash="next", transactions=[])
+        calls = []
+
+        def provider(request):
+            body = json.loads(request.data)
+            calls.append((body["method"], request.full_url))
+            if request.full_url == public.RPC:
+                return http_reply({"id": body["id"], "error": {"message": "archive access denied"}})
+            if body["method"] == "eth_getLogs":
+                query = body["params"][0]
+                self.assertLessEqual(int(query["toBlock"], 16) - int(query["fromBlock"], 16), 99)
+                rows = [swap_log(tx_index=0)] if query["fromBlock"] == "0x7" else []
+            else:
+                rows = receipts if body["params"] == ["0x7"] else []
+            return http_reply({"id": body["id"], "result": rows})
+
+        with tempfile.TemporaryDirectory() as temp, patch.object(public, "DATA", Path(temp)), \
+             patch("evidence.open_request", side_effect=provider) as fetch, patch("time.sleep"):
+            for mode in ("fresh", "resume", "offline"):
+                with self.subTest(mode=mode):
+                    if mode != "fresh":
+                        fetch.side_effect = AssertionError("repeated a completed request")
+                    window = public.Window(7, 108, mode == "offline")
+                    self.assertEqual(window.logs(), [swap_log(tx_index=0)])
+                    self.assertEqual(list(window.block_receipts(header).values()), receipts)
+                    self.assertEqual(window.block_receipts(second), {})
+                    self.assertEqual(window.evidence.network_requests, 6 if mode == "fresh" else 0)
+        self.assertEqual(calls, [(method, host) for method in ("eth_getLogs", "eth_getBlockReceipts")
+                                 for host in (public.RPC, public.ARCHIVE_RPC, public.ARCHIVE_RPC)])
 
     def test_batch_rejects_extra_reply_with_duplicate_id(self):
         replies = [{"id": index, "result": value} for index, value in ((0, "A"), (1, "B"), (0, "C"))]
-        with patch.object(public, "request_json", return_value=replies), self.assertRaises(public.Unavailable):
-            public.rpc_batch("eth_getBlockByNumber", [["0x7", False], ["0x8", False]])
+        window = public.Window(7, 7, True)
+        with patch.object(window.evidence, "request_json", return_value=replies), self.assertRaises(public.Unavailable):
+            window.rpc_batch("eth_getBlockByNumber", [["0x7", False], ["0x8", False]])
 
     def test_batch_response_order_is_not_request_order(self):
         replies = [{"id": 1, "result": "second"}, {"id": 0, "result": "first"}]
-        with patch.object(public, "request_json", return_value=replies):
-            self.assertEqual(public.rpc_batch("eth_getBlockByNumber", [[], []]), ["first", "second"])
+        window = public.Window(7, 7, True)
+        with patch.object(window.evidence, "request_json", return_value=replies):
+            self.assertEqual(window.rpc_batch("eth_getBlockByNumber", [[], []]), ["first", "second"])
 
-    def test_beacon_proposer_requires_matching_execution_hash(self):
-        window = public.Window(7, 7, False)
-        response = {"execution_optimistic": False, "data": {"message": {
-            "slot": "5", "proposer_index": "123",
-            "body": {"execution_payload_header": {"block_hash": "other hash"}},
-        }}}
-        with tempfile.TemporaryDirectory() as temp, patch.object(public, "request_json", return_value=response):
-            window.directory = Path(temp)
-            public.write_json(window.directory / "beacon-clock.json", [40, 12])
-            with self.assertRaisesRegex(ValueError, "does not match"):
+    def test_beacon_finality_and_proposer_require_matching_execution_hash(self):
+        window = public.Window(7, 7, True)
+        with patch.object(window, "beacon_clock", return_value=(40, 12)):
+            response = beacon_reply(dict(HEADER, hash="bad hash"))
+            with patch.object(window.evidence, "request_json", return_value=response), \
+                 self.assertRaisesRegex(ValueError, "does not match"):
                 window.proposers({7: HEADER})
+            for fields in ({"finalized": False}, {"execution_optimistic": True}):
+                with self.subTest(fields=fields), patch.object(
+                    window.evidence, "request_json", return_value=beacon_reply() | fields
+                ), self.assertRaisesRegex(ValueError, "finalized|does not match"):
+                    window.check_finalized(HEADER)
 
-    def test_missing_beacon_record_preserves_later_cached_proposer(self):
+    def test_missing_beacon_record_preserves_later_proposer(self):
         window = public.Window(7, 8, True)
-        next_hash = "0x" + "22" * 32
-        headers = {7: HEADER, 8: dict(HEADER, number="0x8", hash=next_hash, timestamp="0x70")}
-        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()):
-            window.directory = Path(temp)
-            public.write_json(window.directory / "beacon-clock.json", [40, 12])
-            public.write_json(window.directory / f"proposers/{next_hash}.json", 77)
-            self.assertEqual(window.proposers(headers), {8: 77})
+        next_header = dict(HEADER, number="0x8", hash="0x" + "22" * 32, timestamp="0x70")
+        replies = [public.Unavailable("HTTP 404"), beacon_reply(next_header)]
+        with patch.object(window, "beacon_clock", return_value=(40, 12)), redirect_stdout(io.StringIO()), \
+             patch.object(window.evidence, "request_json", side_effect=replies):
+            self.assertEqual(window.proposers({7: HEADER, 8: next_header}), {8: 123})
 
-    def test_offline_report_has_all_volume_but_one_passing_transaction(self):
-        with tempfile.TemporaryDirectory() as temp, patch("urllib.request.urlopen", side_effect=AssertionError):
-            window = public.Window(7, 7, True)
-            window.directory = Path(temp)
-            buy = swap_log()
-            late = swap_log(tx_index=30, log_index=12)
-            sell = swap_log(V2, (0, fp.WEI, 200 * fp.MICRO, 0), tx_index=26, log_index=11)
-            public.write_json(window.directory / "swaps-7-7.json", [late, sell, buy])
-            cache_block_receipts(window.directory, HEADER, [receipt(buy, 0), receipt(sell, 3), receipt(late)])
-            cache_pool_state(window.directory)
-            for symbol in ("ETHUSDC", "ETHUSDT"):
+    def test_report_replays_raw_inputs_including_missing_receipt_and_state_fallback(self):
+        buy = swap_log()
+        late = swap_log(tx_index=30, log_index=12)
+        sell = swap_log(V2, (0, fp.WEI, 200 * fp.MICRO, 0), tx_index=26, log_index=11)
+        missing_receipt = receipt(sell, 3)
+        header, full = block_fixture([receipt(buy, 0), missing_receipt, receipt(late)])
+        partial = [row for row in full if row["transactionHash"] != sell["transactionHash"]]
+        methods = {
+            "eth_getBlockByNumber": header, "eth_call": pool_state_reply(),
+            "eth_getBlockReceipts": partial, "eth_getTransactionReceipt": missing_receipt,
+            "eth_getLogs": [late, sell, buy],
+        }
+
+        def provider(request):
+            if request.data is not None:
+                message = json.loads(request.data)
+                if message["method"] == "eth_call" and request.full_url == public.RPC:
+                    return http_reply({"id": message["id"], "error": {"message": "state unavailable"}})
+                if message["method"] == "eth_getTransactionReceipt":
+                    self.assertEqual(message["params"], [sell["transactionHash"]])
+                return http_reply({"id": message["id"], "result": methods[message["method"]]})
+            if request.full_url.startswith(public.KLINES):
+                query = parse_qs(urlsplit(request.full_url).query)
+                if query["startTime"] == ["39000"]:
+                    return http_reply([candle(98, "199")])
                 rows = [candle(second, "201") for second in range(99, 110)]
-                public.write_json(window.directory / f"{symbol}-99-109.json",
-                                  rows[1:] if symbol == "ETHUSDC" else rows)
-            public.write_json(window.directory / "ETHUSDC-39-98.json", [candle(98, "199")])
-            public.write_json(window.directory / "beacon-clock.json", [40, 12])
-            public.write_json(window.directory / f"proposers/{HASH}.json", 123)
-            output = io.StringIO()
-            with redirect_stdout(output):
-                fp.run(window)
-            self.assertIn("1/3 | 1.0000/3.0000 | 33.3%", output.getvalue())
-            self.assertIn("passing | 1 | 1 | 0 | 0", output.getvalue())
-            self.assertIn("V2 pool losses (lesson 6 clock) | 1 | 1 | 0 | 0", output.getvalue())
-            self.assertIn("V2 priced for lesson 6 comparison: 3/3", output.getvalue())
-            rows = json.loads((window.directory / "candidates.json").read_text())
+                return http_reply(rows[1:] if query["symbol"] == ["ETHUSDC"] else rows)
+            response = {
+                public.BEACON + "/beacon/genesis": {"data": {"genesis_time": "40"}},
+                public.BEACON + "/config/spec": {"data": {"SECONDS_PER_SLOT": "12"}},
+                public.BEACON + "/beacon/blinded_blocks/5": beacon_reply(),
+            }
+            return http_reply(response[request.full_url])
+
+        with tempfile.TemporaryDirectory() as temp, patch.object(public, "DATA", Path(temp)), \
+             patch("evidence.open_request", side_effect=provider) as fetch, patch("time.sleep"):
+            live = public.Window(7, 7, False)
+            with redirect_stdout(io.StringIO()) as report:
+                fp.run(live)
+            output = report.getvalue()
+            candidates = live.directory / "candidates.json"
+            published = candidates.read_bytes()
+            self.assertGreater(fetch.call_count, 0)
+            fetch.side_effect = AssertionError("offline replay opened network")
+            offline = public.Window(7, 7, True)
+            # A stale derived output must have no influence on a replay.
+            candidates.write_text("[]")
+            with redirect_stdout(io.StringIO()) as replay:
+                fp.run(offline)
+            self.assertEqual(offline.evidence.network_requests, 0)
+            self.assertEqual(candidates.read_bytes(), published)
+            self.assertEqual(replay.getvalue(), output)
+            self.assertIn("1/3 | 1.0000/3.0000 | 33.3%", output)
+            self.assertIn("passing | 1 | 1 | 0 | 0", output)
+            self.assertIn("V2 pool losses (lesson 6 clock) | 1 | 1 | 0 | 0", output)
+            self.assertIn("V2 priced for lesson 6 comparison: 3/3", output)
+            rows = json.loads(published)
             self.assertEqual(len(rows), 1)
             self.assertEqual((rows[0]["sender"], rows[0]["proposer_index"]), (SENDER, 123))
             self.assertEqual(rows[0]["priority_wei"], 299_997)

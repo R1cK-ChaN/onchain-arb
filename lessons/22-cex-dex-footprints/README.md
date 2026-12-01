@@ -16,20 +16,24 @@ python3 lessons/22-cex-dex-footprints/footprints.py
 python3 lessons/22-cex-dex-footprints/footprints.py --to-block 26527999 --blocks 300
 ```
 
-The first command selects the latest finalized block and checks its hash
-against the last header in the window, including on a cache hit. The second
-requests the published window by height. Both use public Ethereum, Beacon
-and Binance endpoints without an account. The script batches contract reads
-with Multicall3 (PF-22), paces receipt and header requests, and backs off
-on rate limits. It checks
-every parent link up to the end block (PF-82) and matches the swap logs and
-receipts to those headers. Older caches may need an online run to fill in
-parent hashes, transaction lists or receipts. If PublicNode cannot serve the
-pool state, the script retries the same Multicall3 request at the same
-canonical block hash through dRPC.
+The first command selects the latest finalized block. The second requests
+the published window and checks its last header against the hash below.
+Both check every parent link and match the last header to its finalized
+Beacon slot (PF-82, PF-83, PF-457). The script batches contract reads with
+Multicall3 (PF-22), paces block requests and backs off on rate limits.
+If PublicNode cannot serve a historical log, receipt or pool-state request,
+the script tries the same request through dRPC. All endpoints are free and
+work without an account.
 
-Inputs are cached under `data/FIRST-LAST/`, which Git ignores. Its
-`candidates.json` gives each transaction hash, sender, signed token amounts,
+Under the Git-ignored `data/FIRST-LAST/raw/`, each provider and request
+has its own directory. Its `attempt-*.body.gz` files preserve the exact HTTP
+response bodies, including error replies. Its `request.json` records the
+host, method, parameters or query, UTC request time, attempt number, HTTP
+status, any `Retry-After` value and the digest of each body. A connection
+failure before a reply has no HTTP status. Rerun with the same heights to
+resume. The older cache of decoded inputs cannot supply these recordings.
+
+The window's `candidates.json` gives each transaction hash, sender, signed token amounts,
 priority fee in wei, fee recipient, validator index and the five prices and
 marks. The offline command below regenerates this file from the saved inputs.
 
@@ -43,8 +47,9 @@ marks. The offline command below regenerates this file from the saved inputs.
    liquidity or the price impact of a particular order size. Pool
    addresses are in [PF-81](../../docs/protocol-facts.md#pf-81).
 2. **Find the first buy and first sale of WETH in each pool in each block.**
-   For each block with a swap in the range scan, check a receipt for every
-   hash in the block's transaction list. Fetch any missing receipt by hash.
+   Read the receipts of every block in the window, including those where the
+   range scan found nothing. Check one receipt for every hash in the header's
+   transaction list (PF-456). If the block reply omits a receipt, fetch it by hash.
    Match the pool, position, topics and data of every watched swap against
    the scan. A mismatch stops the report before ranking. Count each matched
    swap once and sum its absolute net WETH flow.
@@ -223,20 +228,28 @@ unknown. [Wu et al., sections 4 and 6](https://arxiv.org/html/2507.13023v3)
 ```bash
 python3 -m unittest discover -s lessons/22-cex-dex-footprints
 python3 lessons/22-cex-dex-footprints/footprints.py --to-block 26527999 --blocks 300 --offline
+python3 lessons/22-cex-dex-footprints/figures.py --offline
 ```
 
-The tests use hand-made blocks, receipts, token amounts and prices. The
-second command rebuilds the report and `candidates.json` from the saved
-inputs in `data/26527700-26527999/`. For the quote-volume denominators,
+The tests use hand-made HTTP responses, blocks, receipts and prices. The
+second command rechecks the raw replies and rebuilds the report and
+`candidates.json` without a network connection or a node. The third plots
+those candidates in `data/26527700-26527999/figures/`. For the quote-volume denominators,
 group the regenerated rows by `pool` and sum the absolute values of
 `taker_quote_micro` in each group. The `block` and `tx_index` fields locate
 the two example transactions.
 
-On blocks 26527700..26527999, the saved scan reported swaps in 167 blocks.
-All 48,866 transaction receipts in those blocks yielded the same 386 watched
-swap logs as the scan. The scan alone covered the other 133 blocks. All
-386 scan logs and all 6,127 logs in the 273 receipts originally used for
-selection had `removed` set to `false`. The replay returned the same 79
-candidate transactions.
+On 2026-12-01 UTC we reran blocks 26527700..26527999 online from an empty
+cache and saved all 394 HTTP replies and their request records. We matched
+all 82,163 receipts to the headers. The 48,866 receipts in the 167 blocks
+with scan hits contained the same 386 watched swaps. The 33,297 receipts
+in the other 133 blocks contained none. The scan and the receipts came from
+PublicNode. We did not verify the receipts against a second provider or
+reconstruct the receipt roots.
 
-Regenerate the figures with `python3 lessons/22-cex-dex-footprints/figures.py`.
+All 386 scan logs and all 6,127 logs in the 273 first-swap receipts had
+`removed` set to `false`. The run reproduced every published table and both
+SVG files. All fields of the 79 candidates matched the earlier file,
+including the unrounded amounts and prices. Replaying the raw replies with
+networking disabled produced
+byte-identical report output, `candidates.json` and figures.
