@@ -1,13 +1,18 @@
 """Exercise the report with pinned logs and a price for every requested second."""
 
 import io
+import json
 import sys
 import unittest
 from contextlib import redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 import markout
-from test_events import SWAP, SYNC, USDC, WETH, log
+from test_events import SWAP, SYNC, USDC, WETH, json_response, log
+from test_pricing import candle
 
 
 def run_report(logs):
@@ -17,7 +22,7 @@ def run_report(logs):
         topics = params[0]["topics"][0]
         return [row for row in logs if row["topics"][0] in topics]
 
-    def prices(first, last):
+    def prices(first, last, *, offline=False):
         return {second: 2_000 * USDC for second in range(first, last + 1)}
 
     output = io.StringIO()
@@ -33,6 +38,61 @@ def run_report(logs):
 
 
 class ReportTest(unittest.TestCase):
+    def test_offline_report_from_two_raw_log_pages_a_header_and_candles(self):
+        cache = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(markout, "DATA_DIR", cache))
+        self.enterContext(patch.dict(markout.os.environ,
+                                     RPC_URL="https://primary.invalid", CHECK_RPC_URL="https://check.invalid"))
+        trades = [
+            log(SYNC, 10, 100, 0, (2_001 * USDC, WETH)),
+            log(SWAP, 10, 100, 1, (2_001 * USDC, 0, 0, WETH)),
+        ]
+        for row in trades:
+            del row["blockTimestamp"]
+        block_hash = trades[0]["blockHash"]
+        raw_bodies = []
+
+        def serve(request, timeout=60):
+            if request.data is not None:
+                rpc = json.loads(request.data)
+                if rpc["method"] == "eth_getBlockByHash":
+                    self.assertEqual(rpc["params"], [block_hash, False])
+                    result = {"hash": block_hash, "number": "0xa", "timestamp": "0x64"}
+                else:
+                    self.assertEqual(rpc["method"], "eth_getLogs")
+                    self.assertEqual(rpc["params"], markout.log_params(10, 10))
+                    result = trades if request.host == "primary.invalid" else list(reversed(trades))
+                payload = {"jsonrpc": "2.0", "id": rpc["id"], "result": result}
+            else:
+                query = parse_qs(urlsplit(request.full_url).query)
+                self.assertEqual((query["startTime"], query["endTime"]), (["27000"], ["399999"]))
+                payload = [candle(second, 2_000) for second in range(27, 400)]
+            response = json_response(request.full_url, payload)
+            raw_bodies.append(response.fp.getvalue())
+            return response
+
+        argv = ["markout.py", "--blocks", "1", "--to-block", "10"]
+        with (patch("evidence.open_request", side_effect=serve), patch.object(sys, "argv", argv),
+              redirect_stdout(io.StringIO()) as online):
+            markout.main()
+        self.assertRegex(online.getvalue(), r"result with fees\s+1\.000000 USDC")
+        self.assertEqual(len(set(raw_bodies)), 4)
+        saved = [path.read_bytes() for path in cache.rglob("*") if path.is_file()]
+        for body in raw_bodies:
+            self.assertIn(body, saved)
+
+        with (patch("evidence.open_request", side_effect=AssertionError("unexpected network request")),
+              patch.object(sys, "argv", [*argv, "--offline"])):
+            with redirect_stdout(io.StringIO()) as offline:
+                markout.main()
+            self.assertEqual(online.getvalue(), offline.getvalue())
+            for record in sorted(cache.rglob("request.json")):
+                with self.subTest(missing=record.parent):
+                    saved_record = record.rename(record.with_suffix(".saved"))
+                    with self.assertRaisesRegex(RuntimeError, "no complete recorded reply"):
+                        markout.main()
+                    saved_record.rename(record)
+
     def test_distance_percentiles_reject_either_zero_reserve(self):
         trades = [
             log(SYNC, 11, 112, 0, (2_000 * USDC, WETH)),

@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
+from urllib.response import addinfourl
 
 import markout
 
@@ -33,6 +34,11 @@ def second_source(logs):
     rpc = Mock(url="https://check.invalid")
     rpc.call.return_value = logs
     return rpc
+
+
+def json_response(url, payload):
+    body = json.dumps(payload, indent=1).encode() + b"\n"
+    return addinfourl(io.BytesIO(body), {}, url, 200)
 
 
 def read_window(logs, end, checked=None):
@@ -65,6 +71,7 @@ class EventTest(unittest.TestCase):
         del other["blockTimestamp"]
         self.assertEqual(len(read_window([row], 10, [other])[0]), 1)
         for changes in ({"transactionHash": "0x" + "1" * 64},
+                        {"blockTimestamp": hex(112)},
                         {"data": log(SYNC, 10, 100, 0, (2_000 * USDC, WETH))["data"]}):
             with self.subTest(changes=changes), self.assertRaisesRegex(RuntimeError, "disagree"):
                 read_window([row], 10, [{**other, **changes}])
@@ -117,45 +124,40 @@ class EventTest(unittest.TestCase):
     def rpc_responses(self, results, cache):
         results = iter(results)
 
-        def reply(request, timeout):
+        def reply(request, timeout=60):
             request_id = json.loads(request.data)["id"]
-            return io.BytesIO(json.dumps({"jsonrpc": "2.0", "id": request_id,
-                                          "result": next(results)}).encode())
+            return json_response(request.full_url,
+                                 {"jsonrpc": "2.0", "id": request_id, "result": next(results)})
 
         self.enterContext(patch.object(markout, "DATA_DIR", cache))
         self.enterContext(patch.dict(markout.os.environ, CHECK_RPC_URL="https://check.invalid"))
-        return self.enterContext(patch.object(markout.urllib.request, "urlopen", side_effect=reply))
+        return self.enterContext(patch("evidence.open_request", side_effect=reply))
 
     def test_disagreeing_pages_are_refetched_then_replayed_offline(self):
         writes = [log(SYNC, 10, 100, 0, (2_100 * USDC, WETH)),
                   log(SYNC, 11, 112, 0, (2_000 * USDC, WETH))]
         cache = Path(self.enterContext(TemporaryDirectory()))
         endpoint = self.rpc_responses([writes[1:], writes, writes, writes], cache)
-        primary = markout.Rpc("https://primary.invalid")
+        url = "https://primary.invalid"
         with self.assertRaisesRegex(RuntimeError, "disagree"):
-            markout.fetch_events(primary, 10, 11, 2)
-        expected = markout.fetch_events(primary, 10, 11, 2)
+            markout.fetch_events(markout.Rpc(url), 10, 11, 2)
+        self.assertEqual(endpoint.call_count, 2)
+        with self.assertRaisesRegex(RuntimeError, "disagree"):
+            markout.fetch_events(markout.Rpc(url, offline=True), 10, 11, 2)
+        self.assertEqual(endpoint.call_count, 2)
+        expected = markout.fetch_events(markout.Rpc(url), 10, 11, 2)
         self.assertEqual([row["block"] for row in expected[0]], [10, 11])
-        self.assertEqual(markout.fetch_events(primary, 10, 11, 2), expected)
-        path = cache / markout.log_cache_name(primary.url, markout.log_params(10, 11))
-        reply = json.loads(path.read_text())
-        reply["result"] = writes[1:]
-        path.write_text(json.dumps(reply))
-        with self.assertRaisesRegex(RuntimeError, "disagree"):
-            markout.fetch_events(primary, 10, 11, 2)
+        self.assertEqual(markout.fetch_events(markout.Rpc(url, offline=True), 10, 11, 2), expected)
         self.assertEqual(endpoint.call_count, 4)
 
     def test_timestamp_fallback_rejects_another_header_at_the_same_height(self):
         row = self.fallback_log()
         other_header = {"hash": "0x" + "b" * 64, "timestamp": hex(112), "number": "0xa"}
-        cache = Path(self.enterContext(TemporaryDirectory()))
-        self.enterContext(patch.object(markout, "DATA_DIR", cache))
         rpc = Mock(url="https://primary.invalid")
         rpc.call.side_effect = [[row], other_header]
         with self.assertRaisesRegex(RuntimeError, "hash"):
             markout.fetch_events(rpc, 10, 10, 1, check_rpc=second_source([row]))
         self.assertEqual(rpc.call.call_args.args, ("eth_getBlockByHash", [row["blockHash"], False]))
-        self.assertFalse((cache / "block-0xa.json").exists())
 
     def test_timestamp_fallback_reuses_an_inline_timestamp_for_the_same_hash(self):
         row = self.fallback_log()
@@ -175,10 +177,9 @@ class EventTest(unittest.TestCase):
         endpoint = self.rpc_responses([[row], [row], None, header], cache)
         with self.subTest(run=1), self.assertRaisesRegex(RuntimeError, "no result"):
             markout.fetch_events(markout.Rpc("https://rpc.invalid"), 10, 10, 1)
-        self.assertFalse((cache / "block-0xa.json").exists())
-        for run in (2, 3):
-            with self.subTest(run=run):
-                syncs, _ = markout.fetch_events(markout.Rpc("https://rpc.invalid"), 10, 10, 1)
+        for offline in (False, True):
+            with self.subTest(offline=offline):
+                syncs, _ = markout.fetch_events(markout.Rpc("https://rpc.invalid", offline=offline), 10, 10, 1)
                 self.assertEqual(syncs[0]["timestamp"], 100)
         self.assertEqual(endpoint.call_count, 4)
 

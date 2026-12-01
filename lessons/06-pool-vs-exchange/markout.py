@@ -10,18 +10,14 @@ Protocol facts are cited by id from docs/protocol-facts.md.
 """
 
 import argparse
-import hashlib
-import json
 import os
 import time
-import urllib.error
-import urllib.request
-from email.utils import parsedate_to_datetime
 from fractions import Fraction
 from math import isqrt
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
+
+from evidence import http_json, retry_on_resume
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 DEFAULT_RPC_URL = "https://rpc.mevblocker.io/archive"
@@ -52,121 +48,33 @@ OFFSETS = [
 ]
 
 
-def save_reply(path, reply):
-    path.parent.mkdir(exist_ok=True)
-    with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as temporary:
-        json.dump(reply, temporary, separators=(",", ":"))
-    Path(temporary.name).replace(path)
-
-
-def cacheable(reply):
-    # Binance returns a list of candles. A successful RPC reply has a non-null result.
-    if isinstance(reply, dict):
-        return "error" not in reply and reply.get("result") is not None
-    return isinstance(reply, list)
-
-
-def retry_delay(header, attempt):
-    delay = 2**attempt
-    if header:
-        try:
-            seconds = int(header)
-        except ValueError:
-            try:
-                seconds = parsedate_to_datetime(header).timestamp() - time.time()
-            except (TypeError, ValueError, OverflowError):
-                return delay
-        return max(delay, seconds)
-    return delay
-
-
-def rpc_rate_limited(error):
-    if not isinstance(error, dict):
-        return False
-    message = str(error.get("message", "")).lower()
-    return error.get("code") == 429 or any(
-        hint in message for hint in ("too many requests", "rate limit", "http 429")
-    )
-
-
-def http_json(url, rpc_request=None, cache_name=None):
-    if cache_name:
-        path = DATA_DIR / cache_name
-        if path.exists():
-            reply = json.loads(path.read_text())
-            if cacheable(reply):
-                # The response ID belongs to the original read.
-                return reply
-    headers = {"User-Agent": "onchain-arb-lesson"}
-    body = None
-    if rpc_request is not None:
-        body = json.dumps(rpc_request).encode()
-        headers["Content-Type"] = "application/json"
-    request = urllib.request.Request(url, data=body, headers=headers)
-    # The public endpoints refuse some requests at random; a retry usually works.
-    for attempt in range(4):
-        try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                reply = json.load(response)
-        except urllib.error.HTTPError as error:
-            detail = error.read()[:300].decode(errors="replace")
-            if attempt == 3:
-                raise RuntimeError(f"HTTP {error.code} from {url[:60]}: {detail}") from None
-            time.sleep(retry_delay((error.headers or {}).get("Retry-After"), attempt))
-            continue
-        if rpc_request is not None:
-            reply_id = reply.get("id") if isinstance(reply, dict) else None
-            if type(reply_id) is not int or reply_id != rpc_request["id"]:
-                raise RuntimeError(
-                    f"{rpc_request['method']} expected response ID {rpc_request['id']}, got {reply_id!r}"
-                )
-            if "error" in reply:
-                error = reply["error"]
-                if attempt == 3 or not rpc_rate_limited(error):
-                    raise RuntimeError(f"{rpc_request['method']} failed: {error}")
-                time.sleep(2**attempt)
-                continue
-        if cache_name and cacheable(reply):
-            save_reply(path, reply)
-        return reply
-
-
-def log_cache_name(url, params):
-    key = json.dumps([url, "eth_getLogs", params], sort_keys=True, separators=(",", ":"))
-    return f"logs-{hashlib.sha256(key.encode()).hexdigest()}.json"
-
-
 class Rpc:
-    def __init__(self, url):
+    def __init__(self, url, *, offline=False):
         self.url = url
+        self.offline = offline
         self.next_id = 1
 
     def call(self, method, params):
         request = {"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params}
         self.next_id += 1
-        cache_name = log_cache_name(self.url, params) if method == "eth_getLogs" else None
-        reply = http_json(self.url, request, cache_name)
-        if reply.get("result") is None:
-            raise RuntimeError(f"{method} returned no result for {params}")
+        reply = http_json(self.url, request, data_dir=DATA_DIR, offline=self.offline,
+                          refresh=method == "eth_blockNumber")
         return reply["result"]
 
-    def discard_logs(self, params):
-        (DATA_DIR / log_cache_name(self.url, params)).unlink(missing_ok=True)
+    def retry_page(self, method, params):
+        if not self.offline:
+            retry_on_resume(self.url, {"method": method, "params": params}, data_dir=DATA_DIR)
 
 
 def header_timestamp(rpc, block, block_hash):
     """Only use a header for the exact block that produced the log."""
-    path = DATA_DIR / f"block-{hex(block)}.json"
-    if path.exists():
-        cached = json.loads(path.read_text()).get("result")
-        if cached and (cached.get("hash") or "").lower() == block_hash:
-            return int(cached["timestamp"], 16)
-    header = rpc.call("eth_getBlockByHash", [block_hash, False])
-    if not header or (header.get("hash") or "").lower() != block_hash:
-        raise RuntimeError(f"header hash does not match {block_hash} at block {block}")
-    timestamp = int(header["timestamp"], 16)
-    save_reply(path, {"result": header})
-    return timestamp
+    params = [block_hash, False]
+    header = rpc.call("eth_getBlockByHash", params)
+    if ((header.get("hash") or "").lower() != block_hash
+            or int(header["number"], 16) != block):
+        rpc.retry_page("eth_getBlockByHash", params)
+        raise RuntimeError(f"header does not match block {block} and hash {block_hash}")
+    return int(header["timestamp"], 16)
 
 
 def log_records(logs, low, high):
@@ -193,14 +101,23 @@ def checked_logs(rpc, check_rpc, low, high):
     params = log_params(low, high)
     logs = rpc.call("eth_getLogs", params)
     primary = log_records(logs, low, high)
+    timestamps = {(int(log["blockNumber"], 16), int(log["logIndex"], 16)):
+                  int(log["blockTimestamp"], 16) for log in logs if log.get("blockTimestamp") is not None}
     for start in range(low, high + 1, CHECK_PAGE_BLOCKS):
         end = min(start + CHECK_PAGE_BLOCKS - 1, high)
         check_params = log_params(start, end)
         checked = check_rpc.call("eth_getLogs", check_params)
         expected = [record for record in primary if start <= record[0] <= end]
-        if log_records(checked, start, end) != expected:
-            rpc.discard_logs(params)
-            check_rpc.discard_logs(check_params)
+        records = log_records(checked, start, end)
+        timestamps_match = True
+        for log in checked:
+            position = (int(log["blockNumber"], 16), int(log["logIndex"], 16))
+            if position in timestamps and log.get("blockTimestamp") is not None:
+                if timestamps[position] != int(log["blockTimestamp"], 16):
+                    timestamps_match = False
+        if records != expected or not timestamps_match:
+            rpc.retry_page("eth_getLogs", params)
+            check_rpc.retry_page("eth_getLogs", check_params)
             raise RuntimeError(f"providers disagree on logs at blocks {start}..{end}")
     return logs
 
@@ -208,7 +125,7 @@ def checked_logs(rpc, check_rpc, low, high):
 def fetch_events(rpc, first_block, last_block, chunk, *, check_rpc=None):
     """Return the in-window Sync snapshots and Swap flows, each in on-chain order."""
     if check_rpc is None:
-        check_rpc = Rpc(os.environ.get("CHECK_RPC_URL", DEFAULT_CHECK_RPC_URL))
+        check_rpc = Rpc(os.environ.get("CHECK_RPC_URL", DEFAULT_CHECK_RPC_URL), offline=rpc.offline)
     if urlsplit(rpc.url).hostname == urlsplit(check_rpc.url).hostname:
         raise ValueError("Choose different providers for RPC_URL and CHECK_RPC_URL")
     syncs, swaps = [], []
@@ -263,7 +180,7 @@ def fetch_events(rpc, first_block, last_block, chunk, *, check_rpc=None):
     return syncs, swaps
 
 
-def fetch_prices(first_second, last_second):
+def fetch_prices(first_second, last_second, *, offline=False):
     """Index each close by its first usable whole second (PF-19, PF-84)."""
     prices = {}
     if last_second > time.time():
@@ -276,7 +193,7 @@ def fetch_prices(first_second, last_second):
             f"{BINANCE_URL}?symbol={SYMBOL}&interval=1s&startTime={start_ms}"
             f"&endTime={end_ms}&limit=1000"
         )
-        rows = http_json(url, cache_name=f"{SYMBOL}-1s-{start_ms}-{end_ms}.json")
+        rows = http_json(url, data_dir=DATA_DIR, offline=offline)
         if not rows:
             break
         for row in rows:
@@ -359,9 +276,10 @@ def main():
     parser.add_argument(
         "--chunk", type=int, default=3000, help="blocks per eth_getLogs request (default: 3000)"
     )
+    parser.add_argument("--offline", action="store_true", help="read only recorded HTTP replies")
     args = parser.parse_args()
 
-    rpc = Rpc(os.environ.get("RPC_URL", DEFAULT_RPC_URL))
+    rpc = Rpc(os.environ.get("RPC_URL", DEFAULT_RPC_URL), offline=args.offline)
     last_block = args.to_block
     if last_block is None:
         # Leave room for the 5-minute price after the last swap to exist.
@@ -376,7 +294,7 @@ def main():
 
     first_second = min(events[0]["timestamp"], swaps[0]["timestamp"] + OFFSETS[0][0]) - 60
     last_second = max(events[-1]["timestamp"], swaps[-1]["timestamp"] + OFFSETS[-1][0])
-    prices = fetch_prices(first_second, last_second)
+    prices = fetch_prices(first_second, last_second, offline=args.offline)
     deviations = sorted(distance_bps(e, price_at(prices, e["timestamp"])) for e in events)
 
     hours = (events[-1]["timestamp"] - events[0]["timestamp"]) / 3600

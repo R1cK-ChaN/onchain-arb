@@ -14,11 +14,13 @@ python3 lessons/06-pool-vs-exchange/markout.py --blocks 9000 --to-block 26527999
 
 首次读取这 9,000 个区块时，脚本从 MEV Blocker 的归档节点分三页读取日志，每页 3,000 块，再与 dRPC 返回的 90 页日志核对，每页 100 块。可用 `RPC_URL` 和 `CHECK_RPC_URL` 指定另外两家独立的公共 RPC。脚本还会分页下载 Binance 的 ETHUSDC 一秒 K 线。读取这三个来源时，遇到 HTTP 429 都会等待后重试。
 
-响应保存在本课的 `data/` 目录中，Git 会忽略该目录。每页日志按 RPC 地址和完整的查询条件缓存。脚本会跳过只标有区块范围的旧缓存。两家 RPC 的日志和 K 线都缓存后，离线运行同一条命令即可重算。若不带参数，脚本取连续 9,000 个区块，结束区块比最新区块早 30 块，以便取到兑换之后的价格。
+脚本把每次收到的 HTTP 响应正文按原始字节存入本课的 `data/`，Git 会忽略这个目录。每个来源的每项请求各有一个目录。`request.json` 记录 URL、RPC 方法和参数或 K 线查询条件，以及每次尝试的 UTC 时间、HTTP 状态码和 `Retry-After`。每份 `attempt-*.body` 正文的 SHA-256 也记在其中。用相同区块参数重新运行时，脚本会复用已取齐的页面，并保留失败请求收到的响应。加上 `--offline` 后，每次读取都只用本地记录。
+
+若不带参数，脚本取连续 9,000 个区块，结束区块比最新区块早 30 块，以便取到兑换之后的价格。
 
 ## 运行过程
 
-1. 向两家 RPC 读取同一区块范围内池子的 `Swap` 和 `Sync` 日志（PF-5、PF-125、PF-149）。按区块号和日志索引排序后，两份记录中每条日志的位置、区块哈希、交易哈希、事件主题和数据都须一致。每条 `Swap` 给出池子净收付的代币数量，窗口中的第一笔兑换也能计入。每条 `Sync` 给出更新后的储备，包括没有兑换的更新。如果任一代币的储备为零，就没有可比较的池价，脚本会停止。脚本拒绝区块内重复的日志索引，并检查每条 `Swap` 的上一条日志是否为同一交易的 `Sync`（PF-150）。如果日志缺少时间戳，脚本会先核对区块哈希，再采用区块头的时间戳。
+1. 向两家 RPC 读取同一区块范围内池子的 `Swap` 和 `Sync` 日志（PF-5、PF-125、PF-149）。按区块号和日志索引排序后，两份记录中每条日志的位置、区块哈希、交易哈希、事件主题和数据都须一致。如果两家都给出了时间戳，也会逐条核对。每条 `Swap` 给出池子净收付的代币数量，窗口中的第一笔兑换也能计入。每条 `Sync` 给出更新后的储备，包括没有兑换的更新。如果任一代币的储备为零，就没有可比较的池价，脚本会停止。脚本拒绝区块内重复的日志索引，并检查每条 `Swap` 的上一条日志是否为同一交易的 `Sync`（PF-150）。如果日志缺少时间戳，脚本会先核对区块哈希，再采用区块头的时间戳。
 2. 对每个区块时间戳，取截至该时刻已经收盘的最近一根 Binance 一秒 K 线（PF-19、PF-84）。例如，在 12:00:00 UTC 估值时，可以使用 11:59:59.999 UTC 的收盘价。如果缺少对应的 K 线，只取距估值时刻不超过 60 秒的收盘价。11:58:59.999 UTC 距估值时刻已有 60.001 秒，不可使用。遇到重复的 K 线，或开收盘时刻不符合一秒区间，脚本会报错并停止。
 3. 每笔兑换以微 USDC 估值。池子净收到的 USDC，加上净收到的 WETH 乘以参考价，向下取整到微 USDC。结果按正、负、零分成三组。成交额按每笔 USDC 净收付数量的绝对值加总。
 4. 将取价时间相对区块时间戳前移或后移，在另外四个时点为同一批兑换估值。将每笔兑换相对区块时点的估值变化平方后相加，再取整数平方根，就得到各时点的参考值。这个计算没有计入各笔兑换之间的相关性，例如同一区块内的兑换使用相同的价格变动。因此，这项参考值不能用作统计显著性的阈值。
@@ -70,12 +72,12 @@ python3 lessons/06-pool-vs-exchange/markout.py --blocks 9000 --to-block 26527999
 
 ## 离线检查
 
-区块 26519000..26527999 的原始日志缓存没有记录来源地址。其中的 851 条 `Sync` 和 835 条 `Swap` 与 MEV Blocker 和 dRPC 的记录逐条吻合，区块时间戳也一致。851 次快照中，两种代币的储备都大于零。如果所有来源都漏掉同一条日志，这项核对就无法发现它。
+2026-12-01（UTC），我们从空的 `data/` 目录开始，向 MEV Blocker 和 dRPC 重新读取区块 26519000..26527999。两家返回的 851 条 `Sync` 和 835 条 `Swap` 日志逐条相符，时间戳也一致，无需另查区块头。851 次快照中，两种代币的储备都大于零。Binance 分 109 页返回了连续 108,577 秒的 K 线。共 202 次请求，均在首次尝试时收到 HTTP 200，响应正文和请求记录均已保存。三张表、手续费、时间、两个短窗口的数值及 SVG 都与发布版一致。用这些响应离线重算，报告与在线输出逐字节相同。如果两家 RPC 都漏了同一条日志，这项核对就无法发现它。
 
-取得“运行方法”一节的缓存后，在仓库根目录运行以下命令，即可离线复算完整报告。
+取得“运行方法”一节的原始响应后，在仓库根目录运行以下命令，即可离线复算完整报告。如果缺少响应，脚本会停止。
 
 ```bash
-python3 lessons/06-pool-vs-exchange/markout.py --blocks 9000 --to-block 26527999
+python3 lessons/06-pool-vs-exchange/markout.py --blocks 9000 --to-block 26527999 --offline
 ```
 
 下面的命令用同一批缓存列出首末快照的 UTC 时间，核对 K 线的收盘时刻，计算全部手续费只取整一次的结果，并按表中的取价时点顺序输出两个较短区间的总差额。
@@ -83,14 +85,16 @@ python3 lessons/06-pool-vs-exchange/markout.py --blocks 9000 --to-block 26527999
 ```bash
 (cd lessons/06-pool-vs-exchange && python3 - <<'PYTHON'
 from datetime import datetime, timezone
+import os
 import markout as m
 
-syncs, swaps = m.fetch_events(m.Rpc(m.DEFAULT_RPC_URL), 26519000, 26527999, 3000)
+rpc = m.Rpc(os.environ.get("RPC_URL", m.DEFAULT_RPC_URL), offline=True)
+syncs, swaps = m.fetch_events(rpc, 26519000, 26527999, 3000)
 start, end = (datetime.fromtimestamp(s["timestamp"], timezone.utc) for s in (syncs[0], syncs[-1]))
 print("First and last Sync (UTC)", start, end, "elapsed", end - start)
 first_price = min(syncs[0]["timestamp"], swaps[0]["timestamp"] - 12) - 60
 last_price = max(syncs[-1]["timestamp"], swaps[-1]["timestamp"] + 300)
-prices = m.fetch_prices(first_price, last_price)
+prices = m.fetch_prices(first_price, last_price, offline=True)
 assert all(s["timestamp"] in prices for s in syncs)
 assert all(s["timestamp"] + offset in prices for s in swaps for offset, _ in m.OFFSETS)
 

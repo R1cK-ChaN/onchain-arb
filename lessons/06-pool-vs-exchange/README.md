@@ -21,10 +21,14 @@ MEV Blocker's archive and checks them against 90 pages of 100 blocks from dRPC.
 The script also downloads Binance's one-second ETHUSDC candles in pages.
 All three reads back off on HTTP 429.
 
-Replies stay in the lesson's ignored `data/` directory. Each log page is keyed
-by the RPC URL and the full request filter. The script skips old range-only
-pages. Once both sets of logs and the candles are cached, the same command
-replays the window without network access.
+The script saves each HTTP response body as received under the lesson's
+ignored `data/` directory. Each provider and request has its own directory.
+Its `request.json` records the URL, RPC method and parameters or candle
+query, and each attempt's UTC time, HTTP status and `Retry-After`.
+Each `attempt-*.body` has a SHA-256 in that record. Rerun the pinned
+command to resume. It reuses completed pages and keeps replies from failed
+attempts. Use `--offline` to require the recorded evidence for every read.
+
 Without arguments, the script selects 9,000 blocks ending 30 blocks behind
 the latest block so that the later prices have time to arrive.
 
@@ -33,7 +37,8 @@ the latest block so that the later prices have time to arrive.
 1. Reads the pair's `Swap` and `Sync` logs from both providers across the same
    blocks (PF-5, PF-125, PF-149). After sorting by block and log index, the
    two streams must match in every log's position, block and transaction
-   hashes, topics and data. Each `Swap` gives the pool's signed token flows,
+   hashes, topics and data. Timestamps must agree when both logs supply them.
+   Each `Swap` gives the pool's signed token flows,
    including the first swap in the window. Each `Sync` gives the reserves
    after an update, including updates without a swap. If either reserve is
    zero, the pool has no comparable price and the report stops. The script
@@ -135,15 +140,21 @@ not revalued those blocks with the repaired method. [Repair history](../../docs/
 
 ## Offline checks
 
-For blocks 26519000..26527999, the original log pages contain no source URL.
-All 851 `Sync` and 835 `Swap` logs in those pages matched MEV Blocker and dRPC,
-including their block timestamps. Both reserves were positive in all 851
-snapshots. A log missing from every source would escape this comparison.
+On 2026-12-01 UTC, we started with an empty `data/` and read blocks
+26519000..26527999 from MEV Blocker and dRPC. Both returned the same 851
+`Sync` and 835 `Swap` logs, including timestamps. No header lookup was
+needed. Both reserves were positive in all 851 snapshots. Binance returned
+108,577 consecutive one-second candles in 109 pages. All 202 requests returned HTTP 200 on the first attempt. We saved
+every body and request record. The tables, fees, times, both shorter
+windows and the SVG reproduced the published values. Replaying the saved
+responses offline produced the same report byte for byte. A log omitted
+by both providers would escape this check.
 
-With the cache from **Run it**, replay the full report from the repository root.
+From the repository root, replay the full report with the evidence from
+**Run it**. A missing response stops the replay.
 
 ```bash
-python3 lessons/06-pool-vs-exchange/markout.py --blocks 9000 --to-block 26527999
+python3 lessons/06-pool-vs-exchange/markout.py --blocks 9000 --to-block 26527999 --offline
 ```
 
 This check uses the same cached pages to show the snapshot times in UTC,
@@ -153,14 +164,16 @@ shorter windows in the table's price-time order.
 ```bash
 (cd lessons/06-pool-vs-exchange && python3 - <<'PYTHON'
 from datetime import datetime, timezone
+import os
 import markout as m
 
-syncs, swaps = m.fetch_events(m.Rpc(m.DEFAULT_RPC_URL), 26519000, 26527999, 3000)
+rpc = m.Rpc(os.environ.get("RPC_URL", m.DEFAULT_RPC_URL), offline=True)
+syncs, swaps = m.fetch_events(rpc, 26519000, 26527999, 3000)
 start, end = (datetime.fromtimestamp(s["timestamp"], timezone.utc) for s in (syncs[0], syncs[-1]))
 print("First and last Sync (UTC)", start, end, "elapsed", end - start)
 first_price = min(syncs[0]["timestamp"], swaps[0]["timestamp"] - 12) - 60
 last_price = max(syncs[-1]["timestamp"], swaps[-1]["timestamp"] + 300)
-prices = m.fetch_prices(first_price, last_price)
+prices = m.fetch_prices(first_price, last_price, offline=True)
 assert all(s["timestamp"] in prices for s in syncs)
 assert all(s["timestamp"] + offset in prices for s in swaps for offset, _ in m.OFFSETS)
 

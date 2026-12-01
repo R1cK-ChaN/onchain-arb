@@ -2,10 +2,13 @@
 
 import unittest
 from fractions import Fraction
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 import markout
+from test_events import json_response
 
 
 def candle(open_second, price):
@@ -22,6 +25,18 @@ class PricingTest(unittest.TestCase):
             with self.subTest(rows=rows), patch.object(markout, "http_json", return_value=rows):
                 with self.assertRaisesRegex(ValueError, "candle"):
                     markout.fetch_prices(100, 100)
+
+    def test_offline_rejects_a_recorded_candle_with_a_bad_close(self):
+        cache = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(markout, "DATA_DIR", cache))
+        row = candle(99, 123)
+        row[6] -= 1
+        with (patch("evidence.open_request", side_effect=lambda request, **_: json_response(request.full_url, [row])),
+              self.assertRaisesRegex(ValueError, "candle")):
+            markout.fetch_prices(100, 100)
+        with (patch("evidence.open_request", side_effect=AssertionError("unexpected network request")),
+              self.assertRaisesRegex(ValueError, "candle")):
+            markout.fetch_prices(100, 100, offline=True)
 
     def test_lookback_uses_the_age_of_the_candle_close(self):
         with patch.object(markout, "http_json", return_value=[candle(39, 123)]):
@@ -43,7 +58,7 @@ class PricingTest(unittest.TestCase):
         rows = [candle(second, second + 1) for second in range(1, 1003)]
         starts = []
 
-        def page(url, cache_name):
+        def page(url, **kwargs):
             query = parse_qs(urlsplit(url).query)
             start = int(query["startTime"][0])
             end = int(query["endTime"][0])
