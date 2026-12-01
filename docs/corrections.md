@@ -111,7 +111,10 @@ The tables and figure for blocks 26518762..26527761 omit the raw replies and ret
 A replay now compares both providers’ ordered `Sync` logs and keeps their caches separate. It stops on a zero reserve and leaves the opening log and reserves unknown when a profitable gap is already open at the start. For each opening and closing, it checks the receipt’s transaction hash against the `Sync` log before using the sender or fee.
 
 In blocks 26518762..26527761 all six excursions had an opening log. The recorded block ends rule out a zero reserve there, but a later write in the same block could have overwritten one. The published run used one log provider. “Its totals cannot show whether it missed an intermediate write.” The README now attributes sender and fee details to the returned receipts. The saved tables and figure “do not show whether each receipt named the requested transaction”.
+
+A rerun on 2026-12-01 read all 9,000 blocks of 26518762..26527761 again. PublicNode returned HTTP 403 for the first log page, so MEV Blocker's free archive endpoint served the logs, headers and receipts, and dRPC read the logs independently in 90 pages. Both returned the same 1,023 ordered `Sync` events, and both pools had positive reserves at entry and after every recorded write. All 12 opening and closing receipts named the requested transaction, and their block hashes and the fee headers matched the logs. The rerun reproduced every published number for this window. The raw replies and the history of each request are saved and replay offline. The original run's retry history cannot be recovered, and a write missing from both providers would still escape the comparison.
 [Repair 3aaa6c1](https://github.com/R1cK-ChaN/onchain-arb/commit/3aaa6c1e8667521a27d032a0d9e866f23ebac2f8)
+[Rerun da8426b](https://github.com/R1cK-ChaN/onchain-arb/commit/da8426b06d83c6c09c6855f991957bb6f60db018)
 
 ## [Lesson 03 · An atomic round trip](../lessons/03-atomic-arb/README.md)
 
@@ -1040,7 +1043,10 @@ The results for blocks 26,527,839–26,527,888 contain no headers showing whethe
 For the last receipt with logs in each block, the scanner now compares every log in order between the bulk read and the read by transaction hash (PF-179). This catches a changed swap amount, a different `removed` flag or an earlier non-swap log that differs even when the final log index agrees. Both reads use the same provider.
 
 The table for blocks 26,527,839–26,527,888 records each match’s position and gain. “Without the original receipt pairs, we cannot tell whether their logs disagreed during that scan.”
+
+A rerun on 2026-12-01 read blocks 26,527,839–26,527,888 again from an empty cache. It saved every block's header, transaction list and receipts, the receipts read by transaction hash, the pool-token replies and a record of each HTTP attempt. The pair check ran in all 50 blocks, and all 426 receipt pairs had identical logs. All 239 requests returned HTTP 200 on the first attempt, none with `Retry-After`. The rerun reproduced the published counts, both tables, all 10 transaction rows and both worked examples, and the saved replies replay offline. Both receipt reads still come from one provider, and the two older windows were not rescanned.
 [Repair 6ef3d8e](https://github.com/R1cK-ChaN/onchain-arb/commit/6ef3d8e0d105b69ae91f8c0137c93f8d9822c7b0)
+[Rerun 8414685](https://github.com/R1cK-ChaN/onchain-arb/commit/8414685dcb88a0c1b84c0685b4e6f4ba35adbc9a)
 
 ## [Lesson 22 · CEX-DEX arbitrage footprints](../lessons/22-cex-dex-footprints/README.md)
 
