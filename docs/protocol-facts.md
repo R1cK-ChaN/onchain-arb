@@ -1687,6 +1687,22 @@ to size a hypothetical limit order in lesson 32.
   [Market Details, Trading Constraints](https://docs.polymarket.com/market-data/market-details.md#trading-constraints).
 - **Checked:** 2026-11-30
 
+### PF-492
+
+Gamma's public `GET /public-search` can return events with their markets,
+including closed markets with `keep_closed_markets=1`. A name can match
+several questions. The Gamma market ID selects a single question with
+`GET /markets/{id}`. CLOB accepts the condition ID at
+`GET /markets/{condition_id}`. For Gamma markets 7454116 and 2243499 on
+2026-12-01 UTC, the CLOB condition, outcome labels and ordered token IDs
+agreed with Gamma and the version-specific IDs in PF-14.
+
+- **Source:** [Gamma search](https://docs.polymarket.com/api-reference/search/search-markets-events-and-profiles.md),
+  [Gamma market lookup](https://docs.polymarket.com/api-reference/markets/get-market-by-id.md),
+  [Gamma tennis market](https://gamma-api.polymarket.com/markets/7454116)
+  and [its CLOB record](https://clob.polymarket.com/markets/0x0f296a38e6d345a696ea35f796dc10464c64267c4ea4584481dceba1cc42e772).
+- **Checked:** 2026-12-01
+
 ## Kalshi
 
 ### PF-97
