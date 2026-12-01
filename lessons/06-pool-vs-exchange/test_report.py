@@ -22,6 +22,7 @@ def run_report(logs):
 
     output = io.StringIO()
     with (
+        patch.dict(markout.os.environ, RPC_URL="https://primary.invalid", CHECK_RPC_URL="https://check.invalid"),
         patch.object(markout.Rpc, "call", side_effect=reply),
         patch.object(markout, "fetch_prices", side_effect=prices),
         patch.object(sys, "argv", ["markout.py", "--blocks", "3", "--to-block", "12"]),
@@ -32,6 +33,17 @@ def run_report(logs):
 
 
 class ReportTest(unittest.TestCase):
+    def test_distance_percentiles_reject_either_zero_reserve(self):
+        trades = [
+            log(SYNC, 11, 112, 0, (2_000 * USDC, WETH)),
+            log(SYNC, 12, 124, 0, (2_003 * USDC, 999 * 10**15)),
+            log(SWAP, 12, 124, 1, (3 * USDC, 0, 0, 10**15)),
+        ]
+        self.assertRegex(run_report(trades), r"90% 25\.0 bps\s+99% 25\.0 bps")
+        for reserves in ((0, WETH), (2_100 * USDC, 0)):
+            with self.subTest(reserves=reserves), self.assertRaisesRegex(ValueError, "zero reserve"):
+                run_report([log(SYNC, 10, 100, 0, reserves), *trades])
+
     def test_fees_value_both_inputs_then_round_each_swap(self):
         # At 2,000 USDC/WETH each input is worth 250 micro-USDC.
         # Each fee is 1.5 micro-USDC, so the two swaps contribute 1 + 1.

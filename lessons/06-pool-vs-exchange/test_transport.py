@@ -45,6 +45,35 @@ class TransportTest(unittest.TestCase):
             self.rpc.call("eth_getBlockByNumber", ["0x1ad", False])
         self.sleep.assert_not_called()
 
+    def test_log_cache_separates_sources_and_filters(self):
+        query = {"fromBlock": "0xa", "toBlock": "0xb", "address": markout.POOL,
+                 "topics": [[markout.SYNC_TOPIC, markout.SWAP_TOPIC]]}
+        for url, changes in [
+            ("https://other.invalid", {}),
+            (self.rpc.url, {"address": "0x" + "1" * 40}),
+            (self.rpc.url, {"topics": [[markout.SYNC_TOPIC]]}),
+        ]:
+            with self.subTest(url=url, changes=changes), TemporaryDirectory() as directory:
+                first, second = markout.Rpc(self.rpc.url), markout.Rpc(url)
+                original, changed = [{"logIndex": "0x1"}], [{"logIndex": "0x2"}]
+                other_query = {**query, **changes}
+                self.endpoint.side_effect = [response(1, result=original), response(1, result=changed)]
+                with patch.object(markout, "DATA_DIR", Path(directory)):
+                    self.assertEqual(first.call("eth_getLogs", [query]), original)
+                    self.assertEqual(second.call("eth_getLogs", [other_query]), changed)
+                    self.assertEqual(first.call("eth_getLogs", [dict(reversed(query.items()))]), original)
+                    self.assertEqual(second.call("eth_getLogs", [other_query]), changed)
+
+    def test_log_cache_ignores_legacy_range_only_pages(self):
+        cache = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(markout, "DATA_DIR", cache))
+        legacy = cache / "usdc-weth-sync-swap-0xa-0xb.json"
+        legacy.write_text(json.dumps({"result": [{"logIndex": "0x1"}]}))
+        self.endpoint.return_value = response(1, result=[{"logIndex": "0x2"}])
+        self.assertEqual(self.rpc.call("eth_getLogs", [{"fromBlock": "0xa", "toBlock": "0xb"}]),
+                         [{"logIndex": "0x2"}])
+        self.endpoint.assert_called_once()
+
     def test_only_matched_log_replies_are_saved_for_replay(self):
         cache = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(markout, "DATA_DIR", cache))

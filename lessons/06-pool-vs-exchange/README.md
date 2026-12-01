@@ -15,20 +15,28 @@ Run this command from the repository root.
 python3 lessons/06-pool-vs-exchange/markout.py --blocks 9000 --to-block 26527999
 ```
 
-The first run reads the pool's logs from PublicNode's free Ethereum RPC in
-three `eth_getLogs` requests of 3,000 blocks each. It downloads Binance's
-one-second ETHUSDC candles in pages. Both reads back off on HTTP 429.
-The replies stay in the lesson's ignored `data/` directory. Once the cache
-is complete, the same command replays the window without network access.
+For these 9,000 blocks, the first run reads three 3,000-block log pages from
+MEV Blocker's archive and checks them against 90 pages of 100 blocks from dRPC.
+`RPC_URL` and `CHECK_RPC_URL` can select two other independent public providers.
+The script also downloads Binance's one-second ETHUSDC candles in pages.
+All three reads back off on HTTP 429.
+
+Replies stay in the lesson's ignored `data/` directory. Each log page is keyed
+by the RPC URL and the full request filter. The script skips old range-only
+pages. Once both sets of logs and the candles are cached, the same command
+replays the window without network access.
 Without arguments, the script selects 9,000 blocks ending 30 blocks behind
 the latest block so that the later prices have time to arrive.
 
 ## What it does
 
-1. Reads the pair's `Swap` and `Sync` logs across the same block range
-   (PF-5, PF-125, PF-149). Each `Swap` gives the pool's signed token
-   flows, including the first swap in the window. Each `Sync` gives one
-   post-update reserve price, including updates without a swap. The script
+1. Reads the pair's `Swap` and `Sync` logs from both providers across the same
+   blocks (PF-5, PF-125, PF-149). After sorting by block and log index, the
+   two streams must match in every log's position, block and transaction
+   hashes, topics and data. Each `Swap` gives the pool's signed token flows,
+   including the first swap in the window. Each `Sync` gives the reserves
+   after an update, including updates without a swap. If either reserve is
+   zero, the pool has no comparable price and the report stops. The script
    rejects repeated log indices within a block. It checks that the log just
    before each `Swap` is a `Sync` from the same transaction (PF-150). If a log
    omits its timestamp, the script checks the block hash before using a
@@ -126,6 +134,11 @@ not revalued those blocks with the repaired method. [Repair history](../../docs/
   to passive liquidity providers is unknown.
 
 ## Offline checks
+
+For blocks 26519000..26527999, the original log pages contain no source URL.
+All 851 `Sync` and 835 `Swap` logs in those pages matched MEV Blocker and dRPC,
+including their block timestamps. Both reserves were positive in all 851
+snapshots. A log missing from every source would escape this comparison.
 
 With the cache from **Run it**, replay the full report from the repository root.
 

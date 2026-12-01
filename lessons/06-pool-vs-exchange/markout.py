@@ -10,6 +10,7 @@ Protocol facts are cited by id from docs/protocol-facts.md.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import time
@@ -20,9 +21,12 @@ from fractions import Fraction
 from math import isqrt
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from urllib.parse import urlsplit
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
-DEFAULT_RPC_URL = "https://ethereum-rpc.publicnode.com"
+DEFAULT_RPC_URL = "https://rpc.mevblocker.io/archive"
+DEFAULT_CHECK_RPC_URL = "https://eth.drpc.org"
+CHECK_PAGE_BLOCKS = 100
 BINANCE_URL = "https://data-api.binance.vision/api/v3/klines"  # PF-19
 SYMBOL = "ETHUSDC"
 
@@ -91,7 +95,7 @@ def http_json(url, rpc_request=None, cache_name=None):
         if path.exists():
             reply = json.loads(path.read_text())
             if cacheable(reply):
-                # A cached log page is keyed by block range. Its ID belongs to the original read.
+                # The response ID belongs to the original read.
                 return reply
     headers = {"User-Agent": "onchain-arb-lesson"}
     body = None
@@ -127,6 +131,11 @@ def http_json(url, rpc_request=None, cache_name=None):
         return reply
 
 
+def log_cache_name(url, params):
+    key = json.dumps([url, "eth_getLogs", params], sort_keys=True, separators=(",", ":"))
+    return f"logs-{hashlib.sha256(key.encode()).hexdigest()}.json"
+
+
 class Rpc:
     def __init__(self, url):
         self.url = url
@@ -135,14 +144,14 @@ class Rpc:
     def call(self, method, params):
         request = {"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params}
         self.next_id += 1
-        cache_name = None
-        if method == "eth_getLogs":
-            query = params[0]
-            cache_name = f"usdc-weth-sync-swap-{query['fromBlock']}-{query['toBlock']}.json"
+        cache_name = log_cache_name(self.url, params) if method == "eth_getLogs" else None
         reply = http_json(self.url, request, cache_name)
         if reply.get("result") is None:
             raise RuntimeError(f"{method} returned no result for {params}")
         return reply["result"]
+
+    def discard_logs(self, params):
+        (DATA_DIR / log_cache_name(self.url, params)).unlink(missing_ok=True)
 
 
 def header_timestamp(rpc, block, block_hash):
@@ -160,24 +169,55 @@ def header_timestamp(rpc, block, block_hash):
     return timestamp
 
 
-def fetch_events(rpc, first_block, last_block, chunk):
+def log_records(logs, low, high):
+    """Order the requested logs by their on-chain positions for comparison."""
+    records = []
+    for log in logs:
+        block = int(log["blockNumber"], 16)
+        topics = tuple(topic.lower() for topic in log["topics"])
+        if (log.get("removed") or log["address"].lower() != POOL or not low <= block <= high
+                or not topics or topics[0] not in (SYNC_TOPIC, SWAP_TOPIC)):
+            raise RuntimeError(f"log outside the requested filter at blocks {low}..{high}")
+        records.append((block, int(log["logIndex"], 16), log["blockHash"].lower(),
+                        int(log["transactionIndex"], 16), log["transactionHash"].lower(),
+                        topics, log["data"].lower()))
+    return sorted(records)
+
+
+def log_params(low, high):
+    return [{"address": POOL, "topics": [[SYNC_TOPIC, SWAP_TOPIC]],
+             "fromBlock": hex(low), "toBlock": hex(high)}]
+
+
+def checked_logs(rpc, check_rpc, low, high):
+    params = log_params(low, high)
+    logs = rpc.call("eth_getLogs", params)
+    primary = log_records(logs, low, high)
+    for start in range(low, high + 1, CHECK_PAGE_BLOCKS):
+        end = min(start + CHECK_PAGE_BLOCKS - 1, high)
+        check_params = log_params(start, end)
+        checked = check_rpc.call("eth_getLogs", check_params)
+        expected = [record for record in primary if start <= record[0] <= end]
+        if log_records(checked, start, end) != expected:
+            rpc.discard_logs(params)
+            check_rpc.discard_logs(check_params)
+            raise RuntimeError(f"providers disagree on logs at blocks {start}..{end}")
+    return logs
+
+
+def fetch_events(rpc, first_block, last_block, chunk, *, check_rpc=None):
     """Return the in-window Sync snapshots and Swap flows, each in on-chain order."""
+    if check_rpc is None:
+        check_rpc = Rpc(os.environ.get("CHECK_RPC_URL", DEFAULT_CHECK_RPC_URL))
+    if urlsplit(rpc.url).hostname == urlsplit(check_rpc.url).hostname:
+        raise ValueError("Choose different providers for RPC_URL and CHECK_RPC_URL")
     syncs, swaps = [], []
     timestamps = {}
     positions = {}
     low = first_block
     while low <= last_block:
         high = min(low + chunk - 1, last_block)
-        logs = rpc.call(
-            "eth_getLogs",
-            [{
-                "address": POOL,
-                "topics": [[SYNC_TOPIC, SWAP_TOPIC]],
-                "fromBlock": hex(low),
-                "toBlock": hex(high),
-            }],
-        )
-        for log in logs:
+        for log in checked_logs(rpc, check_rpc, low, high):
             block = int(log["blockNumber"], 16)
             index = int(log["logIndex"], 16)
             tx_index = int(log["transactionIndex"], 16)
@@ -291,6 +331,8 @@ def chance_scale(swaps, prices, offset):
 
 def distance_bps(event, price):
     """Absolute distance from the Binance price, as an exact fraction of a basis point."""
+    if not event["usdc"] or not event["weth"]:
+        raise ValueError("Cannot compare pool prices with a zero reserve")
     return abs(Fraction(event["usdc"] * WETH_UNIT, event["weth"] * price) - 1) * 10_000
 
 
@@ -335,6 +377,7 @@ def main():
     first_second = min(events[0]["timestamp"], swaps[0]["timestamp"] + OFFSETS[0][0]) - 60
     last_second = max(events[-1]["timestamp"], swaps[-1]["timestamp"] + OFFSETS[-1][0])
     prices = fetch_prices(first_second, last_second)
+    deviations = sorted(distance_bps(e, price_at(prices, e["timestamp"])) for e in events)
 
     hours = (events[-1]["timestamp"] - events[0]["timestamp"]) / 3600
     volume = sum(abs(s["usdc"]) for s in swaps)
@@ -346,7 +389,6 @@ def main():
     print(f"  first to last Sync: {events[0]['timestamp']}..{events[-1]['timestamp']} ({hours:.1f} hours)")
     print()
 
-    deviations = sorted(distance_bps(e, price_at(prices, e["timestamp"])) for e in events)
     print("pool price against the Binance price, right after each reserve change")
     print(
         f"  distance: median {float(percentile(deviations, 50)):.1f} bps"

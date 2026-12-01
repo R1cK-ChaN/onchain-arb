@@ -18,29 +18,83 @@ SWAP = "0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822"
 def log(topic, block, timestamp, index, amounts):
     return {
         "blockNumber": hex(block),
+        "blockHash": f"0x{block:064x}",
         "blockTimestamp": hex(timestamp),
         "transactionIndex": "0x4",
+        "transactionHash": f"0x{block * 10 + 4:064x}",
         "logIndex": hex(index),
+        "address": markout.POOL,
         "topics": [topic],
         "data": "0x" + "".join(f"{amount:064x}" for amount in amounts),
     }
 
 
-def read_window(logs, end):
-    rpc = Mock()
+def second_source(logs):
+    rpc = Mock(url="https://check.invalid")
+    rpc.call.return_value = logs
+    return rpc
+
+
+def read_window(logs, end, checked=None):
+    rpc = Mock(url="https://primary.invalid")
     rpc.call.return_value = [row for row in reversed(logs) if int(row["blockNumber"], 16) <= end]
-    result = markout.fetch_events(rpc, 10, end, 100)
-    rpc.call.assert_called_once_with("eth_getLogs", [{
-        "address": markout.POOL, "topics": [[SYNC, SWAP]], "fromBlock": "0xa", "toBlock": hex(end),
-    }])
+    check_rpc = second_source([row for row in (logs if checked is None else checked)
+                               if int(row["blockNumber"], 16) <= end])
+    result = markout.fetch_events(rpc, 10, end, 100, check_rpc=check_rpc)
+    for source in (rpc, check_rpc):
+        source.call.assert_called_once_with("eth_getLogs", [{
+            "address": markout.POOL, "topics": [[SYNC, SWAP]], "fromBlock": "0xa", "toBlock": hex(end),
+        }])
     return result
 
 
 class EventTest(unittest.TestCase):
+    def test_rejects_missing_intermediate_sync(self):
+        writes = [log(SYNC, 10, 100, 0, (2_100 * USDC, WETH)),
+                  log(SYNC, 11, 112, 0, (2_000 * USDC, WETH))]
+        syncs, _ = read_window(writes, 11)
+        self.assertEqual((len(syncs), max(markout.distance_bps(row, 2_000 * USDC) for row in syncs)),
+                         (2, 500))
+        for primary, checked in ((writes[1:], writes), (writes, writes[1:])):
+            with self.subTest(primary=len(primary)), self.assertRaisesRegex(RuntimeError, "disagree"):
+                read_window(primary, 11, checked)
+
+    def test_checks_log_identity_and_payload_but_allows_provider_metadata(self):
+        row = log(SYNC, 10, 100, 0, (2_100 * USDC, WETH))
+        other = dict(row)
+        del other["blockTimestamp"]
+        self.assertEqual(len(read_window([row], 10, [other])[0]), 1)
+        for changes in ({"transactionHash": "0x" + "1" * 64},
+                        {"data": log(SYNC, 10, 100, 0, (2_000 * USDC, WETH))["data"]}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(RuntimeError, "disagree"):
+                read_window([row], 10, [{**other, **changes}])
+
+    def test_rejects_same_provider_for_independent_read(self):
+        rpc = markout.Rpc("https://primary.invalid")
+        with (patch.dict(markout.os.environ, {"CHECK_RPC_URL": rpc.url + "/"}),
+              patch.object(markout.Rpc, "call", return_value=[]) as call):
+            with self.assertRaisesRegex(ValueError, "different"):
+                markout.fetch_events(rpc, 10, 11, 2)
+            call.assert_not_called()
+
+    def test_checker_covers_empty_and_partial_pages(self):
+        opening = log(SYNC, 10, 100, 0, (2_100 * USDC, WETH))
+        closing = log(SYNC, 211, 2600, 0, (2_000 * USDC, WETH))
+        rpc = Mock(url="https://primary.invalid")
+        rpc.call.return_value = [closing, opening]
+        checker = second_source([])
+        checker.call.side_effect = [[opening], [], [closing]]
+        syncs, _ = markout.fetch_events(rpc, 10, 211, 3000, check_rpc=checker)
+        self.assertEqual([event["block"] for event in syncs], [10, 211])
+        rpc.call.assert_called_once()
+        ranges = [(int(query["fromBlock"], 16), int(query["toBlock"], 16))
+                  for call in checker.call.call_args_list for query in call.args[1]]
+        self.assertEqual(ranges, [(10, 109), (110, 209), (210, 211)])
+
     def test_swap_requires_a_unique_index_and_its_preceding_sync(self):
         sync = log(SYNC, 123, 100, 0, (1000, 1000))
         swap = log(SWAP, 123, 100, 1, (100, 0, 0, 1))
-        rpc = Mock()
+        rpc = Mock(url="https://primary.invalid")
         for case, rows, reason in [
             ("repeated Swap", [sync, swap, swap], "duplicate"),
             ("repeated Sync", [sync, sync, swap], "duplicate"),
@@ -52,7 +106,7 @@ class EventTest(unittest.TestCase):
             with self.subTest(case=case):
                 rpc.call.return_value = rows
                 with self.assertRaisesRegex(RuntimeError, reason):
-                    markout.fetch_events(rpc, 123, 124, 2)
+                    markout.fetch_events(rpc, 123, 124, 2, check_rpc=second_source(rows))
 
     def fallback_log(self):
         row = log(SYNC, 10, 100, 2, (2_000 * USDC, WETH))
@@ -69,17 +123,37 @@ class EventTest(unittest.TestCase):
                                           "result": next(results)}).encode())
 
         self.enterContext(patch.object(markout, "DATA_DIR", cache))
+        self.enterContext(patch.dict(markout.os.environ, CHECK_RPC_URL="https://check.invalid"))
         return self.enterContext(patch.object(markout.urllib.request, "urlopen", side_effect=reply))
+
+    def test_disagreeing_pages_are_refetched_then_replayed_offline(self):
+        writes = [log(SYNC, 10, 100, 0, (2_100 * USDC, WETH)),
+                  log(SYNC, 11, 112, 0, (2_000 * USDC, WETH))]
+        cache = Path(self.enterContext(TemporaryDirectory()))
+        endpoint = self.rpc_responses([writes[1:], writes, writes, writes], cache)
+        primary = markout.Rpc("https://primary.invalid")
+        with self.assertRaisesRegex(RuntimeError, "disagree"):
+            markout.fetch_events(primary, 10, 11, 2)
+        expected = markout.fetch_events(primary, 10, 11, 2)
+        self.assertEqual([row["block"] for row in expected[0]], [10, 11])
+        self.assertEqual(markout.fetch_events(primary, 10, 11, 2), expected)
+        path = cache / markout.log_cache_name(primary.url, markout.log_params(10, 11))
+        reply = json.loads(path.read_text())
+        reply["result"] = writes[1:]
+        path.write_text(json.dumps(reply))
+        with self.assertRaisesRegex(RuntimeError, "disagree"):
+            markout.fetch_events(primary, 10, 11, 2)
+        self.assertEqual(endpoint.call_count, 4)
 
     def test_timestamp_fallback_rejects_another_header_at_the_same_height(self):
         row = self.fallback_log()
         other_header = {"hash": "0x" + "b" * 64, "timestamp": hex(112), "number": "0xa"}
         cache = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(markout, "DATA_DIR", cache))
-        rpc = Mock()
+        rpc = Mock(url="https://primary.invalid")
         rpc.call.side_effect = [[row], other_header]
         with self.assertRaisesRegex(RuntimeError, "hash"):
-            markout.fetch_events(rpc, 10, 10, 1)
+            markout.fetch_events(rpc, 10, 10, 1, check_rpc=second_source([row]))
         self.assertEqual(rpc.call.call_args.args, ("eth_getBlockByHash", [row["blockHash"], False]))
         self.assertFalse((cache / "block-0xa.json").exists())
 
@@ -88,9 +162,9 @@ class EventTest(unittest.TestCase):
         first = dict(row, blockTimestamp=hex(100), logIndex="0x0")
         for second in (row, dict(row, blockTimestamp=None)):
             with self.subTest(second=second):
-                rpc = Mock()
+                rpc = Mock(url="https://primary.invalid")
                 rpc.call.side_effect = [[first, second]]
-                syncs, _ = markout.fetch_events(rpc, 10, 10, 1)
+                syncs, _ = markout.fetch_events(rpc, 10, 10, 1, check_rpc=second_source([first, second]))
                 self.assertEqual([s["timestamp"] for s in syncs], [100, 100])
                 self.assertEqual(rpc.call.call_count, 1)
 
@@ -98,7 +172,7 @@ class EventTest(unittest.TestCase):
         row = self.fallback_log()
         header = {"hash": row["blockHash"], "timestamp": hex(100), "number": "0xa"}
         cache = Path(self.enterContext(TemporaryDirectory()))
-        endpoint = self.rpc_responses([[row], None, header], cache)
+        endpoint = self.rpc_responses([[row], [row], None, header], cache)
         with self.subTest(run=1), self.assertRaisesRegex(RuntimeError, "no result"):
             markout.fetch_events(markout.Rpc("https://rpc.invalid"), 10, 10, 1)
         self.assertFalse((cache / "block-0xa.json").exists())
@@ -106,7 +180,7 @@ class EventTest(unittest.TestCase):
             with self.subTest(run=run):
                 syncs, _ = markout.fetch_events(markout.Rpc("https://rpc.invalid"), 10, 10, 1)
                 self.assertEqual(syncs[0]["timestamp"], 100)
-        self.assertEqual(endpoint.call_count, 3)
+        self.assertEqual(endpoint.call_count, 4)
 
     def test_replay_refetches_a_null_or_wrong_hash_in_an_old_header_cache(self):
         row = self.fallback_log()
@@ -115,10 +189,10 @@ class EventTest(unittest.TestCase):
             with self.subTest(stale=stale):
                 cache = Path(self.enterContext(TemporaryDirectory()))
                 (cache / "block-0xa.json").write_text(json.dumps({"result": stale}))
-                endpoint = self.rpc_responses([[row], header], cache)
+                endpoint = self.rpc_responses([[row], [row], header], cache)
                 syncs, _ = markout.fetch_events(markout.Rpc("https://rpc.invalid"), 10, 10, 1)
                 self.assertEqual(syncs[0]["timestamp"], 100)
-                self.assertEqual(endpoint.call_count, 2)
+                self.assertEqual(endpoint.call_count, 3)
 
     def test_first_swap_and_both_post_swap_reserves_survive_the_window_boundary(self):
         logs = [
