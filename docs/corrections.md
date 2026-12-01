@@ -16,11 +16,13 @@ The recurring problems were in what the text or figure said a measurement repres
 In lesson 4 the translation described an older gas measurement as a rerun. In lesson 3 the figure needed to distinguish a loss quoted by the pools from the balance change after a revert. In lesson 13 the rounding test passed even if the wrong rounding rule was used.
 There were also incorrect counts on the same data and results measured again on different samples.
 Lesson 19's second audit replayed its 500-block recording and measured a shorter window.
-Lessons 30 through 35 have now had two independent audits each. The second corrected how many Base matches fell in the second half of a block, found more liquidations inside swap callbacks, and established which Polymarket recording could still reproduce its fills.
+By the end of that round, lessons 30 through 35 had each had two independent audits. The second corrected how many Base matches fell in the second half of a block, found more liquidations inside swap callbacks, and established which Polymarket recording could still reproduce its fills.
 
 The third audit compared code copied between lessons. A repair in one lesson had often left the same defect in another. The most common cases were in the public-data readers. Copies of the RPC reader could accept a reply for a different request or retry too early when an HTTP 429 specified a retry date. Some Multicall3 readers also missed malformed replies or selected state by height alone. Among the Polymarket readers, the recurring problems were duplicate outcome IDs, missing book hashes and quotes with zero size. Other repairs checked receipt totals against block headers or whether a reference candle had closed. Most repairs changed no published number. Some saved inputs reproduced the result. Where only a summary survived, the dated entry says which checks were still possible.
 
 Eight lessons later restored observations that earlier repairs had shortened. Some returned to the original blocks or recording. Others measured a different window at least as large as the original. The choice mattered in lesson 6. Across 513 blocks (26527329..26527841), moving the Binance reference time changed the sign of the pool's total gain. Across 9,000 blocks (26519000..26527999), the pool was ahead at all five reference times. The longer window includes the shorter one.
+
+The first cross-lesson audit covered lessons 1 to 32, before lessons 33 to 35 were written. The next audit compared each of the three newer lessons with every other lesson and found that all three lacked fixes made elsewhere, while nine older lessons lacked fixes made in the newer three. The repairs replayed each published window where saved inputs were available, and no Observed section or figure changed.
 
 ## [Lesson 01 · The price gap between two pools](../lessons/01-two-pool-gap/README.md)
 
@@ -103,6 +105,13 @@ The reader now checks reply IDs, retries HTTP and JSON-RPC rate limits and honor
 It matches the block hashes on opening and closing receipts and their fee headers to the corresponding `Sync` logs. When a log marks peak profit, it also checks that log against the peak header.
 The tables and figure for blocks 26518762..26527761 omit the raw replies and retry history. The block-end gap figure uses only the parent reserves and `Sync` logs.
 [Repair fc46827](https://github.com/R1cK-ChaN/onchain-arb/commit/fc4682742ade880040c8ea7ce4c00747825d4abc)
+
+### Fourth audit · 2026-12-01
+
+A replay now compares both providers’ ordered `Sync` logs and keeps their caches separate. It stops on a zero reserve and leaves the opening log and reserves unknown when a profitable gap is already open at the start. For each opening and closing, it checks the receipt’s transaction hash against the `Sync` log before using the sender or fee.
+
+In blocks 26518762..26527761 all six excursions had an opening log. The recorded block ends rule out a zero reserve there, but a later write in the same block could have overwritten one. The published run used one log provider. “Its totals cannot show whether it missed an intermediate write.” The README now attributes sender and fee details to the returned receipts. The saved tables and figure “do not show whether each receipt named the requested transaction”.
+[Repair 3aaa6c1](https://github.com/R1cK-ChaN/onchain-arb/commit/3aaa6c1e8667521a27d032a0d9e866f23ebac2f8)
 
 ## [Lesson 03 · An atomic round trip](../lessons/03-atomic-arb/README.md)
 
@@ -293,6 +302,13 @@ In blocks 26527329..26527841 (513 blocks, 42 swaps), the pool lost 1.867612 USDC
 Across blocks 26519000..26527999 (9,000 blocks, 835 swaps), it gained 668.921735 USDC at block time. The lowest total was +514.108908 USDC, using prices 12 s after block time.
 Replaying both shorter windows from the full window’s logs and candles reproduced their signs. The original 9,000 blocks, 26490414..26499413, still have no valuation under the repaired method.
 [Repair d1751fb](https://github.com/R1cK-ChaN/onchain-arb/commit/d1751fb53b20b90bb433da4b0a697cff8a40679a)
+
+### Fourth audit · 2026-12-01
+
+The reader compares the ordered `Sync` and `Swap` logs from two providers. It caches each page by provider and filter, fetches disagreeing pages again and stops if either reserve is zero.
+
+The original pages for blocks 26519000..26527999 have no source URL. All 851 `Sync` and 835 `Swap` logs matched MEV Blocker and dRPC, including the block timestamps. Both reserves were positive in every snapshot. “A log missing from every source would escape this comparison.”
+[Repair b15ac46](https://github.com/R1cK-ChaN/onchain-arb/commit/b15ac46c48ba25dadfb38f1b2703839ea5c63d8a)
 
 ## [Lesson 07 · Buying YES and NO](../lessons/07-yes-no-sum/README.md)
 
@@ -552,6 +568,11 @@ At block 26527920 the report used only the 50th percentile. Both calculations se
 The fork confirmed the quotes for the 20 selected routes. Without raw Multicall replies, response IDs or HTTP headers, the audit could not check for short payloads, mismatched IDs or an early retry.
 [Repair 6c86f45](https://github.com/R1cK-ChaN/onchain-arb/commit/6c86f459fb5ef8ae4539c75491590f847347ff45)
 
+### Fourth audit · 2026-12-01
+
+The local control now checks that its receipt names the transaction it sent. On the fork of block 26503367 the old script accepted a successful receipt at local block 26503374. The search at block 26527920 used the reported 210,603 gas as its fixed three-pool allowance. The files omit the sent hash and raw receipt, “so we cannot check whether the receipt belonged to that transaction.”
+[Repair 9e2780f](https://github.com/R1cK-ChaN/onchain-arb/commit/9e2780f16acdf0fb244965977d007bf269aabde8)
+
 ## [Lesson 12 · LVR by the book](../lessons/12-lvr-by-the-book/README.md)
 
 The old opening price used the close of the Binance candle that began at the block timestamp, which could include later trades.
@@ -601,6 +622,13 @@ At block-time prices in blocks 26527348–26527847, hypothetical trades to the b
 Across blocks 26519000–26527999 the hypothetical profit was 908.66 USDC at 375 of 9,000 openings (22.02% of fees). The 835 actual swaps gained the pool 668.92 USDC.
 The value given up on actual swaps before fees went from 102.07% of fees to 83.79%. The restored window’s reference price, fee and pool net were checked for every swap against lesson 6.
 [Repair 2ce29f2](https://github.com/R1cK-ChaN/onchain-arb/commit/2ce29f2f8bd65232e51f8159db970c7df3213baa)
+
+### Fourth audit · 2026-12-01
+
+Matching end reserves can hide a missing intermediate `Sync`. The replay now compares SQD and PublicNode at every block, checking each reserve write’s log index and both reserves, and all four amounts on each paired `Swap`. A mismatch stops the calculation.
+
+The offline command uses the saved inputs to rebuild the table and model comparison for all 9,000 blocks at 26519000–26527999. “If an older cache lacks the RPC log pages, run once online to fetch them.”
+[Repair 060c37d](https://github.com/R1cK-ChaN/onchain-arb/commit/060c37d9006262bfa697ece5ed50649f6cd0796d)
 
 ## [Lesson 13 · Converting NO shares on a Polygon fork](../lessons/13-negrisk-convert-on-fork/README.md)
 
@@ -1004,6 +1032,13 @@ After HTTP 429 the reader retries the same request and honors a longer `Retry-Af
 The results for blocks 26,527,839–26,527,888 contain no headers showing whether either endpoint sent a date.
 [Repair fc6e86b](https://github.com/R1cK-ChaN/onchain-arb/commit/fc6e86bbad3d1464a2d457fc699aba716ee39890)
 
+### Fourth audit · 2026-12-01
+
+For the last receipt with logs in each block, the scanner now compares every log in order between the bulk read and the read by transaction hash (PF-179). This catches a changed swap amount, a different `removed` flag or an earlier non-swap log that differs even when the final log index agrees. Both reads use the same provider.
+
+The table for blocks 26,527,839–26,527,888 records each match’s position and gain. “Without the original receipt pairs, we cannot tell whether their logs disagreed during that scan.”
+[Repair 6ef3d8e](https://github.com/R1cK-ChaN/onchain-arb/commit/6ef3d8e0d105b69ae91f8c0137c93f8d9822c7b0)
+
 ## [Lesson 22 · CEX-DEX arbitrage footprints](../lessons/22-cex-dex-footprints/README.md)
 
 A same-token repayment with a zero net leg could take the first buy or sale slot for a pool.
@@ -1063,6 +1098,13 @@ All candidates in the smaller window came after the first three transactions. On
 The combined gross return, previously positive only at +5 s and +10 s, was positive at all five horizons and peaked at +2.16 basis points at +2 s.
 [Repair c26e40c](https://github.com/R1cK-ChaN/onchain-arb/commit/c26e40c0ba71c7ea815894626ca9c36ad026bf73)
 
+### Fourth audit · 2026-12-01
+
+Before picking the first buy or sale, the scanner now checks every watched swap against receipts for every transaction in each block where the scan found a swap. An omitted earlier swap could change which trade came first. A receipt log marked `removed` stops selection, even if it is a transfer.
+
+In blocks 26527700..26527999, all 48,866 receipts in the 167 blocks with reported swaps gave the same 386 watched swap logs as the scan. “The scan alone covered the other 133 blocks.” The replay reproduced the same 79 candidate transactions.
+[Repair 691f8f8](https://github.com/R1cK-ChaN/onchain-arb/commit/691f8f86b21cb0caa377e53ac484a2a8ba3c4ccf)
+
 ## [Lesson 23 · Who won Arbitrum's express lane?](../lessons/23-timeboost-rounds/README.md)
 
 The claim that the two RPCs returned identical raw logs was too strong.
@@ -1104,6 +1146,13 @@ The figure now names all clock slots as its denominator.
 
 Across all four published windows, both endpoints returned matching event identities and payloads. The repair checks RPC response IDs and honors retry dates on HTTP 429. Retries read the same pinned blocks. The reports lack the response IDs and headers needed to check the original replies.
 [Repair 37c3cb4](https://github.com/R1cK-ChaN/onchain-arb/commit/37c3cb4e2dd39f6f861c3054e92626968a19c5a3)
+
+### Fourth audit · 2026-12-01
+
+The comparison between the two Arbitrum RPCs now checks the block number and transaction index and stops if either provider marks a log as removed. The original count used the primary RPC. The only difference recorded between providers was in `blockTimestamp`, and both returned zero logs in November.
+
+The raw January, March and September logs from 2026 are unavailable, so “the saved results cannot show whether block numbers and transaction indices matched or whether the second RPC marked any log as removed.”
+[Repair d0bedca](https://github.com/R1cK-ChaN/onchain-arb/commit/d0bedcae79cc2d3555e86762cfd5aba253f9f383)
 
 ## [Lesson 24 · Buying a near-certain outcome](../lessons/24-near-certain-prices/README.md)
 
@@ -1280,6 +1329,11 @@ Both saved headers for block 26499325 matched the pin. Replaying the cached read
 The cache recorded successful results without the reply IDs or rate-limit headers.
 [Repair 2e4fe44](https://github.com/R1cK-ChaN/onchain-arb/commit/2e4fe44794c4d14da20513e4fbb62cfecd4294bd)
 
+### Fourth audit · 2026-12-01
+
+The local run already matched the measured child transactions to their receipts by hash. It now checks the six setup transactions the same way. Their receipts were not saved, so “the published outputs cannot show whether a setup receipt belonged to another transaction.”
+[Repair 36a380a](https://github.com/R1cK-ChaN/onchain-arb/commit/36a380a9c4e242e12e3f5a2f7bdf19f02507f047)
+
 ## [Lesson 28 · Gas used by a round trip](../lessons/28-gas-of-a-round-trip/README.md)
 
 The benchmark now cites the entry that lists both pool addresses.
@@ -1307,6 +1361,11 @@ The fork reader was repaired for an incorrect JSON-RPC reply ID and an HTTP date
 At block 26,499,325 the cache kept successful read results but omitted the reply IDs and HTTP headers.
 It cannot show whether either case occurred. The published gas measurements came from the local receipts.
 [Repair f9bfaac](https://github.com/R1cK-ChaN/onchain-arb/commit/f9bfaac8da0186e1d86b2e813d6011430601c4d3)
+
+### Fourth audit · 2026-12-01
+
+The driver now checks the transaction hash when it confirms a local receipt and again when it reads the baseline receipt to break down gas use. All five trials at local height 26,499,340 used the same gas price. Without the local transaction hashes and raw receipts, “we cannot check which receipt supplied each published gas total.”
+[Repair 4665ec6](https://github.com/R1cK-ChaN/onchain-arb/commit/4665ec69d0063bd2551a732216ad2e1dad8c54d7)
 
 ## [Lesson 29 · Curve StableSwap against Uniswap V2](../lessons/29-stableswap-against-v2/README.md)
 
@@ -1479,6 +1538,13 @@ The offline replay covered the same Ethereum blocks, 20,000,000–20,002,047. Th
 For a single deposit withdrawn in parts, the scanner uses the remaining liquidity to measure the deposit's share of later swaps. Removing the deposit would leave the partial burn unfunded, so those swaps have only an observed share. To attribute collected fees, the scanner needs evidence that nothing was owed at opening. Collections must cover the principal credited by all burns in both tokens before any excess counts as fees.
 [Repair 0b9ad9d](https://github.com/R1cK-ChaN/onchain-arb/commit/0b9ad9dc142de1c835e20e03df048344b2c80352)
 
+### Third audit · 2026-12-01
+
+The scanner now compares two providers’ event lists before ranking pools or selecting candidate blocks. It checks each contender against the factory even at zero fee. In candidate blocks it checks the end of the log sequence by transaction hash, reconciles receipt logs and gas with the header, and matches trace roots to receipts. New state reads use block hashes. The reader validates RPC and Multicall3 replies before caching them and retries temporary failures.
+
+For blocks 20,000,000–20,002,047 the saved inputs reproduced the report, ledger and figure. The original 42 range replies came from one provider, so the README calls the sample “the five Uniswap V3 pools with the most recorded swaps”. It adds, “A missing event elsewhere could have kept a block out of the sample.” The original recording lacks separate receipts for the final log check. Its pool and balance reads used block heights. “Their returned values can be replayed, but their block hashes cannot be independently recovered from those values.” The cache also lacks reply IDs, HTTP headers and retry history.
+[Repair d76e5fd](https://github.com/R1cK-ChaN/onchain-arb/commit/d76e5fd08c3b09e4ff7349e38040c33cf154238b)
+
 ## [Lesson 34 · Liquidation bonuses and payments to fee recipients](../lessons/34-liquidations/README.md)
 
 ### First audit · 2026-11-30
@@ -1509,6 +1575,13 @@ All 46 receipts contained a log matching a `Swap` event. Any contract can emit t
 The scanner now matches the transaction hash to the receipt and block slot, and checks the receipt's liquidation logs against the event scan. A null `stateDiff` leaves the balance check open while preserving traced payments and callback status. All 46 balance checks in this window agreed with the traces. Tips and direct payments still totaled $27,462.16, or 65.95% of the oracle-marked bonus.
 [Repair dd3f36c](https://github.com/R1cK-ChaN/onchain-arb/commit/dd3f36cb4a7b34e655e3a884e11db9069ce05101)
 
+### Third audit · 2026-12-01
+
+Each online scan now refreshes both providers’ chain IDs, finalized heads and boundary headers. Historical state reads use block hashes. In each block where the scan finds a liquidation, the scanner obtains every dRPC receipt and compares the selected MEV Blocker receipts’ ordered logs with dRPC before counting transfers or swaps. It checks gas at each transaction and against the block total, and validates RPC and Multicall3 replies before caching them. “A block missed by both scans receives no receipt inventory.”
+
+The original recording reproduced the report for blocks 20460000–20460199. Its 1,154 receipt logs passed the identity, order and removal checks, and gas charges for all 46 selected transactions agreed with the senders’ balance changes after accounting for traced ETH transfers. “The saved results lack the original reply IDs, HTTP headers and a second endpoint's receipt inventory.” The new `--offline` check stops at the first missing independent receipt.
+[Repair 976521e](https://github.com/R1cK-ChaN/onchain-arb/commit/976521e23b2c566f8e0ff3f2339baab4d873e637)
+
 ## [Lesson 35 · How fast does a gap close?](../lessons/35-how-fast-a-gap-closes/README.md)
 
 ### First audit · 2026-11-30
@@ -1527,6 +1600,13 @@ For the same Ethereum blocks, 16,805,500–16,805,999, the lesson corrected the 
 
 A receipt is now rejected if either provider marks any log as removed. A run with a checked cache and matching boundary hashes can reuse the evidence without contacting dRPC. An empty cache triggers the full comparison. For a gap already open in the parent block, the opening position, reserves, input and gain are recorded as `null`. In the preceding window, the two swaps in transaction 115 of block 16,805,340 balanced in USDT and left the reported gross gain of 0.577908719408422105 WETH.
 [Repair 2ac056f](https://github.com/R1cK-ChaN/onchain-arb/commit/2ac056f0535209b4347a8d36f481c9cc24b57d0e)
+
+### Third audit · 2026-12-01
+
+The replay checks the cached boundary headers and token order. It pairs a reserve write with the adjacent swap from the same pool and transaction only after checking both indexed addresses, the output and net input, and the amounts against the reserve changes. Opening quotes now respect both pools’ reserve capacity. The reader also checks receipt blooms, Multicall3 offsets and RPC reply IDs, and handles rate-limit retries.
+
+Replaying blocks 16,805,000–16,805,499 and 16,805,500–16,805,999 reproduced both full reports. The snapshots agreed on the shared boundary header and all six pools’ reserves. All 18 opening quotes fit both pools, and all 18 saved receipts passed the bloom check. “Checking the original Multicall3 offsets, a past online header comparison, the second provider's blooms or the RPC IDs, errors and retry delays would require the original responses and retry records.”
+[Repair 7065799](https://github.com/R1cK-ChaN/onchain-arb/commit/7065799a7edb2060159d22d63938b226a77e06fe)
 
 ## [Protocol facts](protocol-facts.md)
 
