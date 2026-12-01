@@ -1,8 +1,6 @@
 """Offline Multicall3 and QuoterV2 fixtures for the block-selected sample."""
 
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 from gaps import Chain, Header
@@ -86,7 +84,7 @@ class PoolSampleTest(unittest.TestCase):
                   for i in (1, 2, 3)]
         selected = blocks[1]
 
-        def rpc(method, params):
+        def rpc(method, params, *, decode):
             self.assertEqual(method, "eth_call")
             request, ref = params
             self.assertEqual(ref, {"blockHash": selected.hash, "requireCanonical": True})
@@ -94,17 +92,15 @@ class PoolSampleTest(unittest.TestCase):
             self.assertEqual(request["data"][:10], "0x82ad56cb")
             calls = list(batch_calls(request["data"]))
             self.assertCountEqual(calls, replies.keys())
-            return batch_reply([replies[call] for call in calls])
+            return decode(batch_reply([replies[call] for call in calls]))
 
         chain = Chain(network, offline=True)
         samples = [{"target": 2, "chains": {}}]
-        with tempfile.TemporaryDirectory() as directory:
-            chain.directory = Path(directory)
-            with (patch.object(chain, "bounds", return_value=(blocks[0], blocks[2])),
-                  patch.object(chain, "header", return_value=selected),
-                  patch.object(chain, "rpc", side_effect=rpc) as transport):
-                chain.collect(samples)
-                transport.assert_called_once()
+        with (patch.object(chain, "bounds", return_value=(blocks[0], blocks[2])),
+              patch.object(chain, "header", return_value=selected),
+              patch.object(chain.evidence, "call", side_effect=rpc) as transport):
+            chain.collect(samples)
+            transport.assert_called_once()
         return samples[0]["chains"][network]
 
     def test_collect_quotes_both_directions_at_selected_hash_in_either_token_order(self):

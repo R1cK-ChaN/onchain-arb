@@ -1,22 +1,19 @@
 """Match finalized block timestamps and measure three WETH/USDC price gaps."""
 
 import argparse
-import hashlib
 import json
 import os
 import re
 import sys
 import tempfile
-import time
-import urllib.error
-import urllib.request
-from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
 from analysis import report
+from evidence import RpcEvidence
 from pools import read_pool
 
 DATA = Path(__file__).resolve().parent / "data"
@@ -81,89 +78,36 @@ def save(path, value):
     os.replace(f.name, path)
 
 
-def retry_after_seconds(header):
-    if header.isdecimal():
-        return int(header)
-    try:
-        retry_at = parsedate_to_datetime(header)
-        if retry_at.tzinfo is None:
-            retry_at = retry_at.replace(tzinfo=timezone.utc)
-        return retry_at.timestamp() - time.time()
-    except (ValueError, TypeError, OverflowError):
-        return 0
-
-
 class Chain:
-    def __init__(self, chain, offline):
+    def __init__(self, chain, offline, directory=None):
         self.chain = chain
-        self.chain_id, self.url = NETWORKS[chain]
-        self.directory = DATA / chain
-        self.offline = offline
-
-    def rpc(self, method, params):
-        if self.offline:
-            raise RuntimeError(f"{self.chain}: missing cached data for {method} in offline mode")
-        request_id = 1
-        body = json.dumps(dict(jsonrpc="2.0", id=request_id, method=method, params=params)).encode()
-        req = urllib.request.Request(self.url, body, {"Content-Type": "application/json",
-                                                    "User-Agent": "onchain-arb-lesson31/1"})
-        for attempt in range(6):
-            time.sleep(0.15)
-            delay = 2 ** (attempt + 1)
-            try:
-                with urllib.request.urlopen(req, timeout=25) as response:
-                    reply = json.load(response)
-                reply_id = reply.get("id")
-                if type(reply_id) is not int or reply_id != request_id:
-                    raise ValueError(f"{self.chain}: {method} response ID differs from request")
-                if "error" not in reply:
-                    if reply["result"] is None:
-                        raise ValueError(f"{self.chain}: {method} returned no data")
-                    return reply["result"]
-                error = reply["error"]
-                message = str(error).lower()
-                limited = error.get("code") in (429, -32005) or any(
-                    term in message for term in ("rate limit", "too many requests")
-                )
-                if not limited:
-                    raise ValueError(f"{self.chain}: {method}: {error}")
-            except urllib.error.HTTPError as exc:
-                if exc.code not in (429, 502, 503, 504):
-                    raise RuntimeError(f"{self.chain}: {method} returned HTTP {exc.code}") from exc
-                retry_after = exc.headers.get("Retry-After", "")
-                delay = max(delay, retry_after_seconds(retry_after))
-            except (urllib.error.URLError, TimeoutError, ConnectionError):
-                if attempt == 5:
-                    raise
-            if attempt < 5:
-                print(f"{self.chain}: retrying {method} in {delay}s", file=sys.stderr)
-                time.sleep(delay)
-        raise RuntimeError(f"{self.chain}: {method} unavailable after backoff")
+        self.chain_id, url = NETWORKS[chain]
+        self.evidence = RpcEvidence(directory if directory is not None else DATA / "rpc", url, offline)
 
     @lru_cache(maxsize=2048)
     def header(self, number):
-        path = self.directory / "headers" / f"{number}.json"
-        if path.exists():
-            return Header(*json.loads(path.read_text()))
-        result = self.rpc("eth_getBlockByNumber", [hex(number), False])
-        header = decode_header(self.chain, result)
-        if header.number != number:
-            raise ValueError("RPC returned a different block height")
-        save(path, header)
-        return header
+        def decode(raw):
+            header = decode_header(self.chain, raw)
+            if header.number != number:
+                raise ValueError("RPC returned a different block height")
+            return header
+
+        return self.evidence.call("eth_getBlockByNumber", [hex(number), False], decode=decode)
 
     def bounds(self, first_ms, last_ms):
-        path = self.directory / "anchors" / f"{last_ms}.json"
-        if path.exists():
-            upper = Header(*json.loads(path.read_text()))
-        else:
-            if int(self.rpc("eth_chainId", []), 16) != self.chain_id:
+        def check_chain(raw):
+            if int(raw, 16) != self.chain_id:
                 raise ValueError("wrong network")
-            raw = self.rpc("eth_getBlockByNumber", ["finalized", False])
+
+        def check_finalized(raw):
             upper = decode_header(self.chain, raw)
             if upper.ms <= last_ms:
                 raise ValueError(f"{self.chain}: choose an end before the finalized head")
-            save(path, upper)
+            return upper
+
+        self.evidence.call("eth_chainId", [], decode=check_chain)
+        upper = self.evidence.call("eth_getBlockByNumber", ["finalized", False],
+                                   scope=str(last_ms), decode=check_finalized)
         distance = 1024
         while True:
             lower = self.header(max(0, upper.number - distance))
@@ -174,19 +118,8 @@ class Chain:
             distance *= 2
 
     def call(self, request, block_hash, decode):
-        digest = hashlib.sha256((request["to"] + request["data"]).encode()).hexdigest()
-        path = self.directory / "calls" / f"{block_hash}-{digest}.json"
-        if path.exists():
-            try:
-                return decode(json.loads(path.read_text()))
-            except ValueError:
-                if self.offline:
-                    raise
         ref = {"blockHash": block_hash, "requireCanonical": True}
-        reply = self.rpc("eth_call", [request, ref])
-        result = decode(reply)
-        save(path, reply)
-        return result
+        return self.evidence.call("eth_call", [request, ref], decode=decode)
 
     def collect(self, samples):
         low, upper = self.bounds(samples[0]["target"] * 1000, samples[-1]["target"] * 1000)
@@ -233,13 +166,24 @@ def main():
     parser.add_argument("--end", type=utc_second, default="2026-11-30T12:15:00Z")
     parser.add_argument("--step", type=int, default=120, help="seconds between targets")
     parser.add_argument("--offline", action="store_true", help="read only the local RPC cache")
+    parser.add_argument("--samples-out", type=Path, help="write the rebuilt samples to this file")
     args = parser.parse_args()
     if args.step <= 0 or args.end < args.start or (args.end - args.start) % args.step:
         parser.error("the step must divide the inclusive window into equal intervals")
-    samples = [{"target": t, "chains": {}} for t in range(args.start, args.end + 1, args.step)]
-    for chain in NETWORKS:
-        Chain(chain, args.offline).collect(samples)
-    path = DATA / f"samples-{args.start}-{args.end}-{args.step}.json"
+    targets = range(args.start, args.end + 1, args.step)
+
+    def collect(name):
+        chain_rows = [{"target": target, "chains": {}} for target in targets]
+        Chain(name, args.offline).collect(chain_rows)
+        return [row["chains"][name] for row in chain_rows]
+
+    # Each provider serves one request at a time. Merge in a stable order.
+    samples = [{"target": target, "chains": {}} for target in targets]
+    with ThreadPoolExecutor(max_workers=len(NETWORKS)) as executor:
+        for name, states in zip(NETWORKS, executor.map(collect, NETWORKS)):
+            for row, state in zip(samples, states):
+                row["chains"][name] = state
+    path = args.samples_out or DATA / f"samples-{args.start}-{args.end}-{args.step}.json"
     save(path, samples)
     print(timing(samples))
     print(report(samples, args.step))

@@ -17,7 +17,7 @@ python3 -B "$L/gaps.py" --start 2026-11-30T05:00:00Z --end 2026-11-30T11:00:00Z 
 
 脚本使用 Ethereum 的 dRPC、Base 的公共主网节点和 Alchemy 的 Arbitrum 公共端点。三者都要能读取所选区块的状态，并能在该区块调用池子和报价合约。Base 的费用估算还要求所选区块已启用 Fjord（2024 年 7 月 10 日 16:00:01 UTC）。[PF-189](../../docs/protocol-facts.md#pf-189)
 
-脚本把用到的区块头和 Multicall3 的原始响应缓存在 Git 忽略的 `data/` 目录中。每批响应都先校验，再按链、区块哈希和调用数据保存。联网重跑时，如果已有的响应未通过校验，脚本会重新请求。脚本还会写入 `data/samples-<start>-<end>-<step>.json`，每个目标时刻一行。文件名中的起止时间是以秒为单位的 Unix 时间戳。中断后重跑会复用有效的缓存。如果旧样本文件缺少分买卖方向的价格，按原窗口重跑即可更新。
+脚本用 gzip 压缩每次收到的 HTTP 响应正文，原样保存在 `data/rpc/`。每条请求记录都列出服务商、RPC 方法、参数和 ID，每次尝试都记录 UTC 时间、HTTP 状态码、服务商返回的 `Retry-After` 值和响应正文的校验和。遇到限流时，脚本会等一段时间再试。采集中断后，重跑同一命令会复用通过校验的响应。结果写入 `data/samples-<start>-<end>-<step>.json`，每个目标时刻一行，文件名中的起止时间以 Unix 秒表示。
 
 ## 脚本做了什么
 
@@ -175,40 +175,22 @@ python3 -B -m unittest discover -s "$L" -v
 
 测试无需链上数据。测试涵盖时间匹配、带小数秒的 UTC 偏移量、两种代币顺序下按区块哈希读取报价、tick 边界、手续费门槛、连续正收益区间的长度，以及 Base 升级前后的 gas 费用。运行 `python3 -B "$L/figures.py"` 可重画本课的两张图。脚本自带绘图数值，没有样本缓存也能重画。
 
-发布文件和本地缓存都没有保存 JSON-RPC 响应 ID 或 HTTP 响应头，因此无法据此判断 11 月 30 日采样时是否收到过 ID 错误的响应，或是 `Retry-After` 使用日期格式的 429 响应。重试会改变两次请求之间的等待时间，每次读取池子时仍使用选定的区块哈希。
+2026 年 12 月 1 日（UTC），我们从空缓存开始，重读了 11 月 30 日 05:00–11:00 UTC 每隔五分钟的链上状态。三个公共端点共返回 938 个成功响应，其中 219 个是按区块哈希读取的 Multicall 响应。Ethereum 的 dRPC 另返回 41 次 HTTP 429 和 1 次 HTTP 408。超时后，脚本从已有响应接着采集。980 个响应的正文、对应的请求和每次尝试的记录都已保存。
 
-有了这六小时的缓存，就可以重放原始合约响应，并用生成的样本核对两张图。
+重新生成的样本与 11 月 30 日的样本文件逐字节相同。两种语言的表格、图中的 219 个收益率、两份 SVG 文件，以及 10:50 UTC 的报价和 gas 费用计算均与发布结果吻合。离线回放也逐字节复现了联网重跑的输出。每条链只用了一家服务商。旧缓存只保留了区块头的部分字段和合约调用结果，无法追溯 11 月 30 日服务商返回的响应 ID 或 HTTP 状态码。
 
-```bash
-python3 -B "$L/gaps.py" --offline --start 2026-11-30T05:00:00Z --end 2026-11-30T11:00:00Z --step 300
-python3 -B "$L/figures.py" "$L/data/samples-1796014800-1796036400-300.json" --check
-```
-
-重放后，从仓库根目录运行以下命令，可用保存的样本核对买卖两个方向的询价结果，并查到最大价差对应的两个区块。
+将 12 月 1 日保存的证据放入 `data/` 后，可以在仓库根目录运行以下命令。
 
 ```bash
-cd lessons/31-gaps-across-chains
-python3 -B - <<'PY'
-import json
-from fractions import Fraction
-from math import ceil
-from analysis import compare, price_atoms, usdc, utc
-from figures import DEFAULT_SAMPLES, PAIRS
-
-rows = json.loads(DEFAULT_SAMPLES.read_text())
-pools = [p for row in rows for p in row["chains"].values()]
-same = sum(p["buy_sqrt_price_x96"] == p["sqrt_price_x96"] == p["sell_sqrt_price_x96"]
-           for p in pools)
-print(f"Both probes matched the stored price at {same}/{len(pools)} pool states")
-gap, target, pair = max((compare(row["chains"], *pair).raw_bps, row["target"], pair)
-                        for row in rows for pair in PAIRS)
-print(utc(target), pair, f"{float(gap):.3f} bp")
-chains = next(row["chains"] for row in rows if row["target"] == target)
-retained = Fraction(1)
-for chain in pair:
-    p = chains[chain]
-    retained *= Fraction(1_000_000 - p["fee"], 1_000_000)
-    print(chain, p["block"], usdc(ceil(price_atoms(p) * p["gas_wei"])), "USDC gas")
-print(f"Break-even gap: {float((1 / retained - 1) * 10_000):.4f} bp")
-PY
+sh "$L/data/replay.sh"
 ```
+
+脚本从保存的 HTTP 响应重新生成样本，核对链 ID、响应 ID、相邻区块头及按哈希读取的 Multicall 结果。随后用 `cmp` 将样本、文字报告、逐项对照表和图形检查结果分别与联网重跑的输出比较。全部逐字节相同，最后一行会显示 `REPLAY OK`。以下命令也可在仓库根目录分别运行。
+
+```bash
+python3 -B "$L/gaps.py" --offline --start 2026-11-30T05:00:00Z --end 2026-11-30T11:00:00Z --step 300 --samples-out "$L/data/replay/samples.json"
+python3 -B "$L/audit.py" "$L/data/replay/samples.json"
+python3 -B "$L/figures.py" "$L/data/replay/samples.json" --check
+```
+
+`data/replay/comparison.tsv` 中，标有 `window` 的行列出两个方向的询价都与池内价格一致的次数。10:50 UTC 的行列出最大价差、两条链的区块号、各自的报价和 gas 费用，以及盈亏平衡所需的价差。

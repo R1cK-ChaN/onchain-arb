@@ -23,13 +23,13 @@ Arbitrum endpoint. All three must serve the selected state and the pool and
 quoter contracts at that state. The Base fee estimate also needs a block
 from Fjord onward (July 10, 2024, 16:00:01 UTC). [PF-189](../../docs/protocol-facts.md#pf-189)
 
-The script caches block headers and raw Multicall3 replies in the ignored
-`data/` directory. It checks each batch before saving the reply under its
-chain, block hash and call data. An online rerun fetches a fresh reply if
-a cached one fails validation. It also writes `data/samples-<start>-<end>-<step>.json`
-with one row per target time. Start and end in this filename are Unix seconds.
-A repeat run reuses valid reads, including after an interruption. To update
-an older samples file that lacks the directional prices, rerun the same window.
+The reader saves the exact HTTP response bodies under `data/rpc/`, compressed
+with gzip. Each request record names the provider, RPC method, parameters and
+ID. Each attempt has its UTC time, HTTP status, any `Retry-After` value and
+the checksum of its response body. The reader backs off on rate limits. After
+an interruption, rerun the same command to reuse validated replies.
+The resulting `data/samples-<start>-<end>-<step>.json` has one row per target.
+Start and end in this filename are Unix seconds.
 
 ## What it does
 
@@ -253,45 +253,38 @@ fee thresholds, run lengths and gas across Base upgrades. Run
 `python3 -B "$L/figures.py"` to redraw both published figures. The script
 includes the plot values, so this also works without cached samples.
 
-The published files and the local cache omit JSON-RPC response IDs and HTTP
-headers. Neither can show whether the November 30 run received a reply with
-the wrong ID or a 429 with a date in `Retry-After`. A retry changes the wait
-between requests. Each pool read still uses the selected block hash.
+On December 1, 2026 UTC, we started with an empty cache and reread the
+November 30 window from 05:00 to 11:00 UTC, every five minutes. The three
+public endpoints returned 938 successful replies, including 219 hash-pinned
+Multicalls. Ethereum dRPC also returned 41 HTTP 429s and one HTTP 408.
+The run resumed from the saved replies after the timeout. We kept the bodies
+of all 980 responses and the request and attempt records.
 
-With the six-hour window cached, replay the original contract replies and
-check both figures against the resulting samples.
+The rebuilt samples matched the November 30 samples byte for byte. Both
+editions' tables, all 219 plotted returns, both SVG files and the quotes and
+gas arithmetic at 10:50 UTC matched. The offline replay reproduced the online
+outputs byte for byte. We used one provider per chain. The original cache has
+partial headers and contract results. It cannot establish which response IDs
+or HTTP statuses the November 30 providers returned.
+
+With the December 1 evidence installed, run the replay from the repository root.
 
 ```bash
-python3 -B "$L/gaps.py" --offline --start 2026-11-30T05:00:00Z --end 2026-11-30T11:00:00Z --step 300
-python3 -B "$L/figures.py" "$L/data/samples-1796014800-1796036400-300.json" --check
+sh "$L/data/replay.sh"
 ```
 
-After the replay, use the saved samples to check the directional probes
-and inspect the two blocks at the widest gap. Start at the repository root.
+The script rebuilds the samples from the recorded HTTP exchanges. It checks
+the chain and reply IDs, the adjacent headers and the hash-pinned Multicall
+results. It compares the samples, text report, value-by-value comparison and
+figure checks with the saved online outputs using `cmp`. The last line is
+`REPLAY OK` when they all match. The individual commands also run from the repository root.
 
 ```bash
-cd lessons/31-gaps-across-chains
-python3 -B - <<'PY'
-import json
-from fractions import Fraction
-from math import ceil
-from analysis import compare, price_atoms, usdc, utc
-from figures import DEFAULT_SAMPLES, PAIRS
-
-rows = json.loads(DEFAULT_SAMPLES.read_text())
-pools = [p for row in rows for p in row["chains"].values()]
-same = sum(p["buy_sqrt_price_x96"] == p["sqrt_price_x96"] == p["sell_sqrt_price_x96"]
-           for p in pools)
-print(f"Both probes matched the stored price at {same}/{len(pools)} pool states")
-gap, target, pair = max((compare(row["chains"], *pair).raw_bps, row["target"], pair)
-                        for row in rows for pair in PAIRS)
-print(utc(target), pair, f"{float(gap):.3f} bp")
-chains = next(row["chains"] for row in rows if row["target"] == target)
-retained = Fraction(1)
-for chain in pair:
-    p = chains[chain]
-    retained *= Fraction(1_000_000 - p["fee"], 1_000_000)
-    print(chain, p["block"], usdc(ceil(price_atoms(p) * p["gas_wei"])), "USDC gas")
-print(f"Break-even gap: {float((1 / retained - 1) * 10_000):.4f} bp")
-PY
+python3 -B "$L/gaps.py" --offline --start 2026-11-30T05:00:00Z --end 2026-11-30T11:00:00Z --step 300 --samples-out "$L/data/replay/samples.json"
+python3 -B "$L/audit.py" "$L/data/replay/samples.json"
+python3 -B "$L/figures.py" "$L/data/replay/samples.json" --check
 ```
+
+In `data/replay/comparison.tsv`, the window rows count how often both probes
+matched the stored price. The 10:50 UTC rows give the peak gap, both blocks,
+the quotes and gas costs for each leg, and the break-even threshold.
