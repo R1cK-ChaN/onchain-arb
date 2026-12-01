@@ -86,4 +86,6 @@ python3 lessons/27-paying-the-builder-from-profit/measure.py --offline
 
 缓存中两份区块头的高度都是 26499325，哈希也都与指定值一致。用这些缓存数据离线回放，复现了表中的三组出价结果和两次收益下限测试的结果。缓存只保存 RPC 的返回值，无法查证当时节点是否返回过 HTTP 429，或回复过与请求不符的 ID。
 
+在已发布的实验中，程序逐笔核对了子区块中回执的交易哈希与发送时返回的哈希。现在，六笔市场准备交易也会逐笔核对。实验没有保存准备交易的回执，因此无法从已发布的结果判断当时是否收到过其他交易的回执。
+
 运行 `python3 lessons/27-paying-the-builder-from-profit/figures.py` 可重新生成图表。

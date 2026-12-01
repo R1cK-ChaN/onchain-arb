@@ -100,6 +100,8 @@ def prepare_market(rpc):
         receipt = rpc("eth_getTransactionReceipt", tx_hash)
         if not receipt or receipt["status"] != "0x1":
             raise RuntimeError(f"Local market setup transaction failed: {tx_hash}")
+        if receipt.get("transactionHash", "").lower() != tx_hash.lower():
+            raise RuntimeError(f"Local market setup receipt hash differs from the requested hash: {tx_hash}")
         return receipt
 
     def bytecode(source, contract):

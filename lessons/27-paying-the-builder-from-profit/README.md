@@ -174,4 +174,9 @@ Replaying the cached reads reproduced the three bid rows and both floor
 outcomes. The cache stores RPC result values only. It cannot show whether
 the endpoint returned HTTP 429 or a reply with a different ID during the run.
 
+The published run checked each measured child receipt against the hash
+returned when the transaction was sent. The six setup transactions also
+have this check now. Their receipts were not saved, so the published
+outputs cannot show whether a setup receipt belonged to another transaction.
+
 Regenerate the figure with `python3 lessons/27-paying-the-builder-from-profit/figures.py`.

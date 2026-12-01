@@ -8,7 +8,27 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from fork_cache import BLOCK, BLOCK_HASH, DATA, cached_endpoint, fetch, pinned_read
-from measure import ALICE, BOB, RECIPIENT, SUSHI, UNI, account_block, main
+from measure import ALICE, BOB, GWEI, RECIPIENT, SUSHI, UNI, account_block, main, prepare_market
+
+
+class MarketSetupTest(unittest.TestCase):
+    def test_rejects_receipt_for_another_transaction(self):
+        sent_hash = f"0x{1:064x}"
+        receipt = {
+            "transactionHash": f"0x{2:064x}", "status": "0x1", "blockNumber": hex(BLOCK + 1),
+            "effectiveGasPrice": hex(2 * GWEI), "contractAddress": "0x" + "ab" * 20,
+        }
+
+        def rpc(method, *params):
+            if method == "eth_sendTransaction":
+                return sent_hash
+            if method == "eth_getTransactionReceipt":
+                self.assertEqual(params, (sent_hash,))
+                return receipt
+
+        with patch("measure.Path.read_text", return_value='{"bytecode":{"object":"0x00"}}'), \
+             patch("measure.cast", return_value="0x"), self.assertRaisesRegex(RuntimeError, "hash"):
+            prepare_market(rpc)
 
 
 class BlockAccountingTest(unittest.TestCase):
