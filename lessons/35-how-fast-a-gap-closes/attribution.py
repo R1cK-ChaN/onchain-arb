@@ -50,8 +50,8 @@ class Leg:
     amount_out: int
 
 
-def decode_leg(log, slots):
-    """Decode one ordinary, one-sided V2 swap (PF-74)."""
+def swap_amounts(log):
+    """Read the four V2 amounts when the event has an output and a net input."""
     topics = log["topics"]
     if len(topics) != 3 or not all(INDEXED_ADDRESS.fullmatch(t) for t in topics[1:]):
         return None
@@ -59,6 +59,17 @@ def decode_leg(log, slots):
     if not V2_DATA.fullmatch(data):
         return None
     in0, in1, out0, out1 = (int(data[i:i + 64], 16) for i in range(2, len(data), 64))
+    if not (out0 or out1) or max(in0 - out0, in1 - out1) <= 0:
+        return None
+    return in0, in1, out0, out1
+
+
+def decode_leg(log, slots):
+    """Decode one ordinary, one-sided V2 swap (PF-74)."""
+    amounts = swap_amounts(log)
+    if amounts is None:
+        return None
+    in0, in1, out0, out1 = amounts
     pool = log["address"].lower()
     token0, token1 = slots[pool]
     if in0 and out1 and in1 == out0 == 0:
@@ -74,16 +85,21 @@ def receipt_cycle(receipt, slots, pools):
         return 0, "failed", None, []
     swaps = [log for log in receipt["logs"] if signature(log) in (V2_TOPIC, V3_TOPIC)]
     watched = [log for log in swaps if signature(log) == V2_TOPIC and log["address"].lower() in pools]
-    count = len({log["address"].lower() for log in watched})
-    legs = [decode_leg(log, slots) for log in watched]
-    if count < 2:
-        return count, ("one_pool" if count else "no_pool"), None, legs
+    seen, legs = set(), []
+    for log in watched:
+        leg = decode_leg(log, slots)
+        legs.append(leg)
+        if leg is not None or swap_amounts(log) is not None:
+            seen.add(log["address"].lower())
+    count = len(seen)
     # Both watched pools already connect the same two tokens. Adding another
     # recognized swap would repeat a token or disconnect the cycle.
-    if len(swaps) != 2:
+    if count == 2 and len(swaps) != 2:
         return count, "extra_swaps", None, legs
     if None in legs:
         return count, "unsupported_swap", None, legs
+    if count < 2:
+        return count, ("one_pool" if count else "no_pool"), None, legs
     a, b = legs
     if a.token_in != b.token_out or b.token_in != a.token_out:
         return count, "not_simple_cycle", None, legs

@@ -3,12 +3,14 @@
 from collections import defaultdict
 from math import isqrt
 
+from attribution import swap_amounts
 from chain import SWAP_TOPIC, SYNC_TOPIC, WETH
 
 
 UNI = "Uniswap V2"
 SUSHI = "SushiSwap"
 FEE_NUM, FEE_DEN = 997, 1000  # PF-4
+MAX_RESERVE = 2**112 - 1
 
 
 def amount_out(size, reserve_in, reserve_out):
@@ -23,17 +25,21 @@ def best_trade(first_in, first_out, second_in, second_out):
     c = FEE_NUM * (FEE_DEN * second_in + FEE_NUM * first_out)
     if a <= b:
         return 0, 0
-    peak = (isqrt(a * b) - b) // c
 
     def least_input(target):
         numerator = FEE_DEN * first_in * target
         denominator = FEE_NUM * (first_out - target)
         return (numerator + denominator - 1) // denominator
 
+    limit = MAX_RESERVE - first_in
+    first_excess = MAX_RESERVE - second_in + 1
+    if first_excess < first_out:
+        limit = min(limit, least_input(first_excess) - 1)
+    peak = min(limit, (isqrt(a * b) - b) // c)
     best_size = best_gain = 0
     for size, step in ((peak, -1), (peak + 1, 1)):
         # The smooth output bounds both floors. Its gain falls away from peak.
-        while size > 0 and a * size // (b + c * size) - size > best_gain:
+        while 0 < size <= limit and a * size // (b + c * size) - size > best_gain:
             tokens = amount_out(size, first_in, first_out)
             # All inputs on this first-hop output step get the same proceeds.
             cheapest = least_input(tokens)
@@ -86,6 +92,8 @@ def reserve_writes(window):
         int(log["blockNumber"], 16), int(log["logIndex"], 16)
     ))
     previous_key = None
+    previous_tx = None
+    seen_hashes = set()
     previous_sync = None
     for log in logs:
         block = int(log["blockNumber"], 16)
@@ -94,11 +102,19 @@ def reserve_writes(window):
         if (key == previous_key or log.get("removed")
                 or not window["first"] <= block <= window["last"]):
             raise ValueError(f"Duplicate, removed or out-of-window log at {key}")
-        previous_key = key
         pool_address = log["address"].lower()
         pool = window["pools"][pool_address]
         tx_hash = log["transactionHash"].lower()
         tx_index = int(log["transactionIndex"], 16)
+        if previous_key is None or previous_key[0] != block:
+            previous_tx = None
+            seen_hashes.clear()
+        if previous_tx != (tx_index, tx_hash):
+            if previous_tx is not None and (tx_index <= previous_tx[0] or tx_hash in seen_hashes):
+                raise ValueError(f"Inconsistent transaction order at {key}")
+            seen_hashes.add(tx_hash)
+            previous_tx = tx_index, tx_hash
+        previous_key = key
         topic = log["topics"][0].lower()
         if topic == SYNC_TOPIC:
             reserves = words(log, 2)
@@ -117,7 +133,10 @@ def reserve_writes(window):
                     or previous_sync["block"] != block or previous_sync["log_index"] + 1 != index
                     or previous_sync["tx_index"] != tx_index or previous_sync["tx_hash"] != tx_hash):
                 raise ValueError(f"Swap without its preceding Sync at {key}")
-            in0, in1, out0, out1 = words(log, 4)
+            amounts = swap_amounts(log)
+            if amounts is None:
+                raise ValueError(f"Malformed Swap at {key}")
+            in0, in1, out0, out1 = amounts
             delta = weth_first(pool, (in0 - out0, in1 - out1))
             previous_sync.update(trigger="swap", swap_weth_delta=delta[0],
                                  swap_countertoken_delta=delta[1])

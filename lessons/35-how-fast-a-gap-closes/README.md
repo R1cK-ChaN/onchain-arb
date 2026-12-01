@@ -16,8 +16,10 @@ python3 "$L/measure.py" --offline
 ```
 
 The first command checks the chain ID and block headers with MEV Blocker.
-With a checked cache and matching boundary hashes, it reuses the saved pool
-reads, logs and receipts. That run can finish without contacting dRPC.
+Before reusing a checked cache, it compares the number, hash, parent hash
+and timestamp of the parent, first and last blocks with their saved headers.
+It then reuses the saved pool reads, logs and receipts. That run can
+finish without contacting dRPC.
 For a fresh comparison, set `L` to a copy of the lesson with an empty
 `data/` directory and rerun the first command. It reads historical pool
 state through Multicall3 and compares logs and receipts from the free
@@ -33,13 +35,17 @@ to select another inclusive finalized range.
 
 1. Look up the three WETH pairs at both factories. Read token order and
    reserves at the parent of the first block. Use the parent hash and
-   final block hash for state calls. Check the USDC pools against PF-103.
-   [Factories](../../docs/protocol-facts.md#pf-2) · [Reserves](../../docs/protocol-facts.md#pf-3) · [USDC pools](../../docs/protocol-facts.md#pf-103) · [Multicall3](../../docs/protocol-facts.md#pf-22)
+   final block hash for state calls. On fresh reads and cache hits, check
+   each pair label against the ordered token addresses and the USDC pool
+   addresses against PF-103.
+   [Factories](../../docs/protocol-facts.md#pf-2) · [Token order](../../docs/protocol-facts.md#pf-24) · [Reserves](../../docs/protocol-facts.md#pf-3) · [USDC pools](../../docs/protocol-facts.md#pf-103) · [Multicall3](../../docs/protocol-facts.md#pf-22)
 2. Require both providers to return the same watched logs. Sort them by block
-   and block-wide log index. A `Sync` replaces the emitting pool's reserves. A `Swap` immediately following
-   it identifies the trade. Check its two net amounts against the reserve
-   changes. A `Sync` without a following swap still counts. Carry both
-   pools forward between writes. Check the six reconstructed end states
+   and block-wide log index. Check that transaction indices follow log order
+   within each block. A `Sync` replaces the emitting pool's reserves. To label
+   it a trade, require an adjacent `Swap` from the same pool and transaction,
+   both indexed addresses, an output and a net input. Check the two net amounts
+   against the reserve changes. A `Sync` without a following swap still counts.
+   Carry both pools forward between writes. Check the six reconstructed end states
    against a pinned reserve read. [Reserve writes](../../docs/protocol-facts.md#pf-5) · [Swap order](../../docs/protocol-facts.md#pf-150)
 3. After each write, test both directions against the two-fee band by
    integer cross-multiplication. An episode opens when the marginal gain
@@ -51,16 +57,18 @@ to select another inclusive finalized range.
    or still open at the end. Measure duration only when both ends are known.
    [Lesson 1](../01-two-pool-gap/) · [Fee band](../../docs/protocol-facts.md#pf-133)
 4. At the opening reserves, size a WETH round trip with lesson 1's integer
-   search. Quote both hops with contract rounding. The smooth curve bounds
+   search. Quote both hops with contract rounding. Limit the input so each
+   pool can store its reserves after its hop. The smooth curve bounds
    the search. Of the inputs buying the same first-hop output, the smallest
-   gives the largest gain. A positive marginal gain can still yield zero
-   after rounding. The JSON gives the opening input and gain in wei. For a
+   gives the largest gain. Rounding or a full input reserve can leave zero
+   feasible gain. The JSON gives the opening input and gain in wei. For a
    gap inherited from the parent, the opening position, reserves, input and
    gain are all `null`.
-   [Swap arithmetic](../../docs/protocol-facts.md#pf-4)
+   [Swap arithmetic](../../docs/protocol-facts.md#pf-4) · [Reserve capacity](../../docs/protocol-facts.md#pf-23)
 5. Check each receipt used for attribution against the second provider.
-   Its identity, sender, target, status and every log must agree. Reject the
-   receipt if either provider marks any log as removed.
+   Its identity, sender, target, status and every log must agree. Compare hex
+   fields by their value. Check each receipt's bloom against the presence of logs.
+   Reject the receipt if either provider marks any log as removed.
    Count the watched pools with a swap in the closing receipt. For a
    two-pool arbitrage, apply lesson 21's rule. The swaps must run in
    opposite directions, one intermediate amount must match exactly, and
@@ -210,3 +218,12 @@ a missing standalone `Sync`, a missing swap on another venue and a transfer
 that only one provider marked as removed. The figure test counts the gaps
 from the opening and closing blocks in the episode table and checks each
 row of dots against that count.
+
+Replaying blocks 16,805,000–16,805,499 and 16,805,500–16,805,999 from cache
+reproduced both full reports. All 18 opening quotes fit both pools. At their
+shared boundary, the two snapshots agree on the header and all six pools'
+reserves. All 18 saved receipts pass the bloom check. The cache keeps decoded
+pool reads and a digest of the second provider's logs and receipt fields.
+Checking the original Multicall3 offsets, a past online header comparison,
+the second provider's blooms or the RPC IDs, errors and retry delays would
+require the original responses and retry records.

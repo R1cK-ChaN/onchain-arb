@@ -24,7 +24,11 @@ def log(index, pool="pool", topic=chain.SYNC_TOPIC):
 def receipt(logs):
     return {"transactionHash": "tx", "transactionIndex": "0x2", "status": "0x1",
             "blockHash": "block", "blockNumber": "0xa", "from": "user", "to": "router",
-            "logs": logs}
+            "logsBloom": "0x" + f"{int(bool(logs)):0512x}", "logs": logs}
+
+
+def response(value):
+    return io.BytesIO(json.dumps(value).encode())
 
 
 class ChainTests(unittest.TestCase):
@@ -160,6 +164,49 @@ class ChainTests(unittest.TestCase):
             with self.subTest(wrong=wrong), self.assertRaises(ValueError):
                 chain.checked_receipt("tx", wrong, [swap], {"pool"})
 
+    def test_bloom_agrees_with_log_presence(self):
+        for logs, bloom in (([log(2)], 0), ([], 1)):
+            whole = {**receipt(logs), "logsBloom": "0x" + f"{bloom:0512x}"}
+            whole[chain.RECEIPT_CHECK] = chain.receipt_digest(whole)
+            with self.subTest(bloom=bloom), self.assertRaisesRegex(ValueError, "bloom"):
+                chain.checked_receipt("tx", whole, logs, {"pool"})
+
+    @patch("chain.rpc")
+    def test_independent_receipt_bloom_is_checked(self, rpc):
+        logs = [log(2)]
+        primary = receipt(logs)
+        rpc.side_effect = [[primary], [{**primary, "logsBloom": "0x" + "00" * 256}]]
+        with TemporaryDirectory() as temporary, patch("chain.DATA", Path(temporary)):
+            with self.assertRaisesRegex(ValueError, "bloom"):
+                chain.load_receipts({"logs": logs, "pools": {"pool"}}, ["tx"])
+
+    def test_receipt_hex_case(self):
+        pool = chain.USDC_POOLS["Uniswap V2"]
+        event = {**log(2, pool), "blockHash": "0xabcd", "transactionHash": "0xdead", "data": "0xcafe"}
+        mixed = {**event, "address": "0x" + pool[2:].upper(), "data": "0xCAFE",
+                 "topics": ["0x" + chain.SYNC_TOPIC[2:].upper()], "transactionHash": "0xDEAD",
+                 "blockHash": "0xABCD"}
+        primary = {**receipt([mixed]), "blockHash": "0xabcd", "transactionHash": "0xdead",
+                   "from": pool, "to": None}
+        other = {**primary, "from": mixed["address"], "logs": [event]}
+        primary[chain.RECEIPT_CHECK] = chain.receipt_digest(other)
+        self.assertIs(chain.checked_receipt("0xdead", primary, [event], {pool}), primary)
+        legacy = {key: value for key, value in primary.items() if key not in ("logsBloom", chain.RECEIPT_CHECK)}
+        legacy["logs"] = [dict(mixed, removed=None)]
+        primary[chain.RECEIPT_CHECK] = chain.digest(legacy)
+        self.assertIs(chain.checked_receipt("0xdead", primary, [event], {pool}), primary)
+
+    def test_multicall_items_cannot_alias(self):
+        for second_offset, expected in ((192, [7, 11]), (64, None)):
+            fields = (32, 2, 64, second_offset, 1, 64, 32, 7, 1, 64, 32, 11)
+            encoded = "0x" + "".join(chain.word(value) for value in fields)
+            if expected is None:
+                with self.assertRaisesRegex(ValueError, "offset"):
+                    chain.decode_multicall(encoded, 2)
+            else:
+                self.assertEqual([int.from_bytes(raw, "big") for raw in chain.decode_multicall(encoded, 2)],
+                                 expected)
+
     def test_multicall_rejects_missing_or_malformed_answers(self):
         # One (true, bytes) tuple containing a single word.
         encoded = "0x" + "".join(chain.word(n) for n in (32, 1, 32, 1, 64, 32, 9))
@@ -167,6 +214,10 @@ class ChainTests(unittest.TestCase):
         for reply, count in ((encoded, 2), (encoded[:-2], 1), ("0x", 1)):
             with self.assertRaises(ValueError):
                 chain.decode_multicall(reply, count)
+        short = "0x" + "".join(chain.word(value) for value in (32, 1, 32, 1, 64, 1)) + "ab"
+        self.assertEqual(chain.decode_multicall(short + "00" * 31, 1), [b"\xab"])
+        with self.assertRaisesRegex(ValueError, "truncated"):
+            chain.decode_multicall(short, 1)
 
     @patch("chain.time.sleep")
     @patch("chain.urllib.request.urlopen")
@@ -176,6 +227,45 @@ class ChainTests(unittest.TestCase):
         urlopen.side_effect = [limited, io.BytesIO(json.dumps(reply).encode())]
         self.assertEqual(chain.rpc([("eth_chainId", []), ("eth_chainId", [])]), ["a", "b"])
         sleep.assert_any_call(7)
+
+    @patch("chain.time.sleep")
+    def test_rpc_validates_all_ids_before_errors(self, sleep):
+        limit = {"code": 429, "message": "rate limit"}
+        for replies, count in (({"id": True, "result": "0x1"}, 1),
+                               ({"id": 999, "error": limit}, 1),
+                               ([{"id": 1, "error": limit}, {"id": 1, "result": "0x1"}], 2)):
+            good = [{"id": index + 1, "result": "0x1"} for index in range(count)]
+            with self.subTest(replies=replies), patch("chain.urllib.request.urlopen",
+                    side_effect=[response(replies), response(good)]) as send:
+                with self.assertRaisesRegex(ValueError, "ID"):
+                    chain.rpc([("eth_chainId", [])] * count)
+                self.assertEqual(send.call_count, 1)
+
+    @patch("chain.time.time", return_value=0)
+    @patch("chain.time.sleep")
+    @patch("chain.urllib.request.urlopen")
+    def test_retry_after_http_date(self, urlopen, sleep, clock):
+        limited = urllib.error.HTTPError(chain.RPC_URL, 429, "busy",
+                                         {"Retry-After": "Thu, 01 Jan 1970 00:02:00 GMT"}, None)
+        urlopen.side_effect = [limited, response({"id": 1, "result": "0x1"})]
+        self.assertEqual(chain.rpc([("eth_chainId", [])]), ["0x1"])
+        sleep.assert_any_call(120)
+
+    @patch("chain.time.sleep")
+    def test_rpc_limit_codes_and_messages(self, sleep):
+        for code, message, retry in ((-32602, "invalid block 42901", False),
+                                     (-32005, "Limit exceeded", True),
+                                     (-32000, "HTTP 429", True)):
+            replies = [response({"id": 1, "error": {"code": code, "message": message}}),
+                       response({"id": 1, "result": "0x1"})]
+            with self.subTest(message=message), patch("chain.urllib.request.urlopen", side_effect=replies) as send:
+                if retry:
+                    self.assertEqual(chain.rpc([("eth_chainId", [])]), ["0x1"])
+                    self.assertEqual(send.call_count, 2)
+                else:
+                    with self.assertRaisesRegex(ValueError, message):
+                        chain.rpc([("eth_chainId", [])])
+                    self.assertEqual(send.call_count, 1)
 
     @patch("chain.rpc", side_effect=AssertionError("offline must not access the RPC"))
     def test_offline_requires_a_cache(self, rpc):

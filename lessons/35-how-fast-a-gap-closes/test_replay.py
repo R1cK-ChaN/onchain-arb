@@ -142,6 +142,34 @@ class ReplayTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "zero reserve"):
             replay_window(window([], initial=(0, 1000), final=(0, 1000)))
 
+    def test_malformed_swap_cannot_label_write(self):
+        for reserves, amounts, indexed in (
+            ((1100, 1000), (100, 0, 0, 0), True),
+            ((1100, 910), (100, 0, 0, 90), False),
+            ((1000, 990), (10, 0, 10, 10), True),
+        ):
+            sync = log(address(1), 12, 3, 20, SYNC_TOPIC, reserves)
+            swap = log(address(1), 12, 3, 21, SWAP_TOPIC, amounts)
+            if not indexed:
+                swap["topics"] = [SWAP_TOPIC]
+            with self.subTest(amounts=amounts, indexed=indexed), self.assertRaisesRegex(ValueError, "Swap"):
+                replay_window(window([sync, swap], final=reserves))
+
+    def test_swap_with_same_token_repayment_keeps_its_net_amounts(self):
+        sync = log(address(1), 12, 3, 20, SYNC_TOPIC, (1100, 910))
+        swap = log(address(1), 12, 3, 21, SWAP_TOPIC, (101, 0, 1, 90))
+        episode, = replay_window(window([sync, swap], final=(1100, 910)))
+        self.assertEqual(episode["opening"]["trigger"], "swap")
+        self.assertEqual(episode["opening"]["swap_countertoken_delta"], 100)
+
+    def test_transaction_order_follows_block_log_order(self):
+        opening = log(address(1), 12, 9, 4, SYNC_TOPIC, (1100, 1000))
+        earlier = log(address(1), 12, 2, 6, SYNC_TOPIC, (1000, 1000))
+        for closing in (earlier, dict(earlier, transactionIndex="0x9"),
+                        dict(earlier, transactionIndex="0xa", transactionHash=opening["transactionHash"])):
+            with self.subTest(closing=closing), self.assertRaisesRegex(ValueError, "transaction"):
+                replay_window(window([closing, opening]))
+
     def test_rejects_missing_or_mismatched_data(self):
         with self.assertRaisesRegex(ValueError, "end state"):
             replay_window(window([], final=(600, 1000)))
@@ -158,6 +186,17 @@ class ReplayTest(unittest.TestCase):
 
 
 class SizingTest(unittest.TestCase):
+    def test_optimum_fits_both_input_reserves(self):
+        maximum = 2**112 - 1
+        for reserves, expected in (
+            ((100, 1000, maximum, maximum), (0, 0)),
+            ((100, 1000, maximum - 9, maximum), (1, 7)),
+            ((maximum - 2, maximum, 100, 1000), (2, 7)),
+            ((maximum, maximum, 100, 1000), (0, 0)),
+        ):
+            with self.subTest(reserves=reserves):
+                self.assertEqual(best_trade(*reserves), expected)
+
     def test_usdc_to_weth_quote_floors_to_the_wei(self):
         usdc, weth = 10**6, 10**18
         self.assertEqual(amount_out(1_000 * usdc, 2_000_000 * usdc, 1_000 * weth),

@@ -5,11 +5,14 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import tempfile
 import time
 import urllib.error
 import urllib.request
 from collections import defaultdict
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 RPC_URL = "https://rpc.mevblocker.io"
@@ -44,6 +47,30 @@ LOG_FIELDS = ("blockNumber", "blockHash", "transactionHash", "transactionIndex",
 RECEIPT_CHECK = "drpc_receipt_v2_sha256"  # Includes each log's removal flag.
 
 
+def retry_delay(header, fallback):
+    if not header:
+        return fallback
+    try:
+        seconds = int(header)
+    except ValueError:
+        try:
+            date = parsedate_to_datetime(header)
+            if date.tzinfo is None:
+                date = date.replace(tzinfo=timezone.utc)
+            seconds = date.timestamp() - time.time()
+        except (ValueError, TypeError, OverflowError):
+            return fallback
+    return max(fallback, seconds)
+
+
+def rate_limited(error):
+    if isinstance(error, dict):
+        if error.get("code") in (429, -32005):
+            return True
+        error = error.get("message", "")
+    return re.search(r"too many requests|rate limit|\b429\b", str(error), re.IGNORECASE) is not None
+
+
 def rpc(calls, url=RPC_URL):
     """Send a small batch. Retry throttling and transient transport errors."""
     messages = [
@@ -62,21 +89,25 @@ def rpc(calls, url=RPC_URL):
                 replies = json.load(response)
             if isinstance(replies, dict):
                 replies = [replies]
+            if not isinstance(replies, list) or len(replies) != len(messages):
+                raise ValueError("incomplete JSON-RPC batch")
+            by_id = {}
             for item in replies:
-                if "error" in item:
-                    detail = str(item["error"])
-                    if any(x in detail.lower() for x in ("rate limit", "too many requests", "429")):
-                        raise OSError(detail)
-                    raise ValueError(f"RPC error: {detail}")
-            by_id = {r["id"]: r["result"] for r in replies}
-            if len(replies) != len(calls) or set(by_id) != set(range(1, len(calls) + 1)):
-                raise ValueError("incomplete or duplicate JSON-RPC batch")
-            return [by_id[m["id"]] for m in messages]
+                reply_id = item.get("id") if isinstance(item, dict) else None
+                if type(reply_id) is not int or not 1 <= reply_id <= len(messages) or reply_id in by_id:
+                    raise ValueError("unexpected or duplicate JSON-RPC response ID")
+                by_id[reply_id] = item
+            errors = [item["error"] for item in replies if "error" in item]
+            for error in errors:
+                if not rate_limited(error):
+                    raise ValueError(f"RPC error: {error}")
+            if errors:
+                raise OSError(str(errors[0]))
+            return [by_id[message["id"]]["result"] for message in messages]
         except urllib.error.HTTPError as error:
             if error.code not in (408, 429, 500, 502, 503, 504):
                 raise RuntimeError(f"RPC returned HTTP {error.code} on {url}") from error
-            delay = error.headers.get("Retry-After", "")
-            wait = max(wait, int(delay)) if delay.isdecimal() else wait
+            wait = retry_delay(error.headers.get("Retry-After") if error.headers else None, wait)
             reason = f"HTTP {error.code}"
         except (OSError, http.client.IncompleteRead, json.JSONDecodeError) as error:
             reason = str(error)
@@ -110,10 +141,21 @@ def digest(value):
     return hashlib.sha256(serialized.encode()).hexdigest()
 
 
-def check_digest(actual, expected, label):
+def normalize_hex(value):
+    if isinstance(value, dict):
+        return {key: normalize_hex(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [normalize_hex(item) for item in value]
+    if isinstance(value, str) and value.startswith(("0x", "0X")):
+        return value.lower()
+    return value
+
+
+def check_digest(record, expected, label):
+    """Also accept an exact match to a cache written before case normalization."""
     if not expected:
         raise ValueError(f"missing independent check for {label}; run once online")
-    if actual != expected:
+    if digest(normalize_hex(record)) != expected and digest(record) != expected:
         raise ValueError(f"providers disagree on {label}")
 
 
@@ -149,15 +191,18 @@ def decode_multicall(result, count):
     if number(0) != 32 or number(32) != count:
         raise ValueError("wrong Multicall3 result count")
     outputs = []
+    next_item = 64 + 32 * count
     for i in range(count):
         item = 64 + number(64 + 32 * i)
+        if item != next_item:
+            raise ValueError("unexpected Multicall3 item offset")
         if number(item) != 1 or number(item + 32) != 64:
             raise ValueError("failed Multicall3 read")
         size = number(item + 64)
-        payload = data[item + 96:item + 96 + size]
-        if len(payload) != size:
+        next_item = item + 96 + (size + 31) // 32 * 32
+        if next_item > len(data):
             raise ValueError("truncated Multicall3 value")
-        outputs.append(payload)
+        outputs.append(data[item + 96:item + 96 + size])
     return outputs
 
 
@@ -176,6 +221,29 @@ def reserves(data):
     return values
 
 
+def check_pools(pools):
+    """Check the six decoded pool records before using their reserve units."""
+    remaining = {(symbol, venue) for symbol in TOKENS for venue in FACTORIES}
+    for address_key, pool in pools.items():
+        symbol, venue = pool["symbol"], pool["venue"]
+        if (symbol, venue) not in remaining:
+            raise ValueError(f"unexpected or duplicate pool for {symbol} on {venue}")
+        remaining.remove((symbol, venue))
+        if [pool["token0"], pool["token1"]] != sorted((WETH, TOKENS[symbol])):
+            raise ValueError(f"token getters disagree with {symbol} factory lookup or token order")
+        if symbol == "USDC" and address_key != USDC_POOLS[venue]:
+            raise ValueError("WETH/USDC factory result differs from PF-103")
+        for values in (pool["initial"], pool["final"]):
+            if len(values) != 2 or any(type(value) is not int or not 0 <= value < 2**112 for value in values):
+                raise ValueError("reserve out of range")
+        start = pool["initial"]
+        weth_reserve = start[0] if pool["token0"] == WETH else start[1]
+        if not min(start) or weth_reserve < MIN_WETH:
+            raise ValueError(f"{venue} WETH/{symbol} fails the 100 WETH opening depth screen")
+    if remaining:
+        raise ValueError("missing tracked pools")
+
+
 def get_pools(parent_hash, last_hash):
     specs = [(symbol, venue) for symbol in TOKENS for venue in FACTORIES]
     calls = [(FACTORIES[v], GET_PAIR + word(WETH) + word(TOKENS[s])) for s, v in specs]
@@ -187,18 +255,11 @@ def get_pools(parent_hash, last_hash):
     final = multicall([(pool, RESERVES) for pool in pairs], last_hash)
     pools = {}
     for i, ((symbol, venue), pool) in enumerate(zip(specs, pairs, strict=True)):
-        if symbol == "USDC" and pool != USDC_POOLS[venue]:
-            raise ValueError("WETH/USDC factory result differs from PF-103")
         offset = 3 * i
         token0, token1 = map(address, initial[offset:offset + 2])
-        if {token0, token1} != {WETH, TOKENS[symbol]}:
-            raise ValueError(f"token getters disagree with {symbol} factory lookup")
-        start = reserves(initial[offset + 2])
-        weth_reserve = start[0] if token0 == WETH else start[1]
-        if not min(start) or weth_reserve < MIN_WETH:
-            raise ValueError(f"{venue} WETH/{symbol} fails the 100 WETH opening depth screen")
         pools[pool] = {"symbol": symbol, "venue": venue, "token0": token0, "token1": token1,
-                       "initial": start, "final": reserves(final[i])}
+                       "initial": reserves(initial[offset + 2]), "final": reserves(final[i])}
+    check_pools(pools)
     return pools
 
 
@@ -242,13 +303,13 @@ def check_headers(headers, first, last):
         raise ValueError("window extends past the finalized head")
     by_height = {}
     for h in headers.values():
-        if by_height.setdefault(h["number"], h["hash"]) != h["hash"]:
-            raise ValueError("conflicting headers at the same height")
-    for h in headers.values():
-        if by_height.get(h["number"] - 1, h["parentHash"]) != h["parentHash"]:
-            raise ValueError("consecutive headers disagree")
-    if (first, last) == (FIRST, LAST) and headers["last"]["hash"] != END_HASH:
+        for height, field in ((h["number"], "hash"), (h["number"] - 1, "parentHash")):
+            block_hash = h[field].lower()
+            if by_height.setdefault(height, block_hash) != block_hash:
+                raise ValueError(f"conflicting header hashes at {height}")
+    if (first, last) == (FIRST, LAST) and by_height[last] != END_HASH:
         raise ValueError("sample end hash differs from the published observation")
+    return by_height
 
 
 def load_window(first=FIRST, last=LAST, offline=False):
@@ -267,30 +328,33 @@ def load_window(first=FIRST, last=LAST, offline=False):
         headers = {k: header(b, heights[k]) for k, b in zip(heights, blocks, strict=True)}
         check_headers(headers, first, last)
         # Only reuse a snapshot if its numbered headers still match the chain.
-        if (not cached or "drpc_logs_sha256" not in cached
-                or any(cached["headers"][k]["hash"] != headers[k]["hash"]
-                       for k in ("parent", "first", "last"))):
+        boundaries = ("parent", "first", "last")
+        if (not cached or "drpc_logs_sha256" not in cached or any(
+                cached["headers"][key]["hash"].lower() != headers[key]["hash"].lower() for key in boundaries)):
             pools = get_pools(headers["parent"]["hash"], headers["last"]["hash"])
             result = {"first": first, "last": last, "headers": headers, "pools": pools,
                       "logs": get_logs(first, last, pools),
-                      "drpc_logs_sha256": digest(get_logs(first, last, pools, CHECK_RPC))}
+                      "drpc_logs_sha256": digest(normalize_hex(get_logs(first, last, pools, CHECK_RPC)))}
+        elif any(normalize_hex(cached["headers"][key]) != normalize_hex(headers[key]) for key in boundaries):
+            raise ValueError("cached boundary header differs from its pinned header")
     headers = result["headers"]
-    check_headers(headers, first, last)
+    block_hashes = check_headers(headers, first, last)
     if result["first"] != first or result["last"] != last:
         raise ValueError("cached window does not match requested bounds")
-    check_digest(digest(result["logs"]), result.get("drpc_logs_sha256"), "window logs")
-    # Compare hashes where logs repeat a height and at the two known boundary heights.
-    block_hashes = {h["number"]: h["hash"] for h in headers.values()}
+    check_digest(result["logs"], result.get("drpc_logs_sha256"), "window logs")
+    if result is cached:
+        check_pools(result["pools"])
     for log in result["logs"]:
         height = int(log["blockNumber"], 16)
-        if block_hashes.setdefault(height, log["blockHash"]) != log["blockHash"]:
+        block_hash = log["blockHash"].lower()
+        if block_hashes.setdefault(height, block_hash) != block_hash:
             raise ValueError(f"conflicting hashes at {height}")
     if result is not cached:
         save(path, result)
     return result
 
 
-def receipt_digest(receipt):
+def receipt_record(receipt):
     if not receipt:
         raise ValueError("missing receipt")
     fields = ("transactionHash", "blockHash", "blockNumber", "transactionIndex", "from", "to", "status")
@@ -299,15 +363,28 @@ def receipt_digest(receipt):
         {k: event[k] for k in LOG_FIELDS} | {"removed": event.get("removed")}
         for event in receipt["logs"]
     ]
-    return digest(record)
+    return record
+
+
+def receipt_digest(receipt):
+    return digest(normalize_hex(receipt_record(receipt)))
+
+
+def check_receipt_bloom(receipt):
+    if not receipt:
+        raise ValueError("missing receipt")
+    bloom, logs = receipt.get("logsBloom"), receipt.get("logs")
+    if not isinstance(bloom, str) or not isinstance(logs, list) or bool(int(bloom, 16)) != bool(logs):
+        raise ValueError("receipt bloom disagrees with logs")
 
 
 def checked_receipt(tx_hash, receipt, expected, pools):
-    if not receipt or receipt["transactionHash"].lower() != tx_hash or int(receipt["status"], 16) != 1:
+    if not receipt or receipt["transactionHash"].lower() != tx_hash.lower() or int(receipt["status"], 16) != 1:
         raise ValueError(f"missing or unsuccessful receipt for {tx_hash}")
-    check_digest(receipt_digest(receipt), receipt.get(RECEIPT_CHECK), f"receipt {tx_hash}")
+    check_receipt_bloom(receipt)
+    check_digest(receipt_record(receipt), receipt.get(RECEIPT_CHECK), f"receipt {tx_hash}")
     for key in ("blockHash", "blockNumber", "transactionIndex"):
-        if any(e[key] != receipt[key] for e in expected):
+        if any(e[key].lower() != receipt[key].lower() for e in expected):
             raise ValueError(f"wrong {key} in receipt for {tx_hash}")
     watched = []
     previous_log_index = None
@@ -316,13 +393,13 @@ def checked_receipt(tx_hash, receipt, expected, pools):
         if previous_log_index is not None and log_index != previous_log_index + 1:
             raise ValueError(f"nonconsecutive log indices in receipt for {tx_hash}")
         previous_log_index = log_index
-        if event.get("removed") or any(event[k] != receipt[k] for k in
+        if event.get("removed") or any(event[k].lower() != receipt[k].lower() for k in
                                        ("blockHash", "blockNumber", "transactionIndex", "transactionHash")):
             raise ValueError(f"wrong log identity in receipt for {tx_hash}")
         if (event["address"].lower() in pools and event["topics"]
                 and event["topics"][0].lower() in (SYNC_TOPIC, SWAP_TOPIC)):
             watched.append({k: event[k] for k in LOG_FIELDS})
-    if watched != expected:
+    if normalize_hex(watched) != normalize_hex(expected):
         raise ValueError(f"receipt and getLogs disagree on watched logs in {tx_hash}")
     return receipt
 
@@ -354,6 +431,7 @@ def load_receipts(window, hashes, offline=False):
         for h, reply, check in zip(chunk, replies, checks, strict=True):
             if not reply:
                 raise ValueError(f"missing receipt for {h}")
+            check_receipt_bloom(check)
             reply = {**reply, RECEIPT_CHECK: receipt_digest(check)}
             result[h] = checked_receipt(h, reply, expected[h], window["pools"])
             save(paths[h], reply)

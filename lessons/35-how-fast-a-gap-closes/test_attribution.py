@@ -2,7 +2,7 @@
 
 import unittest
 
-from attribution import V2_TOPIC, V3_TOPIC, classify_closers, receipt_hashes
+from attribution import V2_TOPIC, V3_TOPIC, classify_closers, receipt_cycle, receipt_hashes
 
 
 def address(i):
@@ -81,13 +81,22 @@ class AttributionTest(unittest.TestCase):
         self.assertEqual([results[t["transactionHash"]]["pool_count"] for t in txs], [1, 0])
         self.assertTrue(all(r["gain_raw"] is None for r in results.values()))
 
+    def test_malformed_single_swap_has_no_pool_coverage(self):
+        for event in (swap(UNI, 100, 0, 0, 0), dict(swap(UNI, 100, 0, 0, 90), topics=[V2_TOPIC])):
+            with self.subTest(event=event):
+                self.assertEqual(receipt_cycle(receipt(3, [event]), SLOTS, POOLS)[:2],
+                                 (0, "unsupported_swap"))
+        first, second = clockwise(100, 101)
+        malformed = dict(second, topics=[V2_TOPIC])
+        self.assertEqual(receipt_cycle(receipt(3, [first, malformed]), SLOTS, POOLS)[:2],
+                         (1, "unsupported_swap"))
+
     def test_both_pools_can_fail_the_census_rule(self):
         first, second = clockwise(100, 101)
         for logs, reason in (
             ([first, swap(SUSHI, 6_999, 0, 0, 101)], "amount_mismatch"),
             ([first, swap(SUSHI, 0, 100, 101, 0)], "not_simple_cycle"),
             ([first, swap(SUSHI, 1, 1, 0, 101)], "unsupported_swap"),
-            ([first, dict(second, topics=[V2_TOPIC])], "unsupported_swap"),
             ([first, second, first], "extra_swaps"),
             ([first, second, swap(OTHER, 0, 0, 0, 0, 0, topic=V3_TOPIC)], "extra_swaps"),
             (clockwise(100, 100), "no_gain"),
