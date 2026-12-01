@@ -7,15 +7,19 @@ The two swaps and the repayment happen in one call (PF-9).
 
 ## Run it
 
-From the repository root, with Foundry installed:
+Run from the repository root with Python 3, Foundry and solc 0.8.30 installed.
 
 ```bash
-FORK_BLOCK=26527219 ~/.foundry/bin/forge test --root lessons/04-flash-swap -vv
+python3 -B lessons/04-flash-swap/measure.py --provider https://eth.drpc.org
 ```
 
-The test defaults to this block. Foundry reads missing mainnet state from a
-free public RPC endpoint and executes all swaps and reverts locally. Set
-`RPC_URL` to a free Ethereum endpoint that serves the pinned block if needed.
+Forge runs the current tests at block 26527219. At block 26499359 it runs
+the original funded and flash timers, then repeats both routes with the
+smaller input. Starting with an empty `data/` requires Git revision
+`2b92c82` in the local history to recover the original tests. Swaps and reverts execute inside
+Forge. At each block, one Multicall3 read supplies both pools' reserves
+for an independent integer check (PF-22). If interrupted, run the same
+command again. It reuses successful reads from this provider in `data/`.
 
 ## What it does
 
@@ -97,12 +101,40 @@ this experiment.
 
 ## Offline checks
 
-With Foundry and solc 0.8.30 installed, run from the repository root:
+On 2026-12-01 UTC we started with an empty `data/`. The earlier lesson
+had saved reserve values and figure inputs. We found no original request
+or reply files. PublicNode returned HTTP 403 for the reserve read at
+26527219. dRPC supplied the fork state for both blocks. The rerun saved
+163 HTTP attempts, including 26 rate-limit replies and the refusal.
+The two `fork-*.sqlite3` files keep the block headers and raw response
+bodies with their provider, method, parameters, UTC time, attempt number,
+HTTP status and `Retry-After`. The four compressed Forge JSON files keep
+the test results, gas, logs and call traces. Forge sent no transactions,
+so these runs have no send hashes or receipts.
+
+All 40 comparisons matched. At 26527219 they cover both table columns,
+the losing quote, both repayments and the 98,705 gas difference. At
+26499359 the original timers differed by 91,067 gas, and reducing the
+input added 146,345,320 wei on each route. Replaying the saved reads and
+traces reproduced the online report and the published SVG byte for byte.
+
+Run these commands from the repository root with the evidence in `data/`.
+
+```bash
+L=lessons/04-flash-swap
+python3 -B "$L/measure.py" --offline
+python3 -B "$L/figures.py" --offline > "$L/data/replayed.svg"
+sh "$L/data/replay.sh"
+```
+
+Python checks the saved replies and test results, recalculates the quotes
+and redraws the figure. The shell script compares both outputs with the
+online files. Replay requires no node or network access.
+
+The fixture tests also run on a fresh checkout with Foundry and solc 0.8.30.
 
 ```bash
 python3 -B -m unittest discover -s lessons/04-flash-swap -v
-python3 lessons/04-flash-swap/figures.py
 ```
 
-The tests use saved reserve values to check sizing and reproduce the SVG
-byte for byte. The swap scenarios also need the pinned fork state.
+They check integer sizing, figure rendering, request recording and replay.

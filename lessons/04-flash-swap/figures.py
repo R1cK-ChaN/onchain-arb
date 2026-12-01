@@ -1,6 +1,8 @@
 """Draw the fork comparison from the lesson's recorded results."""
 
+import argparse
 from pathlib import Path
+import sys
 
 WETH = 10**18
 
@@ -13,10 +15,10 @@ TRADES = (
 )
 
 
-def render():
-    whole, fraction = divmod(PROFIT_WEI, WETH)
+def render(block=BLOCK, profit_wei=PROFIT_WEI, trades=TRADES):
+    whole, fraction = divmod(profit_wei, WETH)
     rows = []
-    for index, (name, start_wei, gas) in enumerate(TRADES):
+    for index, (name, start_wei, gas) in enumerate(trades):
         label_y = 157 + 42 * index
         width = 288 * gas / 250_000
         rows.append(f'''  <text x="16" y="{label_y}">{name} ({start_wei // WETH} WETH at start)</text>
@@ -37,7 +39,7 @@ def render():
   </style>
   <rect class="paper" width="320" height="280" fill="white"/>
   <text x="16" y="27" font-size="18" font-weight="bold">{title}</text>
-  <text x="16" y="49">Fork of block {BLOCK}</text>
+  <text x="16" y="49">Fork of block {block}</text>
   <text x="16" y="80">Profit before gas on either trade</text>
   <text x="16" y="104" font-size="20" font-weight="bold">{whole}.{fraction:018d} WETH</text>
   <text x="16" y="135" font-weight="bold">Gas used per call</text>
@@ -52,6 +54,13 @@ def render():
 
 
 if __name__ == "__main__":
-    directory = Path(__file__).resolve().parent / "figures"
-    directory.mkdir(exist_ok=True)
-    (directory / "funding-and-gas.svg").write_text(render(), encoding="utf-8", newline="\n")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--offline", action="store_true", help="write the SVG from verified fork evidence to stdout")
+    if parser.parse_args().offline:
+        from measure import DATA, replay
+        _, svg = replay(DATA)
+        sys.stdout.buffer.write(svg)
+    else:
+        directory = Path(__file__).resolve().parent / "figures"
+        directory.mkdir(exist_ok=True)
+        (directory / "funding-and-gas.svg").write_text(render(), encoding="utf-8", newline="\n")

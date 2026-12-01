@@ -6,13 +6,13 @@
 
 ## 运行方法
 
-安装 Foundry 后，在仓库根目录运行：
+安装 Python 3、Foundry 和 solc 0.8.30 后，在仓库根目录运行以下命令。
 
 ```bash
-FORK_BLOCK=26527219 ~/.foundry/bin/forge test --root lessons/04-flash-swap -vv
+python3 -B lessons/04-flash-swap/measure.py --provider https://eth.drpc.org
 ```
 
-测试默认使用这个区块。Foundry 通过免费公共 RPC 端点读取本地缺少的主网状态，所有兑换和回滚都在本地执行。如果需要更换端点，将 `RPC_URL` 设为能读取该区块状态的免费以太坊端点。
+Forge 在区块 26527219 运行现行测试。在区块 26499359，先运行自有资金和闪电兑换的原始计时测试，再以较小的投入量分别运行两条路线。从空的 `data/` 开始时，本地 Git 历史需包含提交 `2b92c82`，脚本会从中读取原始测试。所有兑换和回滚都在 Forge 内执行。每个区块各用一次 Multicall3 读取两个池子的储备，供整数复算核对（PF-22）。如果运行中断，重新执行同一命令即可续跑，脚本会复用 `data/` 中来自同一提供方的成功回复。
 
 ## 实验步骤
 
@@ -54,11 +54,25 @@ FORK_BLOCK=26527219 ~/.foundry/bin/forge test --root lessons/04-flash-swap -vv
 
 ## 离线检查
 
-安装 Foundry 和 solc 0.8.30 后，在仓库根目录运行：
+2026-12-01 UTC，我们从空的 `data/` 目录开始复跑。原课程保留了储备数值和绘图数据，未找到原始请求或回复文件。PublicNode 在读取区块 26527219 的储备时返回 HTTP 403。两个区块的 fork 状态均取自 dRPC。此次共记录 163 次 HTTP 请求，其中有 26 次限流回复和上述一次拒绝。两份 `fork-*.sqlite3` 保存区块头和原始回复字节，每次请求都记录提供方、方法、参数、UTC 时间、第几次尝试、HTTP 状态和 `Retry-After`。四份压缩的 Forge JSON 保存了测试结果、gas、日志和调用轨迹。Forge 没有发送交易，因此此次运行没有发送哈希或交易回执。
+
+40 项比对全部相符。区块 26527219 的核对覆盖表格中的两列、亏损报价、两次还款和 98,705 gas 的差额。在区块 26499359，原始计时测试相差 91,067 gas，减少投入后，两条路线的毛利都增加了 146,345,320 wei。用保存的回复和调用轨迹离线重建的报告与在线报告逐字节相同，生成的 SVG 也与原图逐字节相同。
+
+将此次证据放在 `data/` 后，在仓库根目录运行以下命令。
+
+```bash
+L=lessons/04-flash-swap
+python3 -B "$L/measure.py" --offline
+python3 -B "$L/figures.py" --offline > "$L/data/replayed.svg"
+sh "$L/data/replay.sh"
+```
+
+Python 会核查保存的回复和测试结果，重新计算报价并绘图。Shell 脚本逐字节比较离线和在线生成的报告及图文件。回放无需节点或网络连接。
+
+样例测试也能在全新检出的仓库中运行，需要 Foundry 和 solc 0.8.30。
 
 ```bash
 python3 -B -m unittest discover -s lessons/04-flash-swap -v
-python3 lessons/04-flash-swap/figures.py
 ```
 
-测试使用已记录的储备检查投入量，并验证重新生成的 SVG 与仓库中的文件逐字节相同。运行兑换场景还需要指定区块的 fork 状态。
+测试覆盖整数投入量计算、绘图、请求记录和离线回放。
