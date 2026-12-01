@@ -1270,6 +1270,27 @@ total against the header. PF-6 covers the separate charge for blob gas.
   and [block gas validation](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/block_validator.go#L127-L133).
 - **Checked:** 2026-12-01
 
+### PF-456
+
+On Ethereum, `eth_getBlockReceipts` takes a block number or hash and returns
+its transaction receipts. The receipt identifies its block and its transaction
+position (PF-82). A reader can compare the receipts with the ordered transaction
+hashes returned by `eth_getBlockByNumber` with its second argument set to
+`false`. This check also applies to blocks with no matching swap in a log query.
+
+- **Source:** [Ethereum execution API block methods](https://github.com/ethereum/execution-apis/blob/main/src/eth/block.yaml).
+- **Checked:** 2026-12-01
+
+### PF-457
+
+The Fulu Beacon blinded-block response includes `finalized` and
+`execution_optimistic` alongside the signed block. Lesson 22 requires
+`true` and `false`, respectively, on the historical end slot and checks the
+execution block number and hash in the payload header (PF-83).
+
+- **Source:** [Beacon API blinded-block response](https://github.com/ethereum/beacon-APIs/blob/master/apis/beacon/blocks/blinded_block.yaml).
+- **Checked:** 2026-12-01
+
 ## Binance
 
 These entries are about Binance's public spot market data, which needs no
