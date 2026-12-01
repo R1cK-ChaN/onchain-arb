@@ -18,13 +18,17 @@ RPC_URL=https://eth.drpc.org python3 lessons/09-long-tail-census/census.py --blo
 The first command selects the latest block. The second selects block
 26527857. Both read the header, then use its hash for every contract read
 (PF-200). The free public node must support reads by hash and retain the state
-of the selected block.
+of the selected block. The script saves the raw replies in `data/rpc/`.
+After an interruption, repeat the command with the same block and provider
+to reuse completed requests.
+`--audit FILE` compares the published numbers with the census at block
+26527857 or 26499575.
 
 With `--save FILE`, the census records the block, inputs and gross quotes
 for pairs above the gas estimate. Run the lesson 10 fork test only if the
 file lists candidates. A screen with zero candidates writes the block and
-empty arrays, and the workflow ends there. Recomputing the full census
-requires the reserves at that block.
+empty arrays, and the workflow ends there. The raw replies retain the
+reserves for every measured pair.
 
 ## What it does
 
@@ -65,7 +69,9 @@ request (PF-22). Facts and sources are in
 
 The default public endpoint counted each call in a JSON-RPC batch. After
 roughly 700 to 1,100 calls within half a minute it returned HTTP 429. It
-counted one `eth_call` to Multicall3 as one request.
+counted one `eth_call` to Multicall3 as one request. The request sequence
+and timings for this observation were not saved. On 2026-12-01 UTC we
+could not reconstruct the November 26 load or recheck its threshold.
 
 ## Observed at block 26527857
 
@@ -135,14 +141,10 @@ block's estimate.
 
 ## What this lesson cannot tell
 
-- **Original RPC replies.** The run at block 26527857 selected state by
-  block number. The published pool counts account for all 20,649 reads in
-  73 batches. Only the summaries are available here. They cannot show whether every
-  batch saw the same block hash, or whether a short batch was offset by an
-  oversized one. The raw bytes are unavailable for checking payload lengths,
-  address padding or pairs with identical token addresses. Response IDs,
-  HTTP headers and retry timings were not recorded. A JSON-RPC error would
-  have stopped the original run.
+- **Original RPC replies.** The published run selected block 26527857 by
+  number. Its original HTTP bodies and request records are unavailable.
+  The new capture pins each batch by block hash. It cannot identify which
+  hash the original provider served.
 - **Actual proceeds and costs.** The quotes assume each token delivers the
   full output of the first pool to the second. This census neither executed
   the swaps nor measured gas per pair or the cost of transaction ordering.
@@ -157,8 +159,39 @@ block's estimate.
 
 ## Offline checks
 
-Regenerate the figure with `python3 lessons/09-long-tail-census/figures.py`.
+On 2026-12-01 UTC we started with an empty cache and read blocks 26527857
+and 26499575 from one free endpoint, `eth.drpc.org`. Each census used
+one header and 73 Multicall3 requests for 20,649 contract reads. The two
+runs received 8 and 9 HTTP 429 replies respectively. Both backed off and
+finished. Across the two blocks, `data/rpc/` holds all 165 HTTP bodies,
+including the retries. Each request record contains the provider, RPC method,
+parameters and ID, and each attempt's UTC time, HTTP status, `Retry-After`
+and body digest.
+
+All 36 comparisons for block 26527857 matched the tables, text and figure.
+All 9 for block 26499575 matched the earlier single-input and expanded-input
+results in “Reading the result”. The two `data/online/*-audit.json` files
+give the published and recomputed values side by side. We repeated the
+calculation with networking disabled. The reports, candidate files, comparisons
+and SVG were byte-identical to the online outputs. The SVG also matched
+the published figure.
+
+With the saved evidence installed, run these commands from the repository root.
 
 ```bash
-python3 -m unittest discover -s lessons/09-long-tail-census
+L=lessons/09-long-tail-census
+sh "$L/data/replay.sh"
+python3 -B -m unittest discover -s "$L"
+```
+
+The replay runs `census.py --offline` for both blocks with the recorded
+dRPC provider. It rebuilds the report, candidate file and value-by-value
+comparison for each block. It also draws the SVG from the recomputed age
+groups. It compares all seven files with the online outputs in
+`data/online/`. The last line of a successful replay is `REPLAY OK`.
+
+To inspect just one block, run the census directly.
+
+```bash
+RPC_URL=https://eth.drpc.org python3 -B lessons/09-long-tail-census/census.py --offline --block 26527857
 ```

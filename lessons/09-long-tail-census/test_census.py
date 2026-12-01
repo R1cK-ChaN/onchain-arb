@@ -71,7 +71,7 @@ class CensusReadTest(unittest.TestCase):
 
     def call(self, method, params):
         self.assertEqual((method, params), ("eth_getBlockByNumber", [hex(self.block), False]))
-        return {"hash": BLOCK_HASH, "timestamp": "0x1", "baseFeePerGas": "0x1"}
+        return {"number": hex(self.block), "hash": BLOCK_HASH, "timestamp": "0x1", "baseFeePerGas": "0x1"}
 
     def test_reorg_does_not_create_a_candidate(self):
         hash_a, hash_b = "0x" + "aa" * 32, "0x" + "bb" * 32
@@ -89,7 +89,7 @@ class CensusReadTest(unittest.TestCase):
                 def call(method, params):
                     if method == "eth_getBlockByNumber":
                         self.assertEqual(params, ["0x7b", False])
-                        return {"hash": header_hash, "timestamp": "0x7b", "baseFeePerGas": hex(fee)}
+                        return {"number": "0x7b", "hash": header_hash, "timestamp": "0x7b", "baseFeePerGas": hex(fee)}
                     self.assertEqual(method, "eth_call")
                     query, block = params
                     block_params.append(block)
@@ -343,7 +343,7 @@ class ReportTest(unittest.TestCase):
             patch("census.census", return_value=(counts, pairs)),
             redirect_stdout(output),
         ):
-            rpc.return_value.call.return_value = {"hash": BLOCK_HASH, "timestamp": "0x2", "baseFeePerGas": "0x1"}
+            rpc.return_value.call.return_value = {"number": "0x7b", "hash": BLOCK_HASH, "timestamp": "0x2", "baseFeePerGas": "0x1"}
             rpc.return_value.eth_calls.side_effect = lambda calls, block_hash: [None] * len(calls)
             lesson.main()
             self.assertEqual(rpc.return_value.eth_calls.call_args.args[1], BLOCK_HASH)

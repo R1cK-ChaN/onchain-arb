@@ -1,3 +1,5 @@
+import argparse
+import json
 from html import escape
 from pathlib import Path
 
@@ -12,9 +14,9 @@ AGE_GROUPS = (
 )
 
 
-def gains_by_age():
-    before_total = sum(before for _, before, _ in AGE_GROUPS)
-    after_total = sum(after for _, _, after in AGE_GROUPS)
+def gains_by_age(groups=AGE_GROUPS):
+    before_total = sum(before for _, before, _ in groups)
+    after_total = sum(after for _, _, after in groups)
     title = "Pairs with quoted gains"
     grouping = "by time since the latest reserve write"
     parts = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="400" height="304" viewBox="0 0 400 304"
@@ -35,7 +37,7 @@ def gains_by_age():
   <text x="185" y="101">Above fixed gas estimate ({after_total})</text>
   <path d="M125 113V249H341" fill="none" stroke="currentColor"/>"""]
 
-    for index, (age, before, after) in enumerate(AGE_GROUPS):
+    for index, (age, before, after) in enumerate(groups):
         top = 118 + index * 46
         parts.append(f'  <text x="12" y="{top + 16}">{escape(age)}</text>')
         for count, series, bar_top in ((before, "before", top), (after, "after", top + 18)):
@@ -53,6 +55,15 @@ def gains_by_age():
 
 
 if __name__ == "__main__":
-    directory = Path(__file__).resolve().parent / "figures"
-    directory.mkdir(exist_ok=True)
-    (directory / "gains-by-age.svg").write_bytes(gains_by_age().encode("utf-8"))
+    parser = argparse.ArgumentParser(description="Draw the reserve-write age groups at the published block.")
+    parser.add_argument("--audit", type=Path, help="use age groups recomputed from saved RPC replies")
+    parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parent / "figures/gains-by-age.svg")
+    args = parser.parse_args()
+    groups = AGE_GROUPS
+    if args.audit:
+        audit = json.loads(args.audit.read_bytes())
+        if audit["block"] != BLOCK:
+            parser.error(f"--audit must describe block {BLOCK}")
+        groups = audit["figure_groups"]
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_bytes(gains_by_age(groups).encode("utf-8"))

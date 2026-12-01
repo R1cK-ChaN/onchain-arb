@@ -20,10 +20,10 @@ import json
 import math
 import os
 import time
-import urllib.error
-import urllib.request
-from email.utils import parsedate_to_datetime
 from fractions import Fraction
+from pathlib import Path
+
+from rpc_evidence import RpcEvidence
 
 DEFAULT_RPC_URL = "https://ethereum-rpc.publicnode.com"
 
@@ -70,63 +70,14 @@ AGE_BUCKETS = [
 ]
 
 CALLS_PER_REQUEST = 300
-PAUSE = 0.25  # seconds between requests; the public endpoint limits the rate
+PAUSE = 1.5  # seconds between live batches on the shared endpoint
 
 
-def retry_delay(header, fallback):
-    if not header:
-        return fallback
-    try:
-        seconds = int(header)
-    except ValueError:
-        try:
-            seconds = parsedate_to_datetime(header).timestamp() - time.time()
-        except (TypeError, ValueError, OverflowError):
-            return fallback
-    return max(fallback, seconds)
-
-
-def is_rate_limit(error):
-    if not isinstance(error, dict):
-        return False
-    message = str(error.get("message", "")).lower()
-    return error.get("code") == 429 or any(hint in message for hint in ("429", "too many requests", "rate limit"))
-
-
-class Rpc:
-    def __init__(self, url):
-        self.url = url
-        self.next_id = 1
-
-    def call(self, method, params):
-        request_id = self.next_id
-        self.next_id += 1
-        body = json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
-        request = urllib.request.Request(
-            self.url,
-            data=body.encode(),
-            headers={"Content-Type": "application/json", "User-Agent": "lesson-script"},
-        )
-        for attempt in range(6):
-            delay = 5 * (attempt + 1)
-            try:
-                with urllib.request.urlopen(request, timeout=60) as response:
-                    reply = json.load(response)
-            except (urllib.error.URLError, TimeoutError) as error:
-                reason = str(error)
-                if isinstance(error, urllib.error.HTTPError) and error.headers:
-                    delay = retry_delay(error.headers.get("Retry-After"), delay)
-            else:
-                if not isinstance(reply, dict) or type(reply.get("id")) is not int or reply["id"] != request_id:
-                    raise RuntimeError(f"{method} failed: expected JSON-RPC id {request_id}")
-                if "error" not in reply:
-                    return reply["result"]
-                reason = reply["error"]
-                if not is_rate_limit(reason):
-                    raise RuntimeError(f"{method} failed: {reason}")
-            if attempt == 5:
-                raise RuntimeError(f"{method} failed: {reason}")
-            time.sleep(delay)
+class Rpc(RpcEvidence):
+    def __init__(self, url, evidence_dir=Path(__file__).with_name("data") / "rpc", *, offline=False):
+        super().__init__(url, evidence_dir, offline=offline)
+        self.batch_sizes = []
+        self.successful_reads = 0
 
     def eth_calls(self, calls, block_hash):
         """Many read calls at one block, carried by Multicall3 (PF-22). Returns
@@ -134,14 +85,18 @@ class Rpc:
         results = []
         for start in range(0, len(calls), CALLS_PER_REQUEST):
             chunk = calls[start : start + CALLS_PER_REQUEST]
+            sent = self.network_requests
             reply = self.call(
                 "eth_call", [{"to": MULTICALL3, "data": encode_aggregate3(chunk)}, {"blockHash": block_hash}]
             )
             decoded = decode_aggregate3(reply)
             if len(decoded) != len(chunk):
                 raise RuntimeError(f"asked for {len(chunk)} calls, got {len(decoded)} results")
+            self.batch_sizes.append(len(chunk))
+            self.successful_reads += sum(value is not None for value in decoded)
             results.extend(decoded)
-            time.sleep(PAUSE)
+            if self.network_requests > sent:
+                time.sleep(PAUSE)
         return results
 
 
@@ -249,6 +204,14 @@ def least_input(target, reserve_in, reserve_out):
     return (numerator + denominator - 1) // denominator
 
 
+def smooth_input(buy, sell):
+    """Smooth optimum rounded down in wei, or None inside the fee band."""
+    a = FEE_NUM * FEE_NUM * sell[0] * buy[1]
+    b = FEE_DEN * FEE_DEN * buy[0] * sell[1]
+    c = FEE_NUM * (FEE_DEN * sell[1] + FEE_NUM * buy[1])
+    return (math.isqrt(a * b) - b) // c if a > b else None
+
+
 def quote_round_trip(buy, sell):
     """Highest profit among the inputs tested, returned as (input, profit).
 
@@ -256,12 +219,9 @@ def quote_round_trip(buy, sell):
     from lesson 1, rounded down. Check its neighbors and nearby output steps
     at both hops. Other inputs can still gain more.
     """
-    a = FEE_NUM * FEE_NUM * sell[0] * buy[1]
-    b = FEE_DEN * FEE_DEN * buy[0] * sell[1]
-    c = FEE_NUM * (FEE_DEN * sell[1] + FEE_NUM * buy[1])
-    if a <= b:
+    seed = smooth_input(buy, sell)
+    if seed is None:
         return 0, 0
-    seed = (math.isqrt(a * b) - b) // c
     inputs = {max(0, seed - 1), seed, seed + 1}
     tokens = amount_out(seed, *buy)
     weth = amount_out(tokens, sell[1], sell[0])
@@ -430,16 +390,30 @@ def main():
     parser.add_argument(
         "--save", metavar="FILE", help="write quotes above the gas estimate to FILE for lesson 10"
     )
+    parser.add_argument("--offline", action="store_true", help="replay only the saved HTTP exchanges")
+    parser.add_argument("--evidence-dir", type=Path, default=Path(__file__).resolve().with_name("data") / "rpc",
+                        help="directory for raw RPC evidence (default: data/rpc next to the script)")
+    parser.add_argument("--audit", type=Path, metavar="FILE", help="compare the published values at a lesson block")
     args = parser.parse_args()
+    if args.audit and args.block not in (26_527_857, 26_499_575):
+        parser.error("--audit requires --block 26527857 or --block 26499575")
+    if args.top < 0 or (args.block is not None and args.block < 0):
+        parser.error("--top and --block must be nonnegative")
     if args.gas_units < 0:
         parser.error("--gas-units must be nonnegative")
 
-    rpc = Rpc(os.environ.get("RPC_URL", DEFAULT_RPC_URL))
+    rpc = Rpc(os.environ.get("RPC_URL", DEFAULT_RPC_URL), args.evidence_dir, offline=args.offline)
     block = args.block
     if block is None:
         block = int(rpc.call("eth_blockNumber", []), 16)
     header = rpc.call("eth_getBlockByNumber", [hex(block), False])
+    if header is None or int(header["number"], 16) != block:
+        raise RuntimeError(f"Header does not match requested block {block}")
     block_hash = header["hash"]
+    if not isinstance(block_hash, str) or len(block_hash) != 66 or not block_hash.startswith("0x") or any(
+        c not in "0123456789abcdefABCDEF" for c in block_hash[2:]
+    ):
+        raise RuntimeError(f"Invalid header hash at block {block}")
     now = int(header["timestamp"], 16)
     base_fee = int(header["baseFeePerGas"], 16)
     gas_cost = args.gas_units * base_fee
@@ -478,6 +452,8 @@ def main():
         if not selected["tokens"]:
             print(f"No candidates at block {block}. Skip the lesson 10 fork test.")
     if not rows:
+        if args.audit:
+            raise RuntimeError(f"Cannot check the published census: no pairs at block {block}")
         print("No pair to measure.")
         return
 
@@ -542,6 +518,15 @@ def main():
             f" {bps(row['gap_bps']):>9} {eth(row['input'], 4):>9}"
             f" {usd(row['net']):>10} {duration(row['age']):>9}"
         )
+
+    if args.audit:
+        from audit import publication_comparison
+
+        comparison = publication_comparison(
+            block, header, counts, pairs, rows, gas_cost, usdc_per_weth,
+            rpc.batch_sizes, rpc.successful_reads, len(symbols),
+        )
+        args.audit.write_text(json.dumps(comparison, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
