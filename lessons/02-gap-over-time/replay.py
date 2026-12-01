@@ -13,19 +13,13 @@ Protocol facts are cited by id from docs/protocol-facts.md.
 """
 
 import argparse
-import hashlib
-import json
 import math
 import os
-import time
-import urllib.error
-import urllib.request
-from email.utils import parsedate_to_datetime
 from fractions import Fraction
-from itertools import chain, count
-from pathlib import Path
-from tempfile import NamedTemporaryFile
+from itertools import chain
 from urllib.parse import urlsplit
+
+from rpc_evidence import Rpc
 
 DEFAULT_RPC_URL = "https://ethereum-rpc.publicnode.com"
 DEFAULT_STATE_RPC_URL = "https://eth.drpc.org"
@@ -49,86 +43,6 @@ LOWER_BPS = 10_000 * (Fraction(FEE_NUM**2, FEE_DEN**2) - 1)
 UPPER_BPS = 10_000 * (Fraction(FEE_DEN**2, FEE_NUM**2) - 1)
 
 USDC_DECIMALS = 6
-
-
-def retry_delay(header, backoff):
-    if not header:
-        return backoff
-    try:
-        seconds = int(header)
-    except ValueError:
-        try:
-            seconds = parsedate_to_datetime(header).timestamp() - time.time()
-        except (ValueError, TypeError, OverflowError):
-            return backoff
-    return max(backoff, seconds)
-
-
-def is_rate_limit(error):
-    if not isinstance(error, dict):
-        return False
-    message = str(error.get("message", "")).lower()
-    return error.get("code") == 429 or any(
-        hint in message for hint in ("too many requests", "rate limit", "http 429")
-    )
-
-
-class Rpc:
-    def __init__(self, url, cache_dir=Path(__file__).resolve().with_name("data") / "rpc"):
-        self.url = url
-        self.cache_dir = cache_dir
-        self.request_ids = count(1)
-
-    def call(self, method, params):
-        # The collector only asks for numeric blocks and transaction hashes,
-        # apart from the head lookup. A moving head always needs a fresh read.
-        pinned = method in {"eth_getLogs", "eth_call", "eth_getTransactionReceipt"} or (
-            method == "eth_getBlockByNumber" and params[0].startswith("0x")
-        )
-        if pinned:
-            key = json.dumps([self.url, method, params], sort_keys=True).encode()
-            path = self.cache_dir / f"{method}-{hashlib.sha256(key).hexdigest()}.json"
-            if path.is_file():
-                return json.loads(path.read_bytes())
-
-        request_id = next(self.request_ids)
-        body = json.dumps(
-            {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
-        ).encode()
-        request = urllib.request.Request(
-            self.url,
-            data=body,
-            headers={"Content-Type": "application/json", "User-Agent": "onchain-arb-lesson"},
-        )
-        for attempt in range(4):
-            retry_after = None
-            try:
-                with urllib.request.urlopen(request, timeout=30) as response:
-                    reply = json.load(response)
-                reply_id = reply.get("id") if isinstance(reply, dict) else None
-                if type(reply_id) is not int or reply_id != request_id:
-                    raise RuntimeError(f"{method}: expected reply id {request_id}, got {reply_id!r}")
-                if "error" not in reply:
-                    break
-                reason = str(reply["error"])
-                if not is_rate_limit(reply["error"]):
-                    raise RuntimeError(f"{method} failed: {reason}")
-            except urllib.error.HTTPError as error:
-                detail = error.read()[:300].decode(errors="replace")
-                reason = f"HTTP {error.code} {detail}"
-                if error.code != 429 and error.code < 500:
-                    raise RuntimeError(f"{method} failed: {reason}") from None
-                retry_after = error.headers.get("Retry-After")
-            if attempt == 3:
-                raise RuntimeError(f"{method} failed: {reason}")
-            time.sleep(retry_delay(retry_after, 5 * 2**attempt))
-        result = reply["result"]
-        if pinned and result is not None:
-            self.cache_dir.mkdir(parents=True, exist_ok=True)
-            with NamedTemporaryFile(dir=self.cache_dir, mode="w", delete=False) as tmp:
-                json.dump(result, tmp)
-            Path(tmp.name).replace(path)
-        return result
 
 
 def amount_out(amount_in, reserve_in, reserve_out):
@@ -367,16 +281,18 @@ def describe_transaction(rpc, event, uni_reserves):
     gas_used = int(receipt["gasUsed"], 16)
     price = int(receipt["effectiveGasPrice"], 16)
     base_fee = int(block["baseFeePerGas"], 16)
-    fee_wei = gas_used * price
+    blob_fee = 0
     if receipt.get("type") == "0x3" or receipt.get("blobGasUsed") is not None:
-        fee_wei += int(receipt["blobGasUsed"], 16) * int(receipt["blobGasPrice"], 16)
+        blob_fee = int(receipt["blobGasUsed"], 16) * int(receipt["blobGasPrice"], 16)
 
     return {
         "from": receipt["from"],
         "to": receipt["to"],
         "gas_used": gas_used,
         "logs": len(receipt["logs"]),
-        "fee": fee_usdc(fee_wei, uni_reserves),
+        "fee": fee_usdc(gas_used * price + blob_fee, uni_reserves),
+        "type": int(receipt["type"], 16) if "type" in receipt else None,
+        "blob_fee_wei": blob_fee,
         "base_fee_gwei": base_fee / 1e9,
         "priority_gwei": (price - base_fee) / 1e9,
     }
@@ -414,10 +330,27 @@ def transaction_order(opened, closed):
     return f"{between} intervening transaction{'s' if between != 1 else ''}"
 
 
+def make_clients(offline=False):
+    rpc_url = os.environ.get("RPC_URL")
+    return (
+        Rpc(rpc_url or DEFAULT_RPC_URL, offline=offline),
+        Rpc(os.environ.get("STATE_RPC_URL") or rpc_url or DEFAULT_STATE_RPC_URL, offline=offline),
+        Rpc(os.environ.get("CHECK_RPC_URL") or DEFAULT_STATE_RPC_URL, offline=offline),
+    )
+
+
+def block_timestamp(rpc, block):
+    header = rpc.call("eth_getBlockByNumber", [hex(block), False])
+    if int(header["number"], 16) != block:
+        raise ValueError(f"timestamp header does not name block {block}")
+    return int(header["timestamp"], 16)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--blocks", type=int, default=9000, help="window length (default: 9000)")
     parser.add_argument("--to-block", type=int, help="last block of the window (default: finalized)")
+    parser.add_argument("--offline", action="store_true", help="replay saved RPC replies without network access")
     parser.add_argument(
         "--chunk", type=int, default=3000, help="blocks per primary eth_getLogs request (default: 3000)"
     )
@@ -430,11 +363,7 @@ def main():
     args = parser.parse_args()
     if args.blocks <= 0 or args.chunk <= 0 or args.gas_units < 0:
         parser.error("window and chunk sizes must be positive and gas units nonnegative")
-
-    rpc_url = os.environ.get("RPC_URL")
-    rpc = Rpc(rpc_url or DEFAULT_RPC_URL)
-    state_rpc = Rpc(os.environ.get("STATE_RPC_URL") or rpc_url or DEFAULT_STATE_RPC_URL)
-    check_rpc = Rpc(os.environ.get("CHECK_RPC_URL") or DEFAULT_STATE_RPC_URL)
+    rpc, state_rpc, check_rpc = make_clients(args.offline)
     last_block = args.to_block
     if last_block is None:
         last_block = int(rpc.call("eth_getBlockByNumber", ["finalized", False])["number"], 16)
@@ -458,11 +387,10 @@ def main():
             pools_by_tx.setdefault(event["tx"], set()).add(pool)
     both = {tx for tx, pools in pools_by_tx.items() if len(pools) == 2}
 
-    def timestamp(block):
-        return int(rpc.call("eth_getBlockByNumber", [hex(block), False])["timestamp"], 16)
-
-    hours = (timestamp(last_block) - timestamp(first_block)) / 3600
-    print(f"blocks {first_block}..{last_block} ({args.blocks:,} blocks, {hours:.1f} hours)")
+    seconds = block_timestamp(rpc, last_block) - block_timestamp(rpc, first_block)
+    print(f"blocks {first_block}..{last_block} ({args.blocks:,} blocks, {seconds / 3600:.1f} hours)")
+    print(f"  parent block {first_block - 1}, {seconds:,} seconds between window endpoints")
+    print(f"  both providers returned the same {len(events):,} ordered Sync events")
     for name, count in changes.items():
         print(f"  {name:<11} {count:5d} reserve changes")
     print(f"  {len(pools_by_tx):,} transactions, {len(both)} of them change both pools")
@@ -484,6 +412,8 @@ def main():
     print(f"excursions (a round trip was profitable before gas): {len(excursions)}")
     total_profit = sum(excursion["profit"] for excursion in excursions)
     print(f"  sum of peak gross profits: {usdc(total_profit, 6)} USDC")
+    checked_receipts = {}
+    complete = True
     for number, excursion in enumerate(excursions, start=1):
         opened, closed = excursion["open"], excursion["close"]
         print()
@@ -494,9 +424,12 @@ def main():
         )
 
         def describe(label, event, reserves):
+            nonlocal complete
             try:
                 info = describe_transaction(rpc, event, reserves)
+                checked_receipts[event["tx"]] = info
             except (RuntimeError, KeyError, TypeError) as error:
+                complete = False
                 print(f"    transaction details unavailable: {error}")
                 info = None
             print_transaction(label, event, info)
@@ -518,6 +451,7 @@ def main():
             print(f"    {args.gas_units:,} gas at the profit peak in block {peak_block}"
                   f" would cost {usdc(standalone, 6)} USDC at the base fee")
         except (RuntimeError, KeyError, TypeError) as error:
+            complete = False
             print(f"    peak base fee unavailable for block {peak_block}: {error}")
 
         opener = None
@@ -538,6 +472,12 @@ def main():
             notes.append("same sender opened and closed it")
         print("    " + ", ".join(notes))
 
+    type_two_no_blob = sum(info["type"] == 2 and info["blob_fee_wei"] == 0
+                           for info in checked_receipts.values())
+    print(f"\n{len(checked_receipts)} distinct opening/closing receipts matched their transactions"
+          f" and the log and fee-header block hashes; {type_two_no_blob} were type 2 with no blob fee")
+    return 0 if complete else 1
+
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

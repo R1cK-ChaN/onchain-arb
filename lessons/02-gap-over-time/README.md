@@ -9,21 +9,23 @@ Which transaction changes the reserves again and ends it?
 
 ```bash
 python3 lessons/02-gap-over-time/replay.py
-python3 lessons/02-gap-over-time/replay.py --to-block 26527761
+RPC_URL=https://rpc.mevblocker.io/archive STATE_RPC_URL=https://eth.drpc.org \
+  CHECK_RPC_URL=https://eth.drpc.org python3 lessons/02-gap-over-time/replay.py --to-block 26527761
 ```
 
-The first command ends at the latest finalized block. The second selects
-the published window. The script caches pinned results by provider under `data/rpc/`.
-For fresh reads it checks the reply ID and retries HTTP and JSON-RPC rate
-limits. On HTTP 429 it honors `Retry-After` in seconds or as a date.
-On 2026-11-30, free PublicNode served the logs,
-headers and receipts for this window. Free dRPC served the parent block's
-reserves. These are the default endpoints. Set `RPC_URL` for logs, headers
-and receipts. If set, it also supplies the parent state unless `STATE_RPC_URL`
-overrides it. The replay now checks the logs against a second provider,
-by default dRPC, in requests of at most 100 blocks. Set `CHECK_RPC_URL` to
-choose an independent provider on a different host. An uncached run needs
-both log providers to serve the chosen range.
+The first command ends at the latest finalized block. It uses PublicNode for
+logs, headers and receipts, and dRPC for the parent reserves and the second
+log read. The second command selects the published window and the endpoints
+used for the rerun. `RPC_URL` selects the primary provider and also supplies
+the parent state unless `STATE_RPC_URL` overrides it. `CHECK_RPC_URL` selects
+the second log provider on a different host. Its pages cover at most 100 blocks.
+
+Under `data/rpc/`, each provider and request has its own directory.
+`request.json` identifies the request and records each attempt, its HTTP
+status and any `Retry-After` value. Numbered `.body` files retain the exact
+response bytes. The script checks reply IDs and backs off on HTTP and JSON-RPC
+rate limits. It honors `Retry-After` in seconds or as a date. Repeating the
+command after an interruption reuses completed pinned requests.
 
 ## What it does
 
@@ -121,22 +123,37 @@ generally keeps their prices close or which senders could have obtained a
 particular position. It does not execute the hypothetical trades, measure
 their gas use or observe private builder payments (PF-6).
 
-For blocks 26518762..26527761, all six excursions in the table have an
-opening log. A zero denominator would have stopped the original run. A zero
-numerator would have given a gap of −10,000 bps. The maximum absolute gap
-of 80.8 bps rules that out at the recorded block ends. A later `Sync` in
-the same block could have overwritten such a reserve. The published run
-used one log provider. Its totals cannot show whether it missed an intermediate write.
+The original run used PublicNode alone for logs on 2026-11-30.
+On 2026-12-01 UTC we replayed all 9,000 blocks from 26518762 to 26527761.
+PublicNode returned HTTP 403 for the first log page. MEV Blocker and dRPC
+returned the same 1,023 ordered `Sync` events. Both pools had positive
+reserves at entry and after every recorded write. A write missing from both
+providers would escape this comparison.
 
-The saved tables and figure for that window omit the raw RPC replies and
-retry history. They do not show whether each receipt named the requested
-transaction, whether the block hashes in the logs, receipts and fee headers
-matched, or whether a request got the wrong reply ID or hit a rate limit.
-The block-end gap figure uses only the parent reserves and `Sync` logs.
+We saved both sets of log pages, the parent reserve reply, 12 opening and
+closing receipts, 11 block headers and the request histories. One header
+request timed out and succeeded on resumption. Every reply ID matched and
+neither HTTP nor JSON-RPC reported a rate limit. All 12 receipts named the
+requested transaction. Their block hashes and the fee headers matched the
+logs, as did all six peak headers. The rerun reproduced every published value
+for this window. Offline replay reproduced the report and the published SVG
+byte for byte.
 
 ## Offline checks
 
-Regenerate the figure with `python3 lessons/02-gap-over-time/figures.py`.
+With the saved replies, run from the repository root. Use the same endpoints
+and page size as the online run. The offline commands use only local files.
+
+```bash
+L=lessons/02-gap-over-time
+export RPC_URL=https://rpc.mevblocker.io/archive STATE_RPC_URL=https://eth.drpc.org CHECK_RPC_URL=https://eth.drpc.org
+python3 "$L/replay.py" --to-block 26527761 --offline
+python3 "$L/figures.py" --offline --output "$L/data/block-end-gaps.svg"
+cmp "$L/data/block-end-gaps.svg" "$L/figures/block-end-gaps.svg"
+```
+
+On a fresh checkout, `python3 lessons/02-gap-over-time/figures.py` draws the
+published values built into the figure script. The unit tests use small fixtures.
 
 ```bash
 python3 -m unittest discover -s lessons/02-gap-over-time

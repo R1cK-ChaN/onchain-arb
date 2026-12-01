@@ -8,12 +8,13 @@
 
 ```bash
 python3 lessons/02-gap-over-time/replay.py
-python3 lessons/02-gap-over-time/replay.py --to-block 26527761
+RPC_URL=https://rpc.mevblocker.io/archive STATE_RPC_URL=https://eth.drpc.org \
+  CHECK_RPC_URL=https://eth.drpc.org python3 lessons/02-gap-over-time/replay.py --to-block 26527761
 ```
 
-第一条命令以最新的已最终确认区块为终点，第二条选择下文公布的区块范围。脚本按端点将固定区块的查询结果缓存在 `data/rpc/`。向端点查询时，脚本核对响应 ID，遇到 HTTP 或 JSON-RPC 限流时会等待后重试。对于 HTTP 429，脚本能按 `Retry-After` 指定的秒数或日期等待。
+第一条命令以最新的已最终确认区块为终点。它向 PublicNode 查询日志、区块头和回执，向 dRPC 查询父区块的储备，再用 dRPC 的日志逐条核对。第二条命令使用本次复测的端点和下文公布的区块范围。`RPC_URL` 指定主要端点，也用来读取父区块的状态，除非另设 `STATE_RPC_URL`。`CHECK_RPC_URL` 指定主机名不同的第二家日志服务商，每页最多查 100 个区块。
 
-2026-11-30，免费端点 PublicNode 提供了这个窗口的日志、区块头和交易回执，免费端点 dRPC 提供了父区块的储备。脚本默认使用这两个端点。设置 `RPC_URL` 可指定读取日志、区块头和回执的端点，也用它读取父区块状态，除非另设 `STATE_RPC_URL`。现在脚本还向第二家服务商查询日志，默认用 dRPC，每次最多查 100 个区块。可用 `CHECK_RPC_URL` 指定主机名不同的另一家独立服务商。没有缓存时，两家都要能查询选定范围的日志。
+脚本在 `data/rpc/` 下按端点和请求分别保存证据。`request.json` 记录请求内容、每次尝试的 HTTP 状态和收到的 `Retry-After` 值，按尝试次数编号的 `.body` 文件保留响应的原始字节。脚本核对响应 ID，遇到 HTTP 或 JSON-RPC 限流时会等待后重试，并按 `Retry-After` 指定的秒数或日期等待。若运行中断，再次执行同一条命令即可复用已完成的固定区块查询。
 
 ## 实验步骤
 
@@ -63,13 +64,23 @@ python3 lessons/02-gap-over-time/replay.py --to-block 26527761
 
 这两个窗口只覆盖两个池子。回放无法确定平时是什么使两边价格保持接近，也无法判断哪些发送方本可以拿到某个交易位置。脚本没有执行假设的往返交易，也没有实测它们的 gas 用量。私下付给区块构建者的款项不在观测范围内（PF-6）。
 
-在区块 26518762..26527761 的表格中，六个时段各有一条明确的开始日志。价格比的分母若为零，旧脚本就会停止。分子若为零，则会算出 −10,000 bps 的价差。表中区块末的最大绝对价差是 80.8 bps，因此记录的区块末状态不含这种价差。同一区块内的后续 `Sync` 仍可能覆盖一次零储备写入。当时的日志只来自一家服务商，汇总数字无法说明它是否漏掉了中间的一次写入。
+2026-11-30 的原始测量只向 PublicNode 查询日志。2026-12-01（UTC），我们重新读取了 26518762 至 26527761 的全部 9,000 个区块。PublicNode 在查询第一页日志时返回 HTTP 403。改用 MEV Blocker 后，它和 dRPC 返回的 1,023 条 `Sync` 事件按链上顺序逐条相符。进入窗口时，以及每次记录到的写入之后，两池的各项储备都大于零。如果两家都漏了同一次写入，这项比对仍然发现不了。
 
-这个窗口的表格和图没有附上原始 RPC 响应或重试记录。仅凭这些结果无法核实每份回执是否对应所查交易，也无法核实日志、回执和基础费所用区块头的哈希是否一致，或判断端点是否返回过其他请求的 ID、是否发生过限流。区块结束时的价差图只用到了父区块的储备和 `Sync` 日志。
+本次保存了两家的日志页、父区块的储备响应、12 份时段首尾交易回执、11 个区块头，以及每个请求的尝试记录。有一次区块头请求超时，续跑时读取成功。每份响应的 ID 都与请求相符，HTTP 和 JSON-RPC 均未报告限流。12 份回执各自对应所查交易，回执和基础费所用区块头的区块哈希都与日志一致，六处利润峰值的区块头也都与对应日志一致。复测重现了这个窗口公布的全部数值。离线回放生成的报告与在线输出逐字节相同，重画的 SVG 也与发布版本逐字节相同。
 
 ## 离线检查
 
-运行 `python3 lessons/02-gap-over-time/figures.py` 重新生成图表。
+保存响应后，在仓库根目录运行以下命令。端点和每页区块数须与在线采集时相同。离线命令只读取本地文件。
+
+```bash
+L=lessons/02-gap-over-time
+export RPC_URL=https://rpc.mevblocker.io/archive STATE_RPC_URL=https://eth.drpc.org CHECK_RPC_URL=https://eth.drpc.org
+python3 "$L/replay.py" --to-block 26527761 --offline
+python3 "$L/figures.py" --offline --output "$L/data/block-end-gaps.svg"
+cmp "$L/data/block-end-gaps.svg" "$L/figures/block-end-gaps.svg"
+```
+
+在刚下载的仓库里，运行 `python3 lessons/02-gap-over-time/figures.py` 可以用绘图脚本内置的发布值重画此图。单元测试使用小样本。
 
 ```bash
 python3 -m unittest discover -s lessons/02-gap-over-time
