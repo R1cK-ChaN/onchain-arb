@@ -1258,6 +1258,18 @@ reading, starting from zero. See also PF-6 and PF-236.
 - **Source:** [Geth v1.16.5, receipt gas in transaction order](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/types/receipt.go#L389-L403).
 - **Checked:** 2026-12-01
 
+### PF-436
+
+In Ethereum blocks 20460000–20460199, `cumulativeGasUsed` in each receipt
+is the running total of execution gas through that transaction. Subtract
+the preceding receipt's total, or zero for the first transaction, to get
+`gasUsed`. The last total equals `gasUsed` in the block header. PF-6 covers
+the separate charge for blob gas.
+
+- **Source:** Geth v1.16.5 [receipt gas derivation](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/types/receipt.go#L388-L401)
+  and [block gas validation](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/block_validator.go#L127-L133).
+- **Checked:** 2026-12-01
+
 ## Binance
 
 These entries are about Binance's public spot market data, which needs no
