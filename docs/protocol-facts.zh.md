@@ -674,6 +674,13 @@ Fulu 版本的 Beacon 盲化区块（blinded block）响应除签名区块外，
 - **Source:** [Beacon API 的盲化区块响应](https://github.com/ethereum/beacon-APIs/blob/master/apis/beacon/blocks/blinded_block.yaml)。
 - **Checked:** 2026-12-01
 
+### PF-482
+
+在以太坊区块 26527857，地址 `0x557b933a7c2c45672b610f8954a3deb39a51a8ca` 的代币对 `symbol()` 返回 `REVV`，对 `decimals()` 返回 18。
+
+- **Source:** 两次调用放在同一个固定区块的 Multicall3 请求中（PF-22），由[第 15 课的元数据读取脚本](../lessons/15-routing-by-prices/revv.py)发出。
+- **Checked:** 2026-12-01
+
 ## Binance
 
 本节记录 Binance 交易所的公开现货行情。读取这些链下数据无需账户。
@@ -852,6 +859,20 @@ Polymarket 的下单指南说明，对于挂在订单簿上的限价单，CLOB �
 - **Source:** [提交限价单](https://docs.polymarket.com/trading/place-orders.md#place-a-limit-order)、[市场详情中的交易限制](https://docs.polymarket.com/market-data/market-details.md#trading-constraints)。
 - **Checked:** 2026-11-30
 
+### PF-492
+
+Gamma 的公开接口 `GET /public-search` 可以返回事件及其下的市场，加上 `keep_closed_markets=1` 时也包括已关闭的市场。同一个名称可能匹配多个问题。用 Gamma 市场 ID 调用 `GET /markets/{id}` 可以选定单个问题。CLOB 的 `GET /markets/{condition_id}` 接受条件 ID。2026-12-01（UTC）查询 Gamma 市场 7454116 和 2243499 时，CLOB 返回的条件 ID、结果标签和按顺序排列的代币 ID 都与 Gamma 一致，也符合 PF-14 中各版本的 ID 规则。
+
+- **Source:** [Gamma 搜索](https://docs.polymarket.com/api-reference/search/search-markets-events-and-profiles.md)、[Gamma 市场查询](https://docs.polymarket.com/api-reference/markets/get-market-by-id.md)、[Gamma 上的网球市场](https://gamma-api.polymarket.com/markets/7454116)及[它在 CLOB 的记录](https://clob.polymarket.com/markets/0x0f296a38e6d345a696ea35f796dc10464c64267c4ea4584481dceba1cc42e772)。
+- **Checked:** 2026-12-01
+
+### PF-506
+
+Polymarket 的公开 Data API 通过 `GET /v2/trades` 提供吃单方一侧的成交。一次查询最多可带 20 个条件 ID。使用这个筛选条件时，接口忽略 `start` 和 `end`，所以每次带游标翻页都要保持同一组条件，再按时间筛选返回的行。成交的 `timestamp` 是结算区块的时间，精确到秒。每行还给出结算交易的哈希。市场 WebSocket 另有一个毫秒级的撮合时间（PF-193）。
+
+- **Source:** [Data API v2 的 trades 接口和 Trade 结构](https://data-api.polymarket.com/v2/openapi.json)。
+- **Checked:** 2026-12-01
+
 ## Kalshi
 
 ### PF-97
@@ -885,6 +906,20 @@ November 30, 2026 当天，纽约和达拉斯的最高气温市场都预计在 D
 
 - **Source:** [查询市场](https://docs.kalshi.com/api-reference/market/get-markets.md)、[市场生命周期](https://docs.kalshi.com/getting_started/market_lifecycle.md)、[纽约市场](https://external-api.kalshi.com/trade-api/v2/markets/KXHIGHNY-26NOV30-B61.5)、[达拉斯市场](https://external-api.kalshi.com/trade-api/v2/markets/KXHIGHTDAL-26NOV30-B60.5)。
 - **Checked:** 2026-11-30
+
+### PF-496
+
+Kalshi 的 GLOBALTEMPERATURE 合约条款把到期时间列为美国东部时间上午 10:00。11 月 30 日纽约和达拉斯的两个具体市场另外规定，数据发布后可以提前收盘（PF-100）。合约通则和具体市场的字段描述的是两种不同的时间条件。
+
+- **Source:** [GLOBALTEMPERATURE 合约条款的到期时间](https://assets.kalshi.com/contract_terms/GLOBALTEMPERATURE.pdf)、[纽约市场](https://external-api.kalshi.com/trade-api/v2/markets/KXHIGHNY-26NOV30-B61.5)和[达拉斯市场](https://external-api.kalshi.com/trade-api/v2/markets/KXHIGHTDAL-26NOV30-B60.5)。
+- **Checked:** 2026-12-01
+
+### PF-497
+
+Kalshi 的公开接口 `GET /markets/candlesticks` 按市场代码分组返回 K 线。间隔为一分钟时，每根 K 线给出该时段的结束时间，以及 Yes 买价和卖价各自的开盘、最高、最低和收盘值。成交价和成交量另有字段。这些汇总数据不包含各价位上的挂单量，也不包含一分钟内各次变动的先后顺序。
+
+- **Source:** [批量获取市场 K 线的请求和响应结构](https://docs.kalshi.com/api-reference/market/batch-get-market-candlesticks.md)。
+- **Checked:** 2026-12-01
 
 ## Base
 
