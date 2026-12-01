@@ -639,6 +639,27 @@ PF-105 中的 Balancer V2 Vault 发出的 `Swap` 事件用池 ID、输入代币�
 - **Source:** 第 33 课在[区块 20002247](https://etherscan.io/block/20002247) 通过 PF-22 读取了池合约的字段、工厂 `getPool` 的返回值和代币元数据。
 - **Checked:** 2026-11-30
 
+### PF-434
+
+Uniswap V3 工厂合约的所有者可以启用一个此前未使用的费率，费率可以为零，对应的 tick 间距须为正且小于 16,384。池创建后，`getPool` 按代币对和费率返回池地址。返回零地址表示工厂中没有这个键对应的池。另见 PF-55。
+
+- **Source:** [Uniswap V3 工厂 v1.0.0，创建池与启用费率](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/UniswapV3Factory.sol#L35-L72)。
+- **Checked:** 2026-12-01
+
+### PF-435
+
+按交易顺序，以太坊每张收据的 `cumulativeGasUsed` 包含该笔交易以及同一区块内此前所有交易的执行 gas。Geth 用它减去前一张收据的累计值得到 `gasUsed`，第一笔交易从零起算。另见 PF-6 和 PF-236。
+
+- **Source:** [Geth v1.16.5，按交易顺序推导收据 gas](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/types/receipt.go#L389-L403)。
+- **Checked:** 2026-12-01
+
+### PF-436
+
+以太坊区块中最后一张收据的 `cumulativeGasUsed` 等于区块头的 `gasUsed`：区块头的总量与各笔交易实际用掉的 gas 不符时，Geth 会拒绝这个区块。结合 PF-435，读取方可以用相邻收据核对每张收据的 `gasUsed`，再用区块头核对最后的累计值。blob gas 另行计费，见 PF-6。
+
+- **Source:** Geth v1.16.5 [收据 gas 的推导](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/types/receipt.go#L388-L401)和[区块 gas 校验](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/block_validator.go#L127-L133)。
+- **Checked:** 2026-12-01
+
 ## Binance
 
 本节记录 Binance 交易所的公开现货行情。读取这些链下数据无需账户。

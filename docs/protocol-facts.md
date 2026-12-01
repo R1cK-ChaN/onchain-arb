@@ -1260,11 +1260,11 @@ reading, starting from zero. See also PF-6 and PF-236.
 
 ### PF-436
 
-In Ethereum blocks 20460000–20460199, `cumulativeGasUsed` in each receipt
-is the running total of execution gas through that transaction. Subtract
-the preceding receipt's total, or zero for the first transaction, to get
-`gasUsed`. The last total equals `gasUsed` in the block header. PF-6 covers
-the separate charge for blob gas.
+The `cumulativeGasUsed` of the last receipt in an Ethereum block equals
+`gasUsed` in the block header: Geth rejects a block whose header total
+differs from the gas its transactions used. Together with PF-435 this lets
+a reader check each receipt's `gasUsed` against its neighbours and the last
+total against the header. PF-6 covers the separate charge for blob gas.
 
 - **Source:** Geth v1.16.5 [receipt gas derivation](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/types/receipt.go#L388-L401)
   and [block gas validation](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/block_validator.go#L127-L133).
