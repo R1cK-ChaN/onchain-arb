@@ -31,6 +31,7 @@ def receipt(tx_hash, gas_used, price, status=1):
 def block(transactions, gas_used, withdrawals=()):
     return {
         "number": hex(100),
+        "timestamp": hex(1_700_000_000),
         "miner": BUILDER,
         "baseFeePerGas": hex(BASE_FEE),
         "gasUsed": hex(gas_used),

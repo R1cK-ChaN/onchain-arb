@@ -6,15 +6,23 @@
 
 ## 运行方法
 
-在仓库根目录运行以下命令，即可复算本文的观测窗口。
+在仓库根目录运行以下命令，读取原来的区块窗口，保存报告和图表。
 
 ```bash
-RPC_URL=https://rpc.mevblocker.io python3 lessons/05-paying-for-position/payments.py --blocks 90 --to-block 26527999
+L=lessons/05-paying-for-position
+mkdir -p "$L/data"
+export RPC_URL=https://ethereum-rpc.publicnode.com STATE_RPC_URL=https://rpc.mevblocker.io/archive
+python3 -B "$L/payments.py" --blocks 90 --to-block 26527999 --check-finalized \
+    --figure "$L/data/online.svg" > "$L/data/online.txt"
 ```
 
-脚本把区块、整块交易回执和余额存入本课的 `data/blocks-26527910-26527999.json.gz`。Git 会忽略这个缓存文件。首次运行需要使用仍能提供这些历史状态的免费端点。缓存就绪后，同一条命令可离线运行。
+`data/26527910-26527999/rpc/` 按服务商和请求分目录保存证据。gzip 文件保留原始 HTTP 响应体。`request.json` 记录主机名、RPC 方法及参数，以及每次尝试的 UTC 时间、序号、HTTP 状态、返回的 `Retry-After` 和响应体摘要。收到响应前就超时的请求没有状态码和响应体。再次运行同一命令时，脚本会复用已读到的区块、回执和余额。Git 忽略这个证据目录。
 
 2026-11-30 采样时，`ethereum-rpc.publicnode.com` 提供了区块和回执。它返回的 `finalized` 区块高度已超过窗口末尾。查询区块 26527910 的期初余额时，PublicNode 返回了 HTTP 403。这个窗口的期初和期末余额都取自 `rpc.mevblocker.io`，查询使用 PublicNode 提供的区块哈希。
+
+2026-12-01 UTC，我们从空证据目录重新读取了区块 26527910..26527999。PublicNode 提供了 90 个完整区块和 90 份整块交易回执。MEV Blocker 提供了 91 份按区块哈希查询的 Multicall3 余额结果。3 次余额请求在收到响应前超时，重试后均成功。采集和随后复查最终确定区块共发出 276 次请求，收到 273 个 HTTP 200 响应。两次查询返回的最终确定区块都是 26534840。每类输入都来自一家服务商。
+
+旧缓存保存了 271 份解码结果和一份最终确定区块的区块头摘要。这 271 份结果与本次响应解码后的内容逐一相同。本次还保存了 HTTP 原始响应体和每次请求的记录。我们核对了 89 处父块链接，并按交易哈希、发送地址和块内位置核对了全部 27,784 份回执。原文中的金额、笔数、比例、时间、地址和区块标签均与复算结果一致。断网回放生成的报告和图表与联网输出逐字节相同，图表也与已发布的 SVG 逐字节相同。
 
 ## 脚本做什么
 
@@ -82,52 +90,20 @@ residual = closing balance - opening balance - priority fees - withdrawals
 
 ## 离线检查
 
-缓存就绪后，在本课目录中运行以下命令。它先输出观测报告，再列出余额计算的精确金额和正文用到的各项计数。
+把保存的证据放回本课目录后，在仓库根目录运行以下命令。离线回放会重新校验原始响应，输出以 wei 为单位的余额明细，再用同一次计算所得的金额和笔数绘图。
 
 ```bash
-python3 -B - --blocks 90 --to-block 26527999 <<'PYTHON'
-import gzip
-import json
-from datetime import datetime, timezone
-from payments import DATA, account_block, eth, main, position_stats
-
-with gzip.open(DATA / "blocks-26527910-26527999.json.gz", "rt") as saved:
-    main()
-    rows = json.load(saved)
-blocks = [account_block(*row) for row in rows]
-change = sum(after - before for _, _, before, after in rows)
-tips = sum(b["priority"] for b in blocks)
-sent = sum(b["passed_on"] for b in blocks)
-residual = sum(b["residual"] for b in blocks)
-withdrawals = own_fees = blobs = own_blobs = 0
-for block, receipts, _, _ in rows:
-    recipient = block["miner"].lower()
-    for w in block["withdrawals"]:
-        if w["address"].lower() == recipient:
-            withdrawals += int(w["amount"], 16) * 10**9
-    for r in receipts:
-        blob_gas = int(r.get("blobGasUsed") or "0x0", 16)
-        blobs += blob_gas > 0
-        if r["from"].lower() == recipient:
-            own_blobs += blob_gas > 0
-            own_fees += int(r["gasUsed"], 16) * int(r["effectiveGasPrice"], 16)
-            own_fees += blob_gas * int(r.get("blobGasPrice") or "0x0", 16)
-assert change - tips - withdrawals + own_fees + sent == residual
-for label, amount in zip(("balance change", "less priority fees", "less withdrawals",
-                          "own fees", "outgoing value", "residual"),
-                         (change, -tips, -withdrawals, own_fees, sent, residual)):
-    print(f"{label}: {amount:,} wei")
-print("Balance change minus tips:", eth(change - tips), "ETH")
-print("Blob transactions:", blobs, "signed by the recipient:", own_blobs)
-print("Distinct senders with zero tips in the first three:", len(position_stats(blocks)[-1]))
-for block, *_ in (rows[0], rows[-1]):
-    print(datetime.fromtimestamp(int(block["timestamp"], 16), timezone.utc).isoformat())
-PYTHON
+L=lessons/05-paying-for-position
+export RPC_URL=https://ethereum-rpc.publicnode.com STATE_RPC_URL=https://rpc.mevblocker.io/archive
+python3 -B "$L/payments.py" --blocks 90 --to-block 26527999 --check-finalized \
+    --offline --figure "$L/data/offline.svg" > "$L/data/offline.txt"
+cmp "$L/data/online.txt" "$L/data/offline.txt"
+cmp "$L/data/online.svg" "$L/data/offline.svg"
+cmp "$L/figures/payments-and-position.svg" "$L/data/offline.svg"
 ```
 
-在仓库根目录运行以下命令，执行测试并重新生成图表。
+运行 `sh lessons/05-paying-for-position/data/replay.sh` 即可完成回放和以上三项比较。单元测试使用手工样例，刚检出的工作树也能运行。
 
 ```bash
 python3 -B -m unittest discover -s lessons/05-paying-for-position
-python3 -B lessons/05-paying-for-position/figures.py
 ```

@@ -9,22 +9,47 @@ and the fees and transfers paid by the fee recipients themselves.
 
 ## Run it
 
-From the repository root, run the report for the published window.
+From the repository root, read the published window and save its report and figure.
 
 ```bash
-RPC_URL=https://rpc.mevblocker.io python3 lessons/05-paying-for-position/payments.py --blocks 90 --to-block 26527999
+L=lessons/05-paying-for-position
+mkdir -p "$L/data"
+export RPC_URL=https://ethereum-rpc.publicnode.com STATE_RPC_URL=https://rpc.mevblocker.io/archive
+python3 -B "$L/payments.py" --blocks 90 --to-block 26527999 --check-finalized \
+    --figure "$L/data/online.svg" > "$L/data/online.txt"
 ```
 
-The script saves blocks, whole-block receipts and balances in
-`data/blocks-26527910-26527999.json.gz` inside this lesson. Git ignores
-the cache. A fresh run needs a free endpoint that still serves the historical
-state. Once the cache exists, the same command runs offline.
+Under `data/26527910-26527999/rpc/`, each provider and request has its own
+directory. The gzip files preserve the exact HTTP response bodies. Each
+`request.json` records the host, RPC method and parameters, UTC time,
+attempt number, HTTP status, any `Retry-After` header and the response
+digest. A timeout before a response has no status or body. Run the same
+command to resume using the completed block, receipt and balance reads.
+Git ignores the evidence directory.
 
 For the measurement on 2026-11-30, `ethereum-rpc.publicnode.com` supplied
 the blocks and receipts. Its `finalized` block already exceeded the end of
 the window. PublicNode returned HTTP 403 for the opening balance of block
 26527910. We read all opening and closing balances from `rpc.mevblocker.io`
 at the block hashes supplied by PublicNode.
+
+On 2026-12-01 UTC we started with an empty evidence directory and read
+blocks 26527910..26527999 again. PublicNode supplied 90 full blocks and
+90 whole-block receipt lists. MEV Blocker supplied 91 Multicall3 balance
+batches pinned by block hash. Three balance requests timed out before a
+reply and succeeded on retry. Across the collection and a second check of
+the finalized head, 276 attempts yielded 273 HTTP 200 responses. Both
+finalized reads returned block 26534840. Each kind of input came from
+one provider.
+
+The earlier cache held 271 decoded results and a finalized header summary.
+All 271 results matched the new replies after decoding. Only the new
+recording preserves the HTTP bodies and attempt histories. We checked all
+89 parent links and matched all 27,784 receipts to their transaction hashes,
+senders and positions. Every published amount, count, percentage, timestamp,
+address and block label matched. With networking disabled, the report and
+the figure matched their online copies byte for byte. The figure also
+matched the published SVG.
 
 ## What it does
 
@@ -140,54 +165,23 @@ used (PF-6, PF-12).
 
 ## Offline checks
 
-From this lesson's directory, replay the saved window with the command
-below. It prints the report, then the exact balance calculation and the
-counts used in the text. The cache must already exist.
+From the repository root, run the following commands with the saved evidence
+installed. Replay rechecks the raw replies and prints the exact balance
+calculation. It draws the SVG from the same measured amounts and counts.
 
 ```bash
-python3 -B - --blocks 90 --to-block 26527999 <<'PYTHON'
-import gzip
-import json
-from datetime import datetime, timezone
-from payments import DATA, account_block, eth, main, position_stats
-
-with gzip.open(DATA / "blocks-26527910-26527999.json.gz", "rt") as saved:
-    main()
-    rows = json.load(saved)
-blocks = [account_block(*row) for row in rows]
-change = sum(after - before for _, _, before, after in rows)
-tips = sum(b["priority"] for b in blocks)
-sent = sum(b["passed_on"] for b in blocks)
-residual = sum(b["residual"] for b in blocks)
-withdrawals = own_fees = blobs = own_blobs = 0
-for block, receipts, _, _ in rows:
-    recipient = block["miner"].lower()
-    for w in block["withdrawals"]:
-        if w["address"].lower() == recipient:
-            withdrawals += int(w["amount"], 16) * 10**9
-    for r in receipts:
-        blob_gas = int(r.get("blobGasUsed") or "0x0", 16)
-        blobs += blob_gas > 0
-        if r["from"].lower() == recipient:
-            own_blobs += blob_gas > 0
-            own_fees += int(r["gasUsed"], 16) * int(r["effectiveGasPrice"], 16)
-            own_fees += blob_gas * int(r.get("blobGasPrice") or "0x0", 16)
-assert change - tips - withdrawals + own_fees + sent == residual
-for label, amount in zip(("balance change", "less priority fees", "less withdrawals",
-                          "own fees", "outgoing value", "residual"),
-                         (change, -tips, -withdrawals, own_fees, sent, residual)):
-    print(f"{label}: {amount:,} wei")
-print("Balance change minus tips:", eth(change - tips), "ETH")
-print("Blob transactions:", blobs, "signed by the recipient:", own_blobs)
-print("Distinct senders with zero tips in the first three:", len(position_stats(blocks)[-1]))
-for block, *_ in (rows[0], rows[-1]):
-    print(datetime.fromtimestamp(int(block["timestamp"], 16), timezone.utc).isoformat())
-PYTHON
+L=lessons/05-paying-for-position
+export RPC_URL=https://ethereum-rpc.publicnode.com STATE_RPC_URL=https://rpc.mevblocker.io/archive
+python3 -B "$L/payments.py" --blocks 90 --to-block 26527999 --check-finalized \
+    --offline --figure "$L/data/offline.svg" > "$L/data/offline.txt"
+cmp "$L/data/online.txt" "$L/data/offline.txt"
+cmp "$L/data/online.svg" "$L/data/offline.svg"
+cmp "$L/figures/payments-and-position.svg" "$L/data/offline.svg"
 ```
 
-From the repository root, run the tests and regenerate the figure.
+`sh lessons/05-paying-for-position/data/replay.sh` runs the replay and all three
+comparisons. The tests also run from a clean checkout with hand-made inputs.
 
 ```bash
 python3 -B -m unittest discover -s lessons/05-paying-for-position
-python3 -B lessons/05-paying-for-position/figures.py
 ```
