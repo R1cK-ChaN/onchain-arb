@@ -237,8 +237,15 @@ the chain ID and both boundary headers. It requested state by height.
 The saved results lack the original reply IDs, HTTP headers and a second
 endpoint's receipt inventory. One unlabelled receipt set covers block
 20460019. Transaction 25 ends with a WETH withdrawal, its 18th log and
-log 153 in that block. A replay with the new `--offline` checks stops at
-the first missing independent receipt.
+log 153 in that block. A replay of that recording with the new
+`--offline` checks stops at the first missing independent receipt.
+
+On 2026-12-01 an online run with the new checks read the window again
+through MEV Blocker and dRPC in 427 requests. It read state by block hash
+and took dRPC's receipts for all 27 blocks that contain a liquidation.
+Every check passed. The rebuilt `data/report.json` is byte for byte the
+report from the original recording, and an offline replay of the
+completed cache writes the same file.
 
 After an online run with the new checks, replay the 200 blocks from
 both endpoints' caches. The command rebuilds `data/report.json`. Its
