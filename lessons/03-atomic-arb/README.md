@@ -7,17 +7,20 @@ and reverts run locally with test accounts funded by a cheatcode.
 
 ## Run it
 
-Run from the repository root with [Foundry](https://getfoundry.sh).
+With Python 3, Foundry and solc 0.8.30 installed, run this from the repository
+root to record both published blocks. [Foundry](https://getfoundry.sh)
 
 ```bash
-FORK_BLOCK=26527187 ~/.foundry/bin/forge test --root lessons/03-atomic-arb -vv
+python3 -B lessons/03-atomic-arb/measure.py --provider https://rpc.mevblocker.io/archive
 ```
 
-The test defaults to the block above. To use another block, set `FORK_BLOCK`
-to its number. The scenarios need a starting spread inside the fee band
-and a 5 WETH sale large enough to open a profitable round trip.
-If the default endpoint no longer serves the requested state, set `RPC_URL`
-to a free public Ethereum endpoint that does.
+The script saves the replies in this lesson's `data/` directory. Running the
+command again reuses successful reads for the same provider and block.
+To explore a different block without recording evidence, run
+`forge test --root lessons/03-atomic-arb -vv` with `FORK_BLOCK` set to the
+block number and `RPC_URL` to a free public archive endpoint. The scenarios
+need a starting spread inside the fee band and a 5 WETH sale large enough
+to open a profitable round trip.
 
 ## What it does
 
@@ -102,7 +105,9 @@ at a loss reverted.
 The gas timer includes `_roundTripAs` and its `vm.prank`, after the test
 has read the reserves and the trader's balance. A standalone transaction
 also accounts for calldata, its own access history and any end-of-transaction
-refund (PF-135). The test recorded no standalone transaction receipt.
+refund (PF-135). Forge executed contract calls inside each test. It sent
+no standalone transaction, so there is no send hash, receipt or locally
+mined block header.
 
 The test sets the trade order and gives the trader its starting WETH.
 It does not measure competition for that position. In lesson 4, the contract
@@ -111,13 +116,51 @@ Uniswap with part of that WETH in the same transaction (PF-103).
 
 ## Offline checks
 
-With Python, Foundry and solc 0.8.30 installed, run these from the repository
-root. At the fixed reserves from block 26499325, Python checks both starting
-estimates. Solidity checks the estimate used by the test and the smallest
-input that buys the same USDC. The figure test regenerates the SVG twice
-and compares the bytes. Only the fork scenarios need RPC state.
+The earlier lesson directory contained build artifacts and caches. We found
+no saved RPC replies, request records or Forge test output. On 2026-12-01
+UTC we started with an empty `data/`. At each block one Multicall3 read
+returned both pairs' starting reserves (PF-22). Those reads reproduce the
+initial gap, the untouched
+quote and the pre-sale valuation. Four Forge tests per block supplied the
+simulated swaps, reverts, balances and gas. All 38 comparisons at 26527187
+and all 14 at 26499325 matched, including the original sizing example.
+The figure rebuilt from the measured amounts matched the published SVG.
+The offline report and SVG also matched their online outputs byte for byte.
+
+The 135 network attempts from 10:59 to 11:03 UTC on 2026-12-01 included the
+retries below. After dRPC rate-limited the first block, MEV Blocker provided
+all the state used by both forks.
+
+| Block | Provider | HTTP 200 | HTTP 429 | No HTTP reply |
+|---|---|---:|---:|---:|
+| 26527187 | dRPC | 0 | 5 | 0 |
+| 26527187 | MEV Blocker archive | 61 | 0 | 3 |
+| 26499325 | MEV Blocker archive | 61 | 3 | 2 |
+
+For each block, `data/fork-<block>.sqlite3` stores the raw replies and
+per-attempt requests, provider, UTC time, attempt number, HTTP status and
+`Retry-After`. The replies include the pinned block number and hash.
+`data/forge-<block>.json.gz` holds the test output with gas, logs and traces.
+`data/run-<block>.json` identifies the saved capture. With these evidence
+files installed, run this from the repository root using Python 3 alone.
 
 ```bash
-python3 lessons/03-atomic-arb/figures.py
+sh lessons/03-atomic-arb/data/replay.sh
+```
+
+The script runs the two commands below and compares their outputs with
+`data/online.json` and `data/online.svg` using `cmp`. It prints `REPLAY OK`
+when both match. The replay reads only local files.
+
+```bash
+python3 -B lessons/03-atomic-arb/measure.py --offline
+python3 -B lessons/03-atomic-arb/figures.py --offline
+```
+
+The unit tests also check the evidence reader and the SVG generator. With
+Foundry and solc 0.8.30 installed, they check both sizing estimates at the
+fixed reserves for 26499325 and the smallest input for the same USDC output.
+
+```bash
 python3 -m unittest discover -s lessons/03-atomic-arb -v
 ```

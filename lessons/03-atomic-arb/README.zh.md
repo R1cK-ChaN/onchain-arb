@@ -6,13 +6,13 @@
 
 ## 运行方法
 
-安装 [Foundry](https://getfoundry.sh) 后，在仓库根目录运行以下命令。
+安装 Python 3、Foundry 和 solc 0.8.30 后，在仓库根目录运行以下命令，复跑本课的两个区块并保存证据。[Foundry](https://getfoundry.sh)
 
 ```bash
-FORK_BLOCK=26527187 ~/.foundry/bin/forge test --root lessons/03-atomic-arb -vv
+python3 -B lessons/03-atomic-arb/measure.py --provider https://rpc.mevblocker.io/archive
 ```
 
-测试默认使用上面的区块。要换一个区块，把它的编号赋给 `FORK_BLOCK`。这几个场景要求初始价差在手续费带内，且卖出 5 WETH 后能出现有利可图的往返交易。如果默认端点已无法提供指定区块的状态，可以用 `RPC_URL` 指定仍能读取该状态的免费公共 Ethereum 端点。
+脚本把回复保存在本课的 `data/` 目录。再次运行时，同一端点对同一区块已经成功回答的请求会直接从文件读取。想试试别的区块，可以把区块号赋给 `FORK_BLOCK`，把免费公共归档端点赋给 `RPC_URL`，直接运行 `forge test --root lessons/03-atomic-arb -vv`。这种运行方式不保存证据。测试场景要求初始价差在手续费带内，而且卖出 5 WETH 后能出现有利可图的往返交易。
 
 ## 测试内容
 
@@ -55,15 +55,37 @@ FORK_BLOCK=26527187 ~/.foundry/bin/forge test --root lessons/03-atomic-arb -vv
 
 ## 本课无法回答的问题
 
-在 gas 计时开始前，测试已经读取了储备和交易者的余额。计时范围包含 `_roundTripAs` 及其中的 `vm.prank`。独立交易的 gas 用量还受 calldata、本笔交易此前已访问过哪些地址和存储位置，以及执行结束时的退款影响（PF-135）。本课没有记录独立交易的收据。
+在 gas 计时开始前，测试已经读取了储备和交易者的余额。计时范围包含 `_roundTripAs` 及其中的 `vm.prank`。独立交易的 gas 用量还受 calldata、本笔交易此前已访问过哪些地址和存储位置，以及执行结束时的退款影响（PF-135）。Forge 在每个测试内部执行合约调用，没有单独发送交易，因此没有发送时返回的交易哈希、交易收据或本地打包的区块头。
 
 测试指定了交易顺序，也给交易者提供了起始 WETH，没有测量争夺这个成交位置的过程。在第 4 课中，合约从 Uniswap 借入 USDC，在 SushiSwap 换成 WETH，再用其中一部分 WETH 偿还 Uniswap，三步都在同一笔交易中完成（PF-103）。
 
 ## 离线检查
 
-安装 Python、Foundry 和 solc 0.8.30 后，在仓库根目录运行以下命令。对于区块 26499325 的同一组固定储备，Python 检查两种算法算出的初始投入量，Solidity 检查测试实际采用的估算值，以及买到同样多 USDC 的最小投入量。图表测试重新生成两次 SVG，并逐字节比较。只有 fork 场景需要通过 RPC 读取的区块状态。
+原课程目录有编译产物和缓存，未找到 RPC 原始回复、请求记录或 Forge 测试输出。2026-12-01 UTC，我们从空的 `data/` 开始复跑。每个区块都用一次 Multicall3 读取两池的起始储备（PF-22），据此复算初始价差、未交易时的往返报价，以及卖出前的 WETH 估值。每个区块各跑了 4 个 Forge 测试，核对模拟交易的兑换金额、回滚、余额和 gas。区块 26527187 的 38 项和区块 26499325 的 14 项都与原文一致，包括原观测区块的投入量取整结果。用实测数值重画的 SVG 与发布的图相同。离线生成的报告和 SVG 也分别与联网运行的输出逐字节相同。
+
+2026-12-01 的 10:59 至 11:03 UTC 共尝试请求 135 次，含下表中的重试。读取第一个区块时，dRPC 多次返回限流响应，随后改用 MEV Blocker。两个 fork 所用的链上状态都来自这个端点。
+
+| 区块 | 端点 | HTTP 200 | HTTP 429 | 未收到 HTTP 回复 |
+|---|---|---:|---:|---:|
+| 26527187 | dRPC | 0 | 5 | 0 |
+| 26527187 | MEV Blocker archive | 61 | 0 | 3 |
+| 26499325 | MEV Blocker archive | 61 | 3 | 2 |
+
+每个区块的 `data/fork-<block>.sqlite3` 都保存了原始回复，以及每次尝试的请求内容、端点、UTC 时间、尝试次数、HTTP 状态和 `Retry-After`。回复中含有指定区块的编号和哈希。`data/forge-<block>.json.gz` 保留 Forge 输出，包括 gas、日志和执行轨迹。`data/run-<block>.json` 记录这次运行的参数及证据摘要。将这些证据文件放入本课的 `data/` 后，只需 Python 3，就能在仓库根目录重放。
 
 ```bash
-python3 lessons/03-atomic-arb/figures.py
+sh lessons/03-atomic-arb/data/replay.sh
+```
+
+脚本依次运行下面两条命令，只读取本地证据。它用 `cmp` 把输出分别与联机运行保存的 `data/online.json` 和 `data/online.svg` 逐字节比较。两者都一致时，末行输出 `REPLAY OK`。
+
+```bash
+python3 -B lessons/03-atomic-arb/measure.py --offline
+python3 -B lessons/03-atomic-arb/figures.py --offline
+```
+
+单元测试还会检查证据读取和 SVG 生成。装有 Foundry 和 solc 0.8.30 时，测试也会用区块 26499325 的固定储备校验两种投入量估算，以及能买到同样多 USDC 的最小投入量。
+
+```bash
 python3 -m unittest discover -s lessons/03-atomic-arb -v
 ```

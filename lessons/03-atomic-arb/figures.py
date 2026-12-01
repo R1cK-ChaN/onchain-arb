@@ -1,6 +1,8 @@
 """Compare quoted and actual changes to the traders' WETH balances."""
 
+import argparse
 from pathlib import Path
+import sys
 
 
 # README.md, "Observed on a fork of block 26527187". WETH amounts are in wei.
@@ -20,9 +22,9 @@ def balance_position(wei):
     return 160 + (wei * 400 + WETH // 2) // WETH
 
 
-def round_trip_outcomes():
+def round_trip_outcomes(scenarios=SCENARIOS):
     rows = []
-    for index, (label, outcome, quote, actual) in enumerate(SCENARIOS):
+    for index, (label, outcome, quote, actual) in enumerate(scenarios):
         center = 118 + index * 56
         quoted_x = balance_position(quote)
         actual_x = balance_position(actual)
@@ -48,7 +50,7 @@ def round_trip_outcomes():
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 320 320"
      role="img" aria-labelledby="title desc" font-family="Roboto, Arial, sans-serif" font-size="15" fill="currentColor">
   <title id="title">Two losing round trips revert</title>
-  <desc id="desc">On a local fork of block {FORK_BLOCK}, the untouched pools quoted a loss of {UNTOUCHED_LOSS / WETH:.3f} WETH. That trade and the late trade both reverted with zero WETH balance change. Only the first trader after the sale gained WETH before gas.</desc>
+  <desc id="desc">On a local fork of block {FORK_BLOCK}, the untouched pools quoted a loss of {-scenarios[0][2] / WETH:.3f} WETH. That trade and the late trade both reverted with zero WETH balance change. Only the first trader after the sale gained WETH before gas.</desc>
   <style>
     svg {{ color: #20262e; background: #fff; }}
     @media (prefers-color-scheme: dark) {{ svg {{ color: #e7edf3; background: #151a20; }} }}
@@ -72,6 +74,15 @@ def round_trip_outcomes():
 
 
 if __name__ == "__main__":
-    output = Path(__file__).resolve().with_name("figures")
-    output.mkdir(exist_ok=True)
-    (output / "round-trip-outcomes.svg").write_bytes(round_trip_outcomes().encode("utf-8"))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--offline", action="store_true", help="render the saved fork results to stdout")
+    if parser.parse_args().offline:
+        from measure import DATA, read_block
+        from results import figure_scenarios
+
+        rows = read_block(DATA, FORK_BLOCK)["measurements"]
+        sys.stdout.buffer.write(round_trip_outcomes(figure_scenarios(rows)).encode())
+    else:
+        output = Path(__file__).resolve().with_name("figures")
+        output.mkdir(exist_ok=True)
+        (output / "round-trip-outcomes.svg").write_bytes(round_trip_outcomes().encode("utf-8"))
