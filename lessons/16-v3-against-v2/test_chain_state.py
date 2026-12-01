@@ -1,16 +1,25 @@
-import io
+import gzip
 import json
 import tempfile
 import unittest
-import urllib.error
 from pathlib import Path
-from unittest.mock import call, patch
+from unittest.mock import Mock, patch
+
+from rpc_evidence import sha256
+from test_rpc_evidence import response
 
 import chain_state as chain
 
 
-def rpc_reply(request_id=1, **fields):
-    return io.BytesIO(json.dumps({"jsonrpc": "2.0", "id": request_id, **fields}).encode())
+def aggregate(rows):
+    heads, items = [], []
+    offset = len(rows) * 32
+    for row in rows:
+        heads.append(offset)
+        item = [1, 64, len(row) * 32, *row]
+        items.extend(item)
+        offset += len(item) * 32
+    return "0x" + b"".join(chain.word(value) for value in [32, len(rows), *heads, *items]).hex()
 
 
 class ChainReads(unittest.TestCase):
@@ -34,67 +43,49 @@ class ChainReads(unittest.TestCase):
         negative_net = (1 << 256) - 3
         rows = [[5, n, 0, 0, 0, 0, 0, 1] for n in [negative_net, 5]]
         with patch.object(chain, "read_many", side_effect=[[[1 << 255], [1]], rows]) as read:
-            bits, net = chain.read_ticks(123, chain.V3_FACTORY, -5, 10)
+            bits, net = chain.read_ticks(None, 123, chain.V3_FACTORY, -5, 10)
         self.assertEqual(bits, {-1: 1 << 255, 0: 1})
         self.assertEqual(net, {-10: -3, 0: 5})
         tick_calls = [chain.call(chain.V3_FACTORY, "f30dba93", t) for t in [-10, 0]]
-        self.assertEqual(read.call_args.args, (123, tick_calls))
+        self.assertEqual(read.call_args.args, (None, 123, tick_calls))
 
-    def test_http_429_retries_after_the_requested_delay(self):
-        date = "Thu, 01 Jan 1970 00:02:00 GMT"
-        cases = [
-            ("120", 0, 120), ("120 ", 0, 120), (date, 0, 120), (date, 30, 90),
-            ("Thu Jan  1 00:02:00 1970", 0, 120), (date, 121, 1), ("invalid", 0, 1),
+    def test_snapshot_replays_raw_batches_and_distinct_closing_header(self):
+        header = {"number": "0x7b", "hash": "0x" + "11" * 32, "timestamp": "0x10", "baseFeePerGas": "0x2"}
+        token0, token1 = int(chain.USDC, 16), int(chain.WETH, 16)
+        state = [[100, (1 << 256) - 5], [88], [10], [chain.FEE], [token0], [token1],
+                 [token0], [token1], [12, 34, 0]]
+        results = [
+            header, aggregate([[1], [2]]), aggregate(state), aggregate([[1 << 255], [1]]),
+            aggregate([[5, net, 0, 0, 0, 0, 0, 1] for net in [-3, 5]]),
+            aggregate([[12, 99, 0, 888]] * len(chain.SAMPLES)), header,
         ]
-        for header, now, wait in cases:
-            limited = urllib.error.HTTPError("", 429, "", {"Retry-After": header}, None)
-            replies = [limited, rpc_reply(result="0x1")]
-            with self.subTest(header=header, now=now), \
-                 patch.object(chain.urllib.request, "urlopen", side_effect=replies), \
-                 patch.object(chain.time, "time", return_value=now), patch.object(chain.time, "sleep") as sleep:
-                self.assertEqual(chain.rpc("eth_chainId", []), "0x1")
-                sleep.assert_called_once_with(wait)
-
-    def test_rpc_rejects_wrong_response_id(self):
-        with patch.object(chain.urllib.request, "urlopen", return_value=rpc_reply(999, result="0x1")):
-            with self.assertRaisesRegex(RuntimeError, "ID"):
-                chain.rpc("eth_chainId", [])
-
-    def test_rpc_rate_limit_retries(self):
-        for error in ({"code": 429}, {"code": -32005, "message": "Rate limit exceeded"},
-                      {"code": -32000, "message": "Too many requests"}):
-            replies = [rpc_reply(error=error), rpc_reply(result="0x1")]
-            with self.subTest(error=error), patch.object(chain.urllib.request, "urlopen", side_effect=replies), \
-                 patch.object(chain.time, "sleep") as sleep:
-                self.assertEqual(chain.rpc("eth_chainId", []), "0x1")
-                sleep.assert_called_once_with(1)
-
-    def test_rpc_rate_limit_stops_after_five_attempts(self):
-        replies = [rpc_reply(error={"code": 429}) for _ in range(5)]
-        with patch.object(chain.urllib.request, "urlopen", side_effect=replies), \
-             patch.object(chain.time, "sleep") as sleep:
-            with self.assertRaisesRegex(RuntimeError, "429"):
-                chain.rpc("eth_chainId", [])
-        self.assertEqual(sleep.call_args_list, [call(1), call(2), call(4), call(8)])
-
-    def test_other_rpc_errors_stop_immediately(self):
-        error = rpc_reply(error={"code": -32000, "message": "execution reverted", "data": "0x4290"})
-        with patch.object(chain.urllib.request, "urlopen", side_effect=[error]) as open_url, \
-             patch.object(chain.time, "sleep") as sleep:
-            with self.assertRaisesRegex(RuntimeError, "execution reverted"):
-                chain.rpc("eth_chainId", [])
-        open_url.assert_called_once()
-        sleep.assert_not_called()
-
-    def test_cache_replays_integer_word_and_tick_keys_offline(self):
-        example = {"block": 123, "pool": {"bitmap": {-1: 1}, "liquidity_net": {-2560: 8}}}
+        opener = Mock()
+        opener.open.side_effect = [response(result=result) for result in results]
         with tempfile.TemporaryDirectory() as tmp, patch.object(chain, "DATA_DIR", Path(tmp)), \
-             patch.object(chain, "fetch_snapshot", return_value=example) as fetch:
+             patch.dict("os.environ", {"RPC_URL": "https://example.org"}):
+            # The decoded snapshot can survive the maintainer's cache overlay.
+            (Path(tmp) / "snapshot-123.json").write_text('{"block":123,"pool":{}}')
             with self.assertRaises(FileNotFoundError):
                 chain.load_snapshot(123, offline=True)
-            self.assertEqual(chain.load_snapshot(123), example)
-            self.assertEqual(chain.load_snapshot(123, offline=True), example)
-            fetch.assert_called_once_with(123)
+            with patch("rpc_evidence.build_opener", return_value=opener):
+                online = chain.load_snapshot(123)
+            self.assertEqual(opener.open.call_count, 7)
+            self.assertEqual(online["pool"]["liquidity_net"], {-10: -3, 0: 5})
+            self.assertEqual(online["pool"]["bitmap"], {-1: 1 << 255, 0: 1})
+            with patch("rpc_evidence.build_opener", side_effect=AssertionError("network offline")):
+                self.assertEqual(chain.load_snapshot(123, offline=True), online)
+                for path in Path(tmp).rglob("request.json"):
+                    record = json.loads(path.read_bytes())
+                    if record["slot"] == "closing":
+                        # Put a different valid block header in the closing exchange.
+                        raw = response(result={**header, "hash": "0x" + "22" * 32}).read()
+                        attempt = record["attempts"][0]
+                        attempt["body_sha256"] = sha256(raw)
+                        path.write_text(json.dumps(record))
+                        (path.parent / attempt["body"]).write_bytes(gzip.compress(raw))
+                        break
+                with self.assertRaisesRegex(ValueError, "changed during sampling"):
+                    chain.load_snapshot(123, offline=True)
 
 
 if __name__ == "__main__":

@@ -55,6 +55,14 @@ class Quote:
     tick: int
 
 
+@dataclass(frozen=True)
+class SwapStep:
+    boundary: int
+    spent: int
+    crossed: bool
+    liquidity_change: int
+
+
 class WindowExhausted(ValueError):
     """The requested swap needs a bitmap word outside the snapshot."""
 
@@ -155,7 +163,7 @@ def tick_at_price_in_step(price, tick, boundary):
     return lower
 
 
-def quote(pool, zero_for_one, amount_in):
+def quote(pool, zero_for_one, amount_in, *, steps=None):
     """Walk one exact-input swap, using the Quoter's default price limit."""
     if not 0 <= amount_in < (1 << 255):
         raise ValueError("exact input must fit a nonnegative int256")
@@ -170,6 +178,7 @@ def quote(pool, zero_for_one, amount_in):
         boundary_price = sqrt_at_tick(boundary)
         target = max(limit, boundary_price) if zero_for_one else min(limit, boundary_price)
         step_start = price
+        step_liquidity = liquidity
         price, spent, out = swap_step(price, target, liquidity, remaining, pool.fee)
         remaining -= spent
         total_out += out
@@ -181,4 +190,7 @@ def quote(pool, zero_for_one, amount_in):
             tick = boundary - 1 if zero_for_one else boundary
         elif price != step_start:
             tick = tick_at_price_in_step(price, tick, boundary)
+        if steps is not None:
+            steps.append(SwapStep(boundary, spent, initialized and price == boundary_price,
+                                  liquidity - step_liquidity))
     return Quote(total_out, price, crossings, liquidity, amount_in - remaining, tick)

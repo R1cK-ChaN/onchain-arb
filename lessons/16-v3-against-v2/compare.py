@@ -118,7 +118,7 @@ def report(snapshot):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--block", type=int, default=DEFAULT_BLOCK, help="numbered Ethereum block")
-    parser.add_argument("--offline", action="store_true", help="require an existing snapshot")
+    parser.add_argument("--offline", action="store_true", help="rebuild the snapshot from saved RPC replies")
     args = parser.parse_args()
     try:
         report(load_snapshot(args.block, offline=args.offline))

@@ -10,18 +10,23 @@ last unit against QuoterV2, then asks whether selling the WETH on V2 pays.
 Run from the repository root with Python 3.9 or later. The script uses the standard library.
 
 ```bash
-python3 lessons/16-v3-against-v2/compare.py --block 19000000
+lesson=lessons/16-v3-against-v2
+mkdir -p "$lesson/data"
+python3 -B "$lesson/compare.py" --block 19000000 > "$lesson/data/chain-online.txt"
 ```
 
-The block above is also the default. The first run reads a free public
-Ethereum archive endpoint and caches the snapshot under the lesson's
-`data/` directory. Set `RPC_URL` to use another free public archive
-endpoint. To repeat the comparison from that cache, add `--offline`.
+The default block is 19000000. The first run reads the free dRPC archive
+and saves its block headers and raw Multicall3 replies under
+`data/chain-19000000/`. Set `RPC_URL` to use another free, account-free
+archive. An interrupted run can reuse completed requests.
 
-Foundry repeats the gas measurements on a local fork of the same block.
+Run the six Foundry tests on a local fork of the same block with
+`fork_results.py`. Then `audit.py` compares the two sets of measurements
+with the published values and figures.
 
 ```bash
-~/.foundry/bin/forge test --root lessons/16-v3-against-v2 -j 1 -vv
+python3 -B "$lesson/fork_results.py" > "$lesson/data/fork-online.json"
+python3 -B "$lesson/audit.py" > "$lesson/data/audit-online.tsv"
 ```
 
 ## What it does
@@ -141,11 +146,10 @@ different amounts of gas. Compare the estimate with the 0 USDC earned by
 skipping the swap. An exact quote stops and names the missing word if it needs
 bitmap data outside the saved window.
 
-The saved quotes for block 19000000 contain decoded values. The original
-HTTP headers and JSON-RPC response IDs are unavailable, so we cannot check
-whether the endpoint sent a dated `Retry-After` header or a reply with the
-wrong ID. A JSON-RPC 429 error would have stopped the original run before
-it saved the snapshot.
+The original tests kept six decoded quotes. We found no raw replies or
+Forge output from that run in the repository or the earlier cache location.
+The rerun used one public provider. Its gas and balance changes come from
+in-memory fork tests. They have no transaction hashes or receipts.
 
 ## Offline checks
 
@@ -156,15 +160,26 @@ python3 -m unittest discover -s lessons/16-v3-against-v2
 ~/.foundry/bin/forge fmt --check --root lessons/16-v3-against-v2
 ```
 
-Synthetic pools test rounding, bitmap word edges, the first liquid price
-after a gap and a positive gross gain that gas turns into a loss. The
-offline suite replays all six QuoterV2 quotes from block 19000000. A
-mismatch in output, ending price or bitmap count fails the comparison.
-The fork tests check the quoted amounts, both one-micro-USDC outcomes,
-and the gas used by each 10,000 USDC round trip. The Python tests check
-both gas costs and net losses in the report. To replay the full report
-from a saved snapshot, run the following command.
+On 2026-12-01 UTC we reran block 19000000 from an empty cache. dRPC
+answered two header reads and eight Multicall3 batches (247 contract
+reads). The header hashes matched. Forge made 63 distinct upstream reads.
+Eleven HTTP 429 replies brought the total to 84 HTTP requests. All
+rate-limited reads succeeded after backoff. For each attempt, the archive keeps the provider host,
+RPC request, UTC time, attempt number, HTTP status, `Retry-After` value
+if present, and the original reply body.
+
+Under `data/fork-19000000/` we saved the fork inputs, the exchange with
+Forge and its JSON logs and traces for all six tests. File-only replay
+decodes the quotes again, checks the reads supplied to Forge, and extracts
+the swap amounts, gas refunds, revert reason and balances. All 113 rows
+in `data/audit-online.tsv` matched, including both SVGs generated from the
+measurements. With networking disabled, all three reports matched the
+online output byte for byte.
 
 ```bash
-python3 lessons/16-v3-against-v2/compare.py --block 19000000 --offline
+lesson=lessons/16-v3-against-v2
+python3 -B "$lesson/compare.py" --block 19000000 --offline
+python3 -B "$lesson/fork_results.py" --offline
+python3 -B "$lesson/audit.py" --offline
+sh "$lesson/data/replay.sh"  # Runs all three and compares each output with cmp.
 ```

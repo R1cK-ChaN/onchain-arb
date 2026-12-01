@@ -9,15 +9,18 @@
 在仓库根目录运行，需要 Python 3.9 或更高版本。脚本只使用标准库。
 
 ```bash
-python3 lessons/16-v3-against-v2/compare.py --block 19000000
+lesson=lessons/16-v3-against-v2
+mkdir -p "$lesson/data"
+python3 -B "$lesson/compare.py" --block 19000000 > "$lesson/data/chain-online.txt"
 ```
 
-上述区块也是默认值。首次运行时，脚本从免费的 Ethereum 公共归档节点读取数据，并把快照缓存到本课的 `data/` 目录。设置 `RPC_URL` 可以改用其他免费公共归档节点。加上 `--offline` 即可用缓存重做比较。
+默认区块为 19000000。首次运行从免费的 dRPC 归档节点读取数据，把区块头和 Multicall3 的原始回复存入 `data/chain-19000000/`。设置 `RPC_URL` 可以换用其他免费且无需账户的归档节点。中断后重跑可以复用已完成的请求。
 
-Foundry 在同一区块的本地 fork 上重复测量 gas。
+用 `fork_results.py` 在同一区块的本地 fork 上运行六个 Foundry 测试，再用 `audit.py` 把链上读取和 fork 测量的结果与原文数值及图表逐项比较。
 
 ```bash
-~/.foundry/bin/forge test --root lessons/16-v3-against-v2 -j 1 -vv
+python3 -B "$lesson/fork_results.py" > "$lesson/data/fork-online.json"
+python3 -B "$lesson/audit.py" > "$lesson/data/audit-online.tsv"
 ```
 
 ## 实验方法
@@ -72,7 +75,7 @@ Python 算出的六笔报价都与 QuoterV2 完全一致，WETH 精确到最后�
 
 本课只考察了一个区块结束时的状态，涉及一个池对和 V3 的一个费率档位。这些结果无法说明区块内更早的交易情况、更大价差出现的频率，或区块构建者会为特定的交易位置收取多少费用。gas 比较未计入优先费。搜索以扣除 gas 前的毛利润为目标。选定投入量后，报告用该路线在区块 19000000 投入 10,000 USDC 时实测的 gas 用量估算净收益。换一个投入量或区块，实际用量可能不同。这个估算值可以和不做兑换时的 0 USDC 收益比较。精确报价如需已保存范围以外的位图字，会停止并指出缺少哪个字。
 
-区块 19000000 的报价记录只保留了解码后的数值。原始 HTTP 响应头和 JSON-RPC 响应 ID 均未保存，无法核对当时的节点是否用 `Retry-After` 指定了重试日期，或返回过 ID 不符的回复。旧版脚本一旦收到 JSON-RPC 429 错误，就会在保存快照前退出。
+原来的测试保留了六笔已解码的报价。在仓库和指定的旧缓存位置都没有找到原始回复或当时的 Forge 输出。这次重跑只用了一个公共节点。gas 和余额变化来自 Forge 内存中的本地 fork 测试，没有对应的交易哈希或收据。
 
 ## 离线检查
 
@@ -83,8 +86,14 @@ python3 -m unittest discover -s lessons/16-v3-against-v2
 ~/.foundry/bin/forge fmt --check --root lessons/16-v3-against-v2
 ```
 
-测试用模拟池子检查舍入、位图字的边界、越过空区间后的第一个有流动性的价位，以及毛利润为正、扣除 gas 后却亏损的情形。离线测试会重算区块 19000000 的六笔 QuoterV2 报价。输出量、结束价格和位图计数，任一项不符都会报错。本地 fork 测试核对报价与实际到账量、两个方向投入一个 micro-USDC 的结果，以及每条路线投入 10,000 USDC 的往返 gas 用量。Python 测试核对报告里两条路线的 gas 成本和净亏损。要从已保存的快照重现完整报告，可运行以下命令。
+2026-12-01 UTC，我们从空缓存重跑了区块 19000000。dRPC 回答了两次区块头查询和八次 Multicall3 批量查询，后者合计读取合约 247 次。两次读到的区块哈希一致。Forge 需要向上游发出 63 个不同的读取请求。计入 11 次 HTTP 429 回复，两部分合计发出 84 次 HTTP 请求。所有受限的读取等待后重试均成功。每次尝试都保存了节点主机名、RPC 请求、UTC 时间、尝试序号、HTTP 状态和原始响应正文。节点若返回 `Retry-After`，也会记录其值。
+
+`data/fork-19000000/` 保存了 fork 用到的链上数据、本地转发器与 Forge 之间的请求和回复，以及六个测试的 JSON 日志和执行轨迹。离线回放会重新解码报价，核对传给 Forge 的数据，并从日志和轨迹中提取兑换量、gas 退款、回滚原因和余额。`data/audit-online.tsv` 的 113 项全部吻合，包括用实测值重绘的两张 SVG。断网后重建的三份报告都与线上输出逐字节相同。
 
 ```bash
-python3 lessons/16-v3-against-v2/compare.py --block 19000000 --offline
+lesson=lessons/16-v3-against-v2
+python3 -B "$lesson/compare.py" --block 19000000 --offline
+python3 -B "$lesson/fork_results.py" --offline
+python3 -B "$lesson/audit.py" --offline
+sh "$lesson/data/replay.sh"  # 运行以上三条命令，并用 cmp 逐份比较输出。
 ```

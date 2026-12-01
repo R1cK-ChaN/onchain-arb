@@ -29,26 +29,26 @@ def svg_header(height, title, description):
   <text x="12" y="25" font-size="21" font-weight="bold">{title}</text>"""
 
 
-def tick_x(tick):
-    return 32 + (START_TICK - tick) * 296 / (START_TICK - NEXT_TICK)
+def tick_crossings(*, block=BLOCK, amount=SWAP_USDC, start=START_TICK, crossed=CROSSED_TICKS,
+                   end=END_TICK, next_boundary=NEXT_TICK):
+    def tick_x(tick):
+        return 32 + (start - tick) * 296 / (start - next_boundary)
 
-
-def tick_crossings():
     title = "Three ticks crossed on V3"
     description = (
-        f"The swap crossed three initialized ticks and ended at tick {END_TICK}. "
-        f"QuoterV2 also counted the next boundary at {NEXT_TICK}."
+        f"The swap crossed three initialized ticks and ended at tick {end}. "
+        f"QuoterV2 also counted the next boundary at {next_boundary}."
     )
     parts = [
         svg_header(220, title, description),
-        f'  <text x="12" y="48">{SWAP_USDC:,} USDC to WETH at block {BLOCK:,}</text>',
+        f'  <text x="12" y="48">{amount:,} USDC to WETH at block {block:,}</text>',
         '  <text x="12" y="79" font-weight="bold">V3 tick index</text>',
-        f'  <text x="12" y="103">Start {START_TICK}</text>',
-        f'  <text x="{tick_x(END_TICK):.2f}" y="103" text-anchor="middle">Stop {END_TICK}</text>',
-        f'  <path d="M32 109V127H{tick_x(END_TICK):.2f}V109" fill="none" stroke="currentColor" stroke-width="2"/>',
-        f'  <path d="M{tick_x(END_TICK):.2f} 127H328" stroke="currentColor" stroke-dasharray="3 4"/>',
+        f'  <text x="12" y="103">Start {start}</text>',
+        f'  <text x="{tick_x(end):.2f}" y="103" text-anchor="middle">Stop {end}</text>',
+        f'  <path d="M32 109V127H{tick_x(end):.2f}V109" fill="none" stroke="currentColor" stroke-width="2"/>',
+        f'  <path d="M{tick_x(end):.2f} 127H328" stroke="currentColor" stroke-dasharray="3 4"/>',
     ]
-    for tick in CROSSED_TICKS:
+    for tick in crossed:
         x = tick_x(tick)
         parts.extend([
             f'  <circle cx="{x:.2f}" cy="127" r="5" fill="#168579"/>',
@@ -56,27 +56,27 @@ def tick_crossings():
         ])
     parts.extend([
         '  <path d="M328 121v12" stroke="currentColor"/>',
-        f'  <text x="328" y="153" text-anchor="middle">{NEXT_TICK}</text>',
+        f'  <text x="328" y="153" text-anchor="middle">{next_boundary}</text>',
         '  <circle cx="17" cy="178" r="5" fill="#168579"/>',
         '  <text x="29" y="183">Initialized tick crossed by the swap</text>',
-        f'  <text x="12" y="208">QuoterV2 also counted boundary {NEXT_TICK}.</text>',
+        f'  <text x="12" y="208">QuoterV2 also counted boundary {next_boundary}.</text>',
         '</svg>',
     ])
     return "\n".join(parts) + "\n"
 
 
-def round_trip_losses():
+def round_trip_losses(*, block=BLOCK, amount=ROUND_TRIP_USDC, costs=ROUTE_COSTS):
     title = "Both round trips lost USDC"
     description = "The bars split each loss into the loss before gas and the cost of gas at the block's base fee."
     parts = [
         svg_header(255, title, description),
-        f'  <text x="12" y="48">{ROUND_TRIP_USDC:,} USDC in at block {BLOCK:,}</text>',
+        f'  <text x="12" y="48">{amount:,} USDC in at block {block:,}</text>',
         '  <rect x="13" y="65" width="16" height="10" fill="#168579"/>',
         '  <text x="35" y="76">Loss before gas</text>',
         '  <rect x="163" y="65" width="16" height="10" fill="none" stroke="#6e7f91" stroke-width="2"/>',
         '  <text x="186" y="76">Gas at base fee</text>',
     ]
-    for row, (route, loss, gas) in enumerate(ROUTE_COSTS):
+    for row, (route, loss, gas) in enumerate(costs):
         y = 106 + 46 * row
         # The 300-unit plot spans 50 USDC. Round only the displayed geometry.
         loss_width = loss * 6 / 1_000_000
