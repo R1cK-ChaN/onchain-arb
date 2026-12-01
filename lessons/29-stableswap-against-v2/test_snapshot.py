@@ -6,14 +6,13 @@ import unittest
 from fractions import Fraction
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import call, patch
-from urllib.error import HTTPError
+from unittest.mock import patch
 
 from compare import check_quotes, gas_cost, marginal_prices
 from curve_math import CurvePool
 from snapshot import (
-    BLOCK, BLOCK_HASHES, CURVE, DAI, FACTORY, MULTICALL, RPC, USDC, USDT, V2, WETH,
-    quote_inputs, read_snapshot, rpc, snapshot,
+    BLOCK_HASHES, CURVE, DAI, FACTORY, MULTICALL, USDC, USDT, V2, WETH,
+    quote_inputs, snapshot,
 )
 
 
@@ -35,8 +34,8 @@ def batch_reply(calls):
 
 class SnapshotTest(unittest.TestCase):
     def assert_batch_request(self, request, expected, block):
-        url, method, (tx, tag) = request.args
-        self.assertEqual((url, method, tx["to"], tag), (RPC, "eth_call", MULTICALL, hex(block)))
+        tx, tag = request["params"]
+        self.assertEqual((request["method"], tx["to"], tag), ("eth_call", MULTICALL, hex(block)))
         self.assertEqual(tx["data"][:10], "0x82ad56cb")
         args = bytes.fromhex(tx["data"][10:])
         self.assertEqual(args[:64], words(32, len(expected)))
@@ -82,10 +81,29 @@ class SnapshotTest(unittest.TestCase):
         for block, block_hash in BLOCK_HASHES.items():
             header = dict(number=hex(block), hash=block_hash, timestamp="0x1", baseFeePerGas="0x2")
             replies = [header, batch_reply(lookups), batch_reply(state_calls)]
-            with self.subTest(block=block), patch("snapshot.rpc", side_effect=replies) as read:
-                state = read_snapshot(RPC, block)
-                header_call, factory_call, state_call = read.call_args_list
-                self.assertEqual(header_call, call(RPC, "eth_getBlockByNumber", [hex(block), False]))
+            with self.subTest(block=block), tempfile.TemporaryDirectory() as directory:
+                data = Path(directory)
+                # A result-only cache from an older run must never satisfy an evidence replay.
+                (data / f"{block}.json").write_text(json.dumps({"block": block, "block_hash": block_hash}))
+                with self.assertRaises(FileNotFoundError):
+                    snapshot(data=data, offline=True, block=block)
+
+                bodies = []
+                for result in replies:
+                    response = BytesIO(json.dumps({"jsonrpc": "2.0", "id": 1, "result": result}).encode())
+                    response.status, response.headers = 200, {}
+                    bodies.append(response)
+                with patch("evidence.build_opener") as build:
+                    post = build.return_value.open
+                    post.side_effect = bodies
+                    state = snapshot(data=data, block=block)
+                with patch("evidence.build_opener", side_effect=AssertionError("offline network")):
+                    self.assertEqual(snapshot(data=data, offline=True, block=block), state)
+                header_call, factory_call, state_call = [
+                    json.loads(c.args[0].data) for c in post.call_args_list
+                ]
+                self.assertEqual(header_call["method"], "eth_getBlockByNumber")
+                self.assertEqual(header_call["params"], [hex(block), False])
                 self.assert_batch_request(factory_call, lookups, block)
                 self.assert_batch_request(state_call, state_calls, block)
                 self.assertEqual((state["block"], state["block_hash"]), (block, block_hash))
@@ -93,44 +111,6 @@ class SnapshotTest(unittest.TestCase):
                 self.assertEqual((state["amplification"], state["fee"]), (50, 1_000_000))
                 self.assertEqual(state["quotes"], quotes)
                 self.assertEqual((state["dai_usdc"], state["usdc_weth"]), ([11, 17], [29, 31]))
-
-    def test_http_429_honours_retry_after(self):
-        date = "Thu, 01 Jan 1970 00:02:00 GMT"
-        for header, now, delay in (("120", 0, 120), (date, 0, 120), (date, 30, 90),
-                                   (date, 125, 2), ("invalid", 0, 2)):
-            limited = HTTPError(RPC, 429, "rate limited", {"Retry-After": header}, None)
-            reply = BytesIO(b'{"jsonrpc":"2.0","id":1,"result":"ok"}')
-            with (
-                self.subTest(header=header, now=now),
-                patch("snapshot.urllib.request.urlopen", side_effect=[limited, reply]),
-                patch("snapshot.time.time", return_value=now),
-                patch("snapshot.time.sleep") as wait,
-            ):
-                self.assertEqual(rpc(RPC, "eth_getBlockByNumber", [hex(BLOCK), False]), "ok")
-                wait.assert_called_once_with(delay)
-
-    def test_rpc_rejects_wrong_response_id(self):
-        reply = BytesIO(b'{"jsonrpc":"2.0","id":999,"result":"0x1"}')
-        with patch("snapshot.urllib.request.urlopen", return_value=reply) as open_url:
-            with self.assertRaisesRegex(RuntimeError, "response ID"):
-                rpc(RPC, "eth_chainId", [])
-        self.assertEqual(json.loads(open_url.call_args.args[0].data)["id"], 1)
-
-    def test_cache_replay_and_wrong_block(self):
-        with tempfile.TemporaryDirectory() as directory, patch("snapshot.read_snapshot") as read:
-            data = Path(directory)
-            for block, block_hash in BLOCK_HASHES.items():
-                with self.subTest(block=block):
-                    state = {"block": block, "block_hash": block_hash}
-                    read.return_value = state
-                    with self.assertRaises(FileNotFoundError):
-                        snapshot(data=data, offline=True, block=block)
-                    self.assertEqual(snapshot(data=data, block=block), state)
-                    self.assertEqual(snapshot(data=data, offline=True, block=block), state)
-                    (data / f"{block}.json").write_text(json.dumps(dict(state, block_hash="wrong")))
-                    with self.assertRaisesRegex(ValueError, "wrong block"):
-                        snapshot(data=data, offline=True, block=block)
-            self.assertEqual(read.call_args_list, [call(RPC, block) for block in BLOCK_HASHES])
 
     def test_quote_validation_rejects_one_raw_unit_and_a_missing_direction(self):
         pool = CurvePool((10**26, 10**14, 10**14), 100, 1_000_000)

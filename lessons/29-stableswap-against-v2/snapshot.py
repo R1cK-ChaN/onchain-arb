@@ -1,13 +1,8 @@
 """Read the state and reference quotes together. All amounts are raw token units."""
 
-import json
-import os
-import tempfile
-import time
-import urllib.error
-import urllib.request
-from email.utils import parsedate_to_datetime
 from pathlib import Path
+
+from evidence import Evidence
 
 BLOCK = 16_805_001
 BLOCK_HASH = "0x3502352d500eb22e3bdf067741a7680510a090e3f51ef30a99ad983266270939"
@@ -27,48 +22,6 @@ FACTORY = "0x5c69bee701ef814a2b6a3edd4b1652cb9cc5aa6f"  # PF-2
 MULTICALL = "0xca11bde05977b3631167028862be2a173976ca11"  # PF-22
 COINS = (DAI, USDC, USDT)
 DECIMALS = (18, 6, 6)
-
-
-def retry_delay(header, attempt):
-    backoff = 2 ** (attempt + 1)
-    if not header:
-        return backoff
-    try:
-        seconds = int(header)
-    except ValueError:
-        try:
-            seconds = parsedate_to_datetime(header).timestamp() - time.time()
-        except (TypeError, ValueError, OverflowError):
-            return backoff
-    return max(backoff, seconds)
-
-
-def rpc(url, method, params):
-    request_id = 1
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(dict(jsonrpc="2.0", id=request_id, method=method, params=params)).encode(),
-        headers={"Content-Type": "application/json", "User-Agent": "onchain-arb-lesson-29"},
-    )
-    for attempt in range(5):
-        try:
-            with urllib.request.urlopen(request, timeout=45) as response:
-                reply = json.load(response)
-        except urllib.error.HTTPError as error:
-            if error.code != 429 or attempt == 4:
-                raise
-            time.sleep(retry_delay(error.headers.get("Retry-After"), attempt))
-            continue
-        response_id = reply.get("id") if isinstance(reply, dict) else None
-        if type(response_id) is not int or response_id != request_id:
-            raise RuntimeError(f"{method}: unexpected JSON-RPC response ID {response_id!r}")
-        if "error" not in reply:
-            return reply["result"]
-        error = reply["error"]
-        limited = "rate limit" in error["message"].lower() or error["code"] == 429
-        if not limited or attempt == 4:
-            raise RuntimeError(f"{method}: {error['message']}")
-        time.sleep(2 ** (attempt + 1))
 
 
 def word(value):
@@ -116,9 +69,11 @@ def unpack(result, count):
     return values
 
 
-def batch(url, block, calls):
-    result = rpc(url, "eth_call", [{"to": MULTICALL, "data": aggregate(calls)}, hex(block)])
-    return unpack(result, len(calls))
+def batch(call, block, calls, decode):
+    return call(
+        "eth_call", [{"to": MULTICALL, "data": aggregate(calls)}, hex(block)],
+        decode=lambda raw: decode(unpack(raw, len(calls))),
+    )
 
 
 def quote_inputs():
@@ -130,19 +85,25 @@ def quote_inputs():
                     yield i, j, dx
 
 
-def read_snapshot(url, block=BLOCK):
-    header = rpc(url, "eth_getBlockByNumber", [hex(block), False])
-    if not header or int(header["number"], 16) != block or header["hash"] != BLOCK_HASHES[block]:
-        raise ValueError(f"unexpected header for Ethereum block {block}")
+def read_snapshot(call, block=BLOCK):
+    def pinned_header(header):
+        if (not isinstance(header, dict) or header.get("number") != hex(block)
+                or header.get("hash") != BLOCK_HASHES[block]):
+            raise ValueError(f"unexpected header for Ethereum block {block}")
+        return dict(block=block, block_hash=header["hash"], timestamp=int(header["timestamp"], 16),
+                    base_fee=int(header["baseFeePerGas"], 16))
 
+    def valuation_pair(pairs):
+        if pairs[0] != [int(V2, 16)] or len(pairs[1]) != 1 or not 0 < pairs[1][0] < 2**160:
+            raise ValueError("unexpected Uniswap V2 pair")
+        return f"0x{pairs[1][0]:040x}"
+
+    header = call("eth_getBlockByNumber", [hex(block), False], decode=pinned_header)
     # Resolve the valuation pair on this chain and check the PF-25 pair at this block.
     lookups = [
         (FACTORY, calldata("e6a43905", int(USDC, 16), int(token, 16))) for token in (DAI, WETH)
     ]
-    pairs = batch(url, block, lookups)
-    if pairs[0] != [int(V2, 16)] or not pairs[1][0]:
-        raise ValueError("unexpected Uniswap V2 pair")
-    weth_pair = f"0x{pairs[1][0]:040x}"
+    weth_pair = batch(call, block, lookups, valuation_pair)
     calls = [(CURVE, calldata("c6610657", i)) for i in range(3)]  # coins
     calls += [(coin, calldata("313ce567")) for coin in COINS]  # decimals
     calls += [(CURVE, calldata("4903b0d1", i)) for i in range(3)]  # balances
@@ -151,7 +112,11 @@ def read_snapshot(url, block=BLOCK):
         calls += [(pair, calldata(sig)) for sig in ("0dfe1681", "d21220a7", "0902f1ac")]
     samples = list(quote_inputs())
     calls += [(CURVE, calldata("5e0d443f", i, j, dx)) for i, j, dx in samples]  # get_dy
-    results = iter(batch(url, block, calls))
+    return batch(call, block, calls, lambda values: decode_state(header, weth_pair, samples, values))
+
+
+def decode_state(header, weth_pair, samples, values):
+    results = iter(values)
 
     def single():
         value, = next(results)
@@ -172,27 +137,15 @@ def read_snapshot(url, block=BLOCK):
             raise ValueError("empty Uniswap V2 pair")
         reserves.append([r0, r1])
     return dict(
-        block=block, block_hash=header["hash"], timestamp=int(header["timestamp"], 16),
-        base_fee=int(header["baseFeePerGas"], 16), balances=balances, amplification=amp, fee=fee,
+        **header, balances=balances, amplification=amp, fee=fee,
         dai_usdc=reserves[0], usdc_weth=reserves[1], usdc_weth_pair=weth_pair,
         quotes=[[i, j, dx, single()] for i, j, dx in samples],
     )
 
 
 def snapshot(url=RPC, data=DATA, offline=False, block=BLOCK):
-    """Cache complete reads by block. Atomic replacement also permits concurrent readers."""
-    path = data / f"{block}.json"
-    if path.is_file():
-        state = json.loads(path.read_text())
-        if state["block"] != block or state["block_hash"] != BLOCK_HASHES[block]:
-            raise ValueError(f"wrong block in {path}")
-        return state
-    if offline:
-        raise FileNotFoundError(f"no cached snapshot at {path}. Run once without --offline.")
-    state = read_snapshot(url, block)
-    data.mkdir(exist_ok=True, parents=True)
-    with tempfile.NamedTemporaryFile(mode="w", dir=data, delete=False) as f:
-        json.dump(state, f, indent=2)
-        f.write("\n")
-    os.replace(f.name, path)
-    return state
+    """Rebuild the snapshot from the raw block header and both Multicall3 replies."""
+    if block not in BLOCK_HASHES:
+        raise ValueError(f"unpublished block: {block}")
+    archive = Evidence(url, data / "state-rpc", offline=offline)
+    return read_snapshot(archive.call, block)

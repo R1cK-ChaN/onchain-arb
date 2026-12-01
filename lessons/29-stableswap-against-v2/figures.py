@@ -1,3 +1,8 @@
+"""Draw the published figure or rebuild it from the retained measurement."""
+
+import argparse
+import os
+import sys
 from math import log10
 from pathlib import Path
 
@@ -29,12 +34,12 @@ def y_position(rate):
     return 256 - 150 * rate
 
 
-def quotes_by_size():
+def quotes_by_size(*, block=BLOCK, quotes=QUOTES, input_usdc=INPUT, gross=GROSS, net=NET):
     title = "Less DAI per USDC as swaps grow"
     parts = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="360" height="376" viewBox="0 0 360 376"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
   <title id="title">{title}</title>
-  <desc id="desc">At block {BLOCK}, the Curve quote stays nearly flat through one million USDC while the Uniswap V2 quote falls. Spending {INPUT} USDC on the Curve-first round trip loses money even before gas.</desc>
+  <desc id="desc">At block {block}, the Curve quote stays nearly flat through one million USDC while the Uniswap V2 quote falls. Spending {input_usdc} USDC on the Curve-first round trip loses money even before gas.</desc>
   <style>
     :root {{ color-scheme: light dark; color: CanvasText; background-color: Canvas; }}
     .curve {{ stroke: #168579; fill: none; }}
@@ -42,7 +47,7 @@ def quotes_by_size():
     .v2-point {{ fill: #ac651c; }}
   </style>
   <text x="12" y="25" font-size="20" font-weight="bold">{title}</text>
-  <text x="12" y="47">Ethereum block {BLOCK}</text>
+  <text x="12" y="47">Ethereum block {block}</text>
   <path d="M12 68h27" class="curve" stroke-width="2.5"/>
   <circle cx="25.5" cy="68" r="4" class="curve" stroke-width="2"/>
   <text x="46" y="73">Curve 3pool</text>
@@ -63,7 +68,7 @@ def quotes_by_size():
     parts.append('  <text x="188" y="299" text-anchor="middle">USDC input (log scale)</text>')
 
     for column, series in ((1, "curve"), (2, "v2")):
-        points = [(x_position(row[0]), y_position(row[column])) for row in QUOTES]
+        points = [(x_position(row[0]), y_position(row[column])) for row in quotes]
         coords = " ".join(f"{x:.2f},{y:.2f}" for x, y in points)
         parts.append(f'  <polyline points="{coords}" class="{series}" stroke-width="2.5"/>')
         for x, y in points:
@@ -72,16 +77,60 @@ def quotes_by_size():
             else:
                 parts.append(f'  <rect x="{x - 2.5:.2f}" y="{y - 2.5:.2f}" width="5" height="5" class="v2-point"/>')
 
-    parts.append(f"""  <text x="12" y="326" font-weight="bold">Curve → V2 round trip at {INPUT} USDC</text>
+    parts.append(f"""  <text x="12" y="326" font-weight="bold">Curve → V2 round trip at {input_usdc} USDC</text>
   <text x="12" y="349">Before gas</text>
   <text x="195" y="349">After gas</text>
-  <text x="12" y="369" font-weight="bold">{GROSS} USDC</text>
-  <text x="195" y="369" font-weight="bold">{NET} USDC</text>
+  <text x="12" y="369" font-weight="bold">{gross} USDC</text>
+  <text x="195" y="369" font-weight="bold">{net} USDC</text>
 </svg>""")
     return "\n".join(parts) + "\n"
 
 
+def measured_figure(state, fork):
+    from compare import check_quotes, decimal, gas_cost, quote_rates, token
+    from curve_math import CurvePool
+
+    if (state["block"], state["block_hash"]) != (fork["block"], fork["block_hash"]):
+        raise ValueError("state and fork evidence describe different blocks")
+    pool = CurvePool(state["balances"], state["amplification"], state["fee"])
+    check_quotes(pool, state["quotes"])
+    dai, usdc = state["dai_usdc"]
+    points = []
+    for size, _, _ in QUOTES:
+        curve, v2, _, _ = quote_rates(pool, dai, usdc, size)
+        # The published plot uses the eight-decimal rates shown in its table.
+        points.append((size, float(f"{decimal(curve):.8f}"), float(f"{decimal(v2):.8f}")))
+    route = fork["routes"]["curve_first"]
+    gross = route["returned"] - route["input"]
+    cost = gas_cost(route["route_gas"], state["base_fee"], state["usdc_weth"])
+    return quotes_by_size(
+        block=state["block"], quotes=points, input_usdc=token(route["input"]),
+        gross=token(gross).replace("-", "−"), net=token(gross - cost).replace("-", "−"),
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--offline", action="store_true", help="render saved chain and fork evidence to stdout")
+    parser.add_argument("--output", type=Path, help="write the SVG to this file")
+    args = parser.parse_args()
+    output = args.output
+    if args.offline:
+        from fork_replay import replay
+        from snapshot import RPC, snapshot
+
+        state = snapshot(os.environ.get("RPC_URL", RPC), offline=True, block=BLOCK)
+        svg = measured_figure(state, replay())
+    else:
+        svg = quotes_by_size()
+        if output is None:
+            output = Path(__file__).resolve().parent / "figures" / "quotes-by-size.svg"
+    if output is None:
+        sys.stdout.write(svg)
+    else:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(svg.encode("utf-8"))
+
+
 if __name__ == "__main__":
-    directory = Path(__file__).resolve().parent / "figures"
-    directory.mkdir(exist_ok=True)
-    (directory / "quotes-by-size.svg").write_bytes(quotes_by_size().encode("utf-8"))
+    main()

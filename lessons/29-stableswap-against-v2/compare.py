@@ -46,6 +46,22 @@ def marginal_prices(pool, dai_reserve, usdc_reserve):
     return curve, v2
 
 
+def fee_hurdle(pool):
+    """Fee-free gap in basis points needed to break even at the margin."""
+    curve_after_fee = Fraction(FEE_DENOMINATOR - pool.fee, FEE_DENOMINATOR)
+    after_fees = curve_after_fee * Fraction(V2_FEE_NUM, V2_FEE_DEN)
+    return (1 / after_fees - 1) * 10_000
+
+
+def quote_rates(pool, dai, usdc, size):
+    """Average output per whole input token in the report's column order."""
+    u, d = size * 10**6, size * 10**18
+    return (
+        Fraction(pool.get_dy(USDC, DAI, u), d), Fraction(amount_out(u, usdc, dai), d),
+        Fraction(pool.get_dy(DAI, USDC, d), u), Fraction(amount_out(d, dai, usdc), u),
+    )
+
+
 def gas_cost(gas, base_fee, usdc_weth):
     """Mark ETH at the pinned reserve ratio. Round up once to a micro-USDC."""
     usdc, weth = usdc_weth
@@ -68,17 +84,11 @@ def report(state):
 
     curve, v2 = marginal_prices(pool, dai, usdc)
     gap_bp = 10_000 * (curve / v2 - 1)
-    curve_after_fee = Fraction(FEE_DENOMINATOR - pool.fee, FEE_DENOMINATOR)
-    after_fees = curve_after_fee * Fraction(V2_FEE_NUM, V2_FEE_DEN)
     print(f"Fee-free DAI/USDC: Curve {decimal(curve):.8f}, V2 {decimal(v2):.8f}")
-    print(f"Gap {decimal(gap_bp):.5f} bp, fee hurdle {decimal((1 / after_fees - 1) * 10_000):.5f} bp")
+    print(f"Gap {decimal(gap_bp):.5f} bp, fee hurdle {decimal(fee_hurdle(pool)):.5f} bp")
     print("Input tokens      Curve DAI/USDC    V2 DAI/USDC   Curve USDC/DAI    V2 USDC/DAI")
     for size in (1, 1_000, 10_000, 100_000, 1_000_000, 10_000_000, 40_000_000, 100_000_000):
-        u, d = size * 10**6, size * 10**18
-        rates = (
-            Fraction(pool.get_dy(USDC, DAI, u), d), Fraction(amount_out(u, usdc, dai), d),
-            Fraction(pool.get_dy(DAI, USDC, d), u), Fraction(amount_out(d, dai, usdc), u),
-        )
+        rates = quote_rates(pool, dai, usdc, size)
         print(f"{size:>12,}" + "".join(f"{decimal(rate):16.8f}" for rate in rates))
 
     base_fee = state["base_fee"]
@@ -120,7 +130,7 @@ def main():
         "--block", type=int, choices=BLOCK_HASHES, default=BLOCK,
         help="published comparison block (default: %(default)s)",
     )
-    parser.add_argument("--offline", action="store_true", help="require the existing block cache")
+    parser.add_argument("--offline", action="store_true", help="rebuild from the saved RPC replies")
     args = parser.parse_args()
     state = snapshot(url=os.environ.get("RPC_URL", RPC), offline=args.offline, block=args.block)
     report(state)

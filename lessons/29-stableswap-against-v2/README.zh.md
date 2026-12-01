@@ -6,20 +6,23 @@
 
 ## 运行方法
 
-在仓库根目录运行 Python 脚本。它只需 Python 标准库和能读取历史状态的免费以太坊 RPC。默认地址为 `https://eth.drpc.org`。设置 `RPC_URL` 可改用其他公共归档节点。
+在仓库根目录运行 Python 脚本。它只需 Python 标准库和能读取历史状态的免费以太坊 RPC。默认地址为 `https://eth.drpc.org`。也可将 `RPC_URL` 设为 `https://rpc.mevblocker.io/archive` 或 `https://ethereum-rpc.publicnode.com`。
 
 ```bash
-python3 lessons/29-stableswap-against-v2/compare.py
-python3 lessons/29-stableswap-against-v2/compare.py --block 16805000
+L=lessons/29-stableswap-against-v2
+mkdir -p "$L/data"
+python3 "$L/compare.py" --block 16805000 > "$L/data/online-16805000.txt"
+python3 "$L/compare.py" --block 16805001 > "$L/data/online-16805001.txt"
 ```
 
-第一条命令默认读取区块 16805001。第二条命令读取前一个区块，报告该区块的最大毛利和 gas 费用下限。两个区块的输入数据和参考报价分别缓存在本课目录下的 `data/16805001.json` 和 `data/16805000.json`。
+两份报告分别列出对应区块的报价、最大毛利和 gas 费用下限。每次请求的 HTTP 原始响应正文保存在 `data/state-rpc/` 下。同目录的 `request.json` 记录服务商、RPC 方法、参数、请求 ID、每次尝试的 UTC 时间和序号、HTTP 状态码，以及服务端返回的 `Retry-After` 值。中断后重跑会复用已完成的请求。即使目录里有旧的 `data/16805000.json` 或 `data/16805001.json`，回放也会重新解码原始回复。
 
-两条路线的 gas 用量在区块 16805001 的本地 fork 上测得，使用 Forge 1.10.0 和 solc 0.8.30。下面的命令使用已安装的编译器，并从 RPC 读取 fork 所需的状态。
+在区块 16805001 的本地 fork 上运行三项 Forge 测试，即可测量两条路线的 gas 用量。发表时使用 Forge 1.10.0 和 solc 0.8.30。下面的命令使用本机已安装的编译器，将 fork 读取的归档节点回复保存在 `data/fork/rpc/`。
 
 ```bash
-~/.foundry/bin/forge test --offline --root lessons/29-stableswap-against-v2 --threads 1 \
-  --compute-units-per-second 100 --fork-retries 3 --fork-retry-backoff 3000 -vv
+python3 "$L/fork_replay.py"
+python3 "$L/audit.py" --offline > "$L/data/comparison.tsv"
+python3 "$L/figures.py" --offline --output "$L/data/rerun-quotes-by-size.svg"
 ```
 
 ## 实验方法
@@ -28,7 +31,7 @@ python3 lessons/29-stableswap-against-v2/compare.py --block 16805000
 2. 将三个代币的余额换算到相同精度，求一次不变量 D。对每个投入量，固定 D，求出兑换后输出代币的余额。分别复现报价函数和实际兑换的取整方式，按输出代币的最小单位将报价函数的结果与链上结果逐一比较（PF-117 至 PF-119）。
 3. 在每个池子里，沿两个兑换方向逐步增加投入量，分别取报价。再计算不含手续费的边际价格，即从初始余额出发、交易量趋近于零时的兑换率（PF-4、PF-120）。
 4. 从 USDC 出发，按实际兑换的算法，分别计算以两种顺序经过两个池子的往返结果。本地 fork 上，每一步至少要换回一个输出代币的最小单位（PF-23、PF-116）。低于这个数，整笔交易回滚。零投入表示不交易。以 0.000001 USDC 为单位搜索，再检查最优投入量两侧相邻的整数。
-5. 在区块 16805001，两种顺序各用一份独立的本地 fork，分别测量整条路线和其中的 Curve 调用消耗的 gas。按该区块的基础费计算 gas 费用，优先费取零。用同一区块 V2 的 USDC/WETH 储备比例将 ETH 折算为 USDC，费用向上取整到 1 micro-USDC（PF-6）。对两个区块，分别比较各自的最大毛利和 gas 费用下限（PF-121）。
+5. 在区块 16805001，两种顺序各用一份独立的本地 fork，分别测量整条路线和其中的 Curve 调用消耗的 gas。按该区块的基础费计算 gas 费用，优先费取零。用同一区块 V2 的 USDC/WETH 储备比例将 ETH 折算为 USDC，每条路线的费用向上取整到 1 微 USDC（PF-6）。在每个区块，将最大毛利与 gas 费用下限的精确值比较。报告显示下限时四舍五入到小数点后六位（PF-121）。
 
 **如何找到利润最大的投入量。** 取整后，多个投入量可能得到相同的利润。脚本先用三分搜索找出一个候选投入量。最后一个池子的 USDC 余额给出了所有可能盈利的投入量的上限。为了检查其余投入量，脚本从这个上限往下搜索。投入量不超过 `h` 时，所有成功成交的回款都有一个上限 `U(h)`。交易回滚时，交易者保留本金，扣除 gas 前收益为零。如果目前找到的最大利润是 `p`，那么投入量在 `U(h) - p` 到 `h` 之间时，利润都不会更高。这样可以一次跳过整个区间，无需假设取整后的利润会平滑变化。
 
@@ -94,20 +97,29 @@ Python 的 `get_dy` 报价与链上结果全部一致（**18/18**），精确到
 
 本课比较了同一对交易场所在两个区块结束时的状态。无法据此判断价差持续了多久、谁能抢到下一笔成交，也无法判断各代币值多少美元。本地 fork 测量的是事先备好资金、直接走完整条路线的 gas。取得初始资金、给池子授权、借款、支付优先费，以及争夺交易在区块中的排序，都会改变成本。fork 验证了表中投入量的两种顺序，也验证了先走 V2 时最小的两个正投入量。投入量搜索使用整数运算。所有往返都在这两个池子之间走 USDC → DAI → USDC。涉及 USDT 的比较只覆盖单次兑换。
 
-区块 16805000 和 16805001 的结果中没有保存 HTTP 响应头或 JSON-RPC 回复 ID。重试等待时间只影响固定区块的读取何时完成。用保存的余额和储备量可以复算报告中的往返回款，但无法据此判断节点当时是否发来了 ID 不匹配的回复。
+2026-12-01 UTC，我们从空的证据目录重跑了实验。dRPC 返回的区块 16805000 和 16805001 的哈希都与发表时一致。四批 Multicall3 回复中，每个区块的 18 个报价都与 Python 的结果相符，精确到代币的最小单位。在区块 16805001 运行三项 Forge 测试，共需向归档节点读取 75 项不同的数据。其间收到 6 次 HTTP 429，计入重试，fork 共发出 81 次请求。所有响应正文及这 6 次限流的记录均已保存。Forge 原始 JSON 保留了事件、gas 用量和调用轨迹。实验没有通过 RPC 发送交易。
+
+两条 fork 路线分别收回 750.804870 和 746.161839 USDC，扣除退款后分别计费 192,824 和 186,077 gas。调用轨迹显示，第一笔在 Curve 回滚，投入的 1 微 USDC 全部保留。第二笔投入 2 微 USDC，收回 1 微 USDC。第二次运行 Forge 时复用了已保存的归档回复，记录了全部 79 次本机 HTTP 往返，测量结果与第一次相同。表格、正文和图中的观测值均已复现。禁用网络后，回放得到的四份报告和 SVG 均与保存的文件逐字节相同。这些证据来自同一家归档服务商，兑换仅在本地执行。发表时那次运行的请求和重试经过仍无记录可查。
 
 ## 离线检查
 
-运行 `python3 lessons/29-stableswap-against-v2/figures.py` 可重新生成图表。
+在仓库根目录运行以下命令，只读取已保存的文件。前两条 Python 命令解码归档节点的原始回复，重算报价和最优投入量。第三条核对 fork 读取的状态、测试结果和 gas 日志。第四条用这两组证据逐项核对已发表的数值。最后一条用重算的报价和 fork 测量结果重绘 SVG，写到标准输出。
 
 ```bash
-python3 -m unittest discover -s lessons/29-stableswap-against-v2
-~/.foundry/bin/forge fmt --root lessons/29-stableswap-against-v2 --check
+L=lessons/29-stableswap-against-v2
+export RPC_URL=https://eth.drpc.org
+python3 "$L/compare.py" --block 16805000 --offline
+python3 "$L/compare.py" --block 16805001 --offline
+python3 "$L/fork_replay.py" --offline
+python3 "$L/audit.py" --offline
+python3 "$L/figures.py" --offline
 ```
 
-Python 测试在两个区块都核对了先走 V2 时投入 1 微 USDC 会回滚，以及投入 2 微 USDC 时的确切回款。测试还检查池子失衡时的报价方向、每个区块的两次 Multicall3 请求，以及区块 16805001 的报告中两条路线各自扣除退款后的计费 gas、折算费用和净收益。测试用合成的小池子逐个尝试所有整数投入量，与搜索结果比较。两个快照都缓存后，即可分别离线复现报告。
+装好证据文件后，运行 `sh "$L/data/replay.sh"` 会依次执行这五条命令，将输出与已保存的四份报告和 SVG 逐字节比较。单元测试使用小型样本，在刚检出的仓库中也能运行。要用仓库中已发表的数值重新生成 SVG，可运行 `python3 "$L/figures.py"`。
 
 ```bash
-python3 lessons/29-stableswap-against-v2/compare.py --offline
-python3 lessons/29-stableswap-against-v2/compare.py --block 16805000 --offline
+python3 -m unittest discover -s "$L"
+~/.foundry/bin/forge fmt --root "$L" --check
 ```
+
+Python 测试在两个区块都核对了先走 V2 时投入 1 微 USDC 会回滚，以及投入 2 微 USDC 时的确切回款。测试还检查池子失衡时的报价方向、每个区块的两次 Multicall3 请求，以及区块 16805001 的报告中两条路线各自扣除退款后的计费 gas、折算费用和净收益。测试用合成的小池子逐个尝试所有整数投入量，与搜索结果比较。

@@ -1,15 +1,11 @@
-import json
-import tempfile
 import unittest
 from contextlib import redirect_stdout
-from functools import partial
 from io import StringIO
-from pathlib import Path
 from unittest.mock import patch
 
 import compare
 from curve_math import CurvePool
-from snapshot import BLOCK_HASHES, quote_inputs, snapshot
+from snapshot import BLOCK_HASHES, RPC, quote_inputs
 
 
 def report_state(block):
@@ -37,17 +33,15 @@ class ForkGasTests(unittest.TestCase):
             compare.report(state)
 
     def test_previous_block_cli_reports_gross_and_gas_bound(self):
-        with tempfile.TemporaryDirectory() as directory:
-            data = Path(directory)
-            (data / "16805000.json").write_text(json.dumps(report_state(16_805_000)))
-            output = StringIO()
-            with (
-                patch("sys.argv", ["compare.py", "--block", "16805000", "--offline"]),
-                patch.object(compare, "snapshot", partial(snapshot, data=data)),
-                patch("snapshot.rpc", side_effect=AssertionError("offline replay made an RPC call")),
-                redirect_stdout(output),
-            ):
-                compare.main()
+        output = StringIO()
+        with (
+            patch("sys.argv", ["compare.py", "--block", "16805000", "--offline"]),
+            patch.dict("os.environ", {"RPC_URL": RPC}),
+            patch.object(compare, "snapshot", return_value=report_state(16_805_000)) as read,
+            redirect_stdout(output),
+        ):
+            compare.main()
+        read.assert_called_once_with(url=RPC, block=16_805_000, offline=True)
         report = output.getvalue()
         self.assertIn("Curve -> V2: one best input 750.841279 USDC, gross 0.034278 USDC", report)
         self.assertIn("V2 -> Curve: one best input 0.000000 USDC, gross 0.000000 USDC", report)

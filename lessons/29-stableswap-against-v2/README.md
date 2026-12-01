@@ -10,25 +10,32 @@ gap between the two prices was too small to cover both swap fees.
 
 From the repository root, run the Python study. It needs only the standard
 library and a free Ethereum RPC that serves historical state. The default is
-`https://eth.drpc.org`. Set `RPC_URL` to use another public archive endpoint.
+`https://eth.drpc.org`. The recorder also accepts `https://rpc.mevblocker.io/archive`
+and `https://ethereum-rpc.publicnode.com` through `RPC_URL`.
 
 ```bash
-python3 lessons/29-stableswap-against-v2/compare.py
-python3 lessons/29-stableswap-against-v2/compare.py --block 16805000
+L=lessons/29-stableswap-against-v2
+mkdir -p "$L/data"
+python3 "$L/compare.py" --block 16805000 > "$L/data/online-16805000.txt"
+python3 "$L/compare.py" --block 16805001 > "$L/data/online-16805001.txt"
 ```
 
-The first command reads block 16805001 by default. The second reads the
-preceding block and reports its maximum gross profit and gas cost lower
-bound. Each block's inputs and reference quotes are cached under this lesson
-in `data/16805001.json` or `data/16805000.json`.
+Each text file gives the quotes, maximum gross profit and gas cost lower
+bound at the named block. Under `data/state-rpc/`, the recorder saves the
+original HTTP response body for each request. Beside it, `request.json`
+records the provider, RPC method, parameters, request ID, UTC time, attempt
+number, HTTP status and any `Retry-After`. Rerunning the command reuses
+completed reads. Replay decodes the raw replies even when an older
+`data/16805000.json` or `data/16805001.json` is present.
 
-Route gas was measured at block 16805001 with Forge 1.10.0 and solc 0.8.30
-on a local fork. The command uses the installed compiler and reads fork state
-from the RPC.
+To measure route gas, run the three Forge tests on a local fork of block
+16805001. The published run used Forge 1.10.0 and solc 0.8.30. The command
+uses the installed compiler and records the archive reads under `data/fork/rpc/`.
 
 ```bash
-~/.foundry/bin/forge test --offline --root lessons/29-stableswap-against-v2 --threads 1 \
-  --compute-units-per-second 100 --fork-retries 3 --fork-retry-backoff 3000 -vv
+python3 "$L/fork_replay.py"
+python3 "$L/audit.py" --offline > "$L/data/comparison.tsv"
+python3 "$L/figures.py" --offline --output "$L/data/rerun-quotes-by-size.svg"
 ```
 
 ## What it does
@@ -53,8 +60,9 @@ from the RPC.
 5. At block 16805001, run both orders on separate copies of the fork. Measure the whole route
    and the Curve call inside it. Price gas at the block's base fee with a
    zero tip. Convert ETH to USDC at the same block's V2 USDC/WETH reserve
-   ratio and round the cost up to one micro-USDC (PF-6). At each block,
-   compare the maximum gross profit with that block's gas cost lower bound (PF-121).
+   ratio and round each route's cost up to one micro-USDC (PF-6).
+   At each block, compare maximum gross profit with the exact gas cost
+   lower bound. Display that bound rounded to six decimal places (PF-121).
 
 **How the size search finds a maximum.** Rounded profits can tie at several
 inputs. A ternary search finds an initial candidate. The final pool's USDC
@@ -177,18 +185,50 @@ positive V2-first inputs. The size search used integer arithmetic. All round
 trips followed USDC → DAI → USDC through these two venues. The comparisons
 involving USDT covered individual swaps.
 
-The saved results for blocks 16805000 and 16805001 contain no HTTP headers
-or JSON-RPC reply IDs. A retry delay affects when a pinned read finishes.
-The saved balances and reserves reproduce the reported route results, but
-they cannot show whether the endpoint sent a reply with the wrong ID.
+On 2026-12-01 UTC we started with an empty evidence directory. At blocks
+16805000 and 16805001, dRPC returned both expected block hashes and all
+four Multicall3 replies. At each block, all 18 Python quotes matched the
+chain in raw units. The three Forge tests at 16805001 needed 75 distinct
+archive reads. Six HTTP 429 responses brought the fork total to 81 requests.
+We kept every response body, including those six, and the original Forge
+JSON with events, gas and call traces. No script sent a transaction by RPC.
+
+The two fork routes returned 750.804870 and 746.161839 USDC and used
+192,824 and 186,077 gas after refunds. The trace showed that the first
+trade reverted at Curve and kept its one micro-USDC. The second returned
+one micro-USDC for two in. A second Forge run used the saved reads and
+recorded all 79 local HTTP exchanges. It reproduced the first run's
+measurements. The tables, text and figure matched the rerun. With networking
+disabled, the four reports and the SVG matched the saved outputs byte for byte. These
+records cover one archive provider and local execution. The original
+publication's request and retry history remains unknown.
 
 ## Offline checks
 
-Regenerate the figure with `python3 lessons/29-stableswap-against-v2/figures.py`.
+From the repository root, these commands use only the saved files. The first
+two decode the archive replies and redo the price and size calculations.
+The third checks the fork reads, test results and gas logs. The fourth
+compares the published values with both sources. The last writes the SVG to
+standard output using the recalculated quotes and the measured fork result.
 
 ```bash
-python3 -m unittest discover -s lessons/29-stableswap-against-v2
-~/.foundry/bin/forge fmt --root lessons/29-stableswap-against-v2 --check
+L=lessons/29-stableswap-against-v2
+export RPC_URL=https://eth.drpc.org
+python3 "$L/compare.py" --block 16805000 --offline
+python3 "$L/compare.py" --block 16805001 --offline
+python3 "$L/fork_replay.py" --offline
+python3 "$L/audit.py" --offline
+python3 "$L/figures.py" --offline
+```
+
+With the evidence installed, `sh "$L/data/replay.sh"` runs all five and
+compares their output byte for byte with the saved reports and SVG. The unit tests
+use small fixtures and also run on a fresh checkout. To regenerate the
+published SVG from its checked-in values, run `python3 "$L/figures.py"`.
+
+```bash
+python3 -m unittest discover -s "$L"
+~/.foundry/bin/forge fmt --root "$L" --check
 ```
 
 The Python tests check the V2-first revert at one micro-USDC and the exact
@@ -196,9 +236,3 @@ payout at two micro-USDC at both blocks. They check the quote direction on an
 imbalanced pool, both Multicall3 requests at each block, and each route's
 charged gas, gas cost and net result in the block 16805001 report. Small
 synthetic pools let the tests compare the search with every integer input.
-After fetching both snapshots, replay either report offline.
-
-```bash
-python3 lessons/29-stableswap-against-v2/compare.py --offline
-python3 lessons/29-stableswap-against-v2/compare.py --block 16805000 --offline
-```
