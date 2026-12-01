@@ -24,6 +24,8 @@ Eight lessons later restored observations that earlier repairs had shortened. So
 
 The first cross-lesson audit covered lessons 1 to 32, before lessons 33 to 35 were written. The next audit compared each of the three newer lessons with every other lesson and found that all three lacked fixes made elsewhere, while nine older lessons lacked fixes made in the newer three. The repairs replayed each published window where saved inputs were available, and no Observed section or figure changed.
 
+All 35 lessons now have a rerun or a dated check with saved evidence. Reads of chain state and logs started with an empty cache at the published block or range. Simulations ran on local forks of the same blocks. Live books and quotes cannot be retrieved for an earlier instant, so those lessons kept the published sample and checked what could still be read, including pinned contract state, market IDs, resolutions, trades and candles. Where the original run took under about 40 minutes, a separate dated sample recorded fresh quotes. Each run saves its raw replies and a record of every request under the lesson's ignored `data/` directory for offline replay. No Observed section or figure changed.
+
 ## [Lesson 01 · The price gap between two pools](../lessons/01-two-pool-gap/README.md)
 
 The lesson withdrew its claim that fees keep quoted prices within about 60 bps of each other.
@@ -58,6 +60,12 @@ The saved reserves reproduced the quoted gaps and amounts at blocks 26527491 and
 The record lacks the HTTP headers and JSON-RPC reply IDs needed to check whether the reader retried too early or accepted another request’s reply.
 A JSON-RPC rate-limit error would have stopped the old reader before it printed a quote.
 [Repair 1f03175](https://github.com/R1cK-ChaN/onchain-arb/commit/1f03175fd9e1b2bb6c06fb09f6488e1e69935028)
+
+### Rerun · 2026-12-01
+
+The two pool quotes at blocks 26527491 and 26527856 again showed gaps of 0.33 and 9.11 bps, both below the two-fee threshold. At the later block, a round trip starting with 1,000.00 USDC quoted 985.740243 USDC back. MEV Blocker supplied all pool state. PublicNode confirmed the later header, then returned HTTP 403 for the factory lookup. The original request history is missing. The rerun saved all eight reply bodies, including the refusal, and each request record. Offline replay reproduced both reports and the figure.
+
+[Rerun fb9d51d](https://github.com/R1cK-ChaN/onchain-arb/commit/fb9d51d893ff20a4a43d966ff02af0f8eb738e81)
 
 ## [Lesson 02 · The gap over time](../lessons/02-gap-over-time/README.md)
 
@@ -151,6 +159,12 @@ Using the smallest input earned 479,851,807 wei more than the split-root estimat
 The cross-reference to lesson 4 now identifies the asset borrowed from Uniswap as USDC and the repayment asset as WETH.
 [Repair 6ad4aa6](https://github.com/R1cK-ChaN/onchain-arb/commit/6ad4aa64db17e1ddb560e8e971874e4a298ea7e6)
 
+### Rerun · 2026-12-01
+
+Four Forge tests ran on each of two local forks, with both pools' starting reserves read by Multicall3. At block 26527187 a sale of 5 WETH opened a gap of −1,363.22 bps, and the round trip gained the quoted 0.320685892563254695 WETH. The original sizing example at 26499325 also matched. MEV Blocker supplied both forks after dRPC rate-limited reads at the first block. The original requests, replies and test output are missing. The rerun saved raw RPC replies, attempt records and Forge gas, logs and traces. Calls inside Forge produced no standalone transaction hash, receipt or mined header.
+
+[Rerun 4b65600](https://github.com/R1cK-ChaN/onchain-arb/commit/4b6560009a108a386ea4bbd419da589d0a5c3bc5)
+
 ## [Lesson 04 · A flash swap without supplying principal](../lessons/04-flash-swap/README.md)
 
 At fork block 26499359, 4.411703929230475491 WETH bought the same 7,479.709944 USDC as the published 4.411703929376820811 WETH.
@@ -181,6 +195,12 @@ A new check confirms that the former lending pair cannot call back after a succe
 This extends the checks before the first swap and for a wrong `sender` during a swap.
 The published gas and profit figures stand.
 [Repair a92e2d1](https://github.com/R1cK-ChaN/onchain-arb/commit/a92e2d1c2fb1759ab698f47f71b22f81f435b484)
+
+### Rerun · 2026-12-01
+
+Forge repeated the funded and flash routes on local forks. The flash call used 98,705 more gas at block 26527219. The original timers at 26499359 differed by 91,067 gas, and the smaller input raised the gain on either route by 146,345,320 wei. PublicNode refused the historical reserve read. dRPC supplied both forks. The earlier run kept reserves and figure inputs but no request or reply files. The saved reply bodies, attempt records and Forge gas, logs and traces reproduced the report and figure offline. The test calls produced no transaction hashes or receipts.
+
+[Rerun 917daa8](https://github.com/R1cK-ChaN/onchain-arb/commit/917daa8f905fb513e7304a42d0d7d5a56f836dd0)
 
 ## [Lesson 05 · Paying for a place in the block](../lessons/05-paying-for-position/README.md)
 
@@ -240,6 +260,12 @@ Over blocks 26527294..26527309, the interim 16-block sample, fee recipients earn
 Across the new 90-block sample, 26527910..26527999, priority fees totaled 1.0797 ETH and the residual was 2.3984 ETH (69.0%).
 The share paying no priority fee rose from 20.8% to 33.7% in the first three positions and from 2.6% to 3.1% afterward.
 [Repair 9c39bd9](https://github.com/R1cK-ChaN/onchain-arb/commit/9c39bd94c4c9896638460ab509459faeb6d1ef99)
+
+### Rerun · 2026-12-01
+
+In blocks 26527910..26527999, all 27,784 receipts matched their transactions. Priority fees again totaled 1.0797 ETH, and the adjusted balance residual was 2.3984 ETH. Each input came from one provider. PublicNode supplied the blocks and receipts, and MEV Blocker supplied balances at the block hashes. All 271 decoded results matched the earlier cache. Only the rerun kept the raw bodies and attempt histories, including three balance requests that timed out before succeeding. Offline replay reproduced the report and figure.
+
+[Rerun 85af273](https://github.com/R1cK-ChaN/onchain-arb/commit/85af273fa04b46fc24cf4b444f8a80840cde021d)
 
 ## [Lesson 06 · The pool against the exchange](../lessons/06-pool-vs-exchange/README.md)
 
@@ -366,6 +392,12 @@ The reader now ignores leading zeros when comparing decimal token IDs, requires 
 The summary for 2026-11-30 at 11:45 UTC recorded no ask sum below 1 pUSD. It omitted token IDs, hashes and individual sizes for the 43 shallow ask pairs. Without the raw listing and books, the audit could not tell whether empty levels affected prices or depth.
 [Repair 2ff57bd](https://github.com/R1cK-ChaN/onchain-arb/commit/2ff57bd037a791fdf0158374ac0aec8e8bea5393)
 
+### Rerun · 2026-12-01
+
+The November 26 window and both November 30 windows lack listings, books, market IDs, pinned blocks and request records. Their rankings, prices, depth, fees and losses cannot be read again or tied to historical trades or resolutions. At 11:45 UTC on November 30 the summary accounts for 43 shallow ask pairs. Without their sizes the effect of empty levels is unknown, and the reported median loss of 0.23148 pUSD on 100 pairs cannot be recalculated. Two separate December 1 samples, 10:42:34–10:43:33 and 10:43:54–10:53:53 UTC, found no ask sum below 1 pUSD or bid sum above it. Median losses before gas on 100 pairs were 0.22933 and 0.34213 pUSD, respectively. Polymarket supplied both feeds. Saved Gamma listings, CLOB books and request records reproduced both reports offline.
+
+[Rerun 0272ab6](https://github.com/R1cK-ChaN/onchain-arb/commit/0272ab6e7cd3f1a40122465cd63eec1e91eb3140)
+
 ## [Lesson 08 · Prices across exclusive outcomes](../lessons/08-outcome-sum/README.md)
 
 On 2026-11-26, 12:45:12–12:55:13 UTC, 675 of 4,500 polls had bids summing above 1 pUSD.
@@ -430,6 +462,12 @@ On 2026-11-30, 12:05:44–12:06:45 UTC, every bid used in the 30 NBA polls with 
 The raw listing and books were unavailable. The summary could not establish whether missing flags affected selection or empty levels affected other quotes.
 [Repair a8dae5a](https://github.com/R1cK-ChaN/onchain-arb/commit/a8dae5af3333cf686fb5289da995a7933237aad7)
 
+### Rerun · 2026-12-01
+
+The three published windows lack raw books. In the November 30 12:05:44–12:06:45 UTC window, NBA: 2027 Champion accounted for all 30 bid sums above 1. Their depth, hash matches, fee-adjusted returns and figure cannot be recomputed. The ranking, trading flags, effect of empty levels and retry history are unknown. Tenderly alone confirmed 36 NBA YES IDs and a 0 bps conversion fee at Polygon block 98223267. The other 14 events' IDs and fees remain unchecked. NBA and PGL Major Singapore 2026: Winner had 0 bps conversion fees at 98217516 in the 09:41 window. NBA history showed prices but no fills at 12:05. In a separate December 1 sample at 10:55:24–10:56:25 UTC, 93 bid sums exceeded 1. Three covered modeled fees, and each changed at least one book hash by the next read. Saved contract replies, market histories, fresh books and request records reproduced the reports offline.
+
+[Rerun a0df2d2](https://github.com/R1cK-ChaN/onchain-arb/commit/a0df2d241e30b0c155c59c380a48a76e5c09de11)
+
 ## [Lesson 09 · A census of the long tail](../lessons/09-long-tail-census/README.md)
 
 At block 26499575, testing integer inputs around the smooth optimum and at swap-output boundaries raised the count of positive quotes from 706 to 742.
@@ -479,6 +517,12 @@ Its counts accounted for 20,649 reads in 73 batches. They could not confirm a co
 The raw replies needed to check payload lengths, address padding, distinct token addresses and response IDs were unavailable.
 [Repair 3ce055a](https://github.com/R1cK-ChaN/onchain-arb/commit/3ce055acaad1e6817d523f2be8fff0ee52217ac3)
 
+### Rerun · 2026-12-01
+
+The census read blocks 26527857 and 26499575 again by hash through dRPC alone. At 26527857, 764 pairs quoted a gain before gas. Of those, 29 cleared the gas estimate, with 2.438393 WETH left in total. Both searches at the earlier block also matched. The saved 165 HTTP bodies and attempt records reproduced the reports, candidate files and figure offline. The original requests for 26527857 named a height, and their replies are missing, so the hash served then is unknown. The November 26 request timings are also missing, which leaves the rate-limit threshold unchecked.
+
+[Rerun 8802f9a](https://github.com/R1cK-ChaN/onchain-arb/commit/8802f9a9e1c1f184b4bc6e374192e7f1e2a2870d)
+
 ## [Lesson 10 · Executing the long-tail round trips](../lessons/10-fork-check/README.md)
 
 The old conclusion that none of the 28 opportunities was real went beyond the test.
@@ -523,6 +567,12 @@ The probe used that excess to size its request.
 It did not read the input the pair recorded after paying out.
 A generic run with empty candidate arrays now reports zero walks.
 [Repair ba50228](https://github.com/R1cK-ChaN/onchain-arb/commit/ba5022889fde79e81a6c8c707422456f0e6bf022)
+
+### Rerun · 2026-12-01
+
+dRPC supplied the censuses and local forks at 26527251, 26499575 and 26503367. At 26527251, 21 buys and 2 sells reverted, and all 6 completed round trips lost WETH before gas. The small buy at 26499575 also matched. At 26503367 the revised inputs again reduced four losses by 1 wei each. Only the earlier candidate file for 26499575 survived. The rerun saved raw replies, attempt records and failed and completed Forge outputs. Offline execution reproduced the gas and logs of all eight tests. Forge sent no transactions. For lesson 14's separate 3,210 trials, the rerun checked only its published table and summary.
+
+[Rerun a6fb722](https://github.com/R1cK-ChaN/onchain-arb/commit/a6fb722b19ae2e0cf77c4afbe3a39dcad448063e)
 
 ## [Lesson 11 · Sizing and ranking three-pool cycles](../lessons/11-three-hop-cycles/README.md)
 
@@ -673,6 +723,12 @@ Both Gamma discovery and lookup by event ID now require `negRiskAugmented` to be
 The fork checked the block hash and all five questions at block 98218571. The original Gamma page, RPC batch and HTTP headers are unavailable to check the flag for event `770450`, duplicate response IDs or a dated `Retry-After`.
 [Repair 2efbf7a](https://github.com/R1cK-ChaN/onchain-arb/commit/2efbf7a1424b7c405f73415054ea5f2a8fe7b4a4)
 
+### Rerun · 2026-12-01
+
+At Polygon block 98218571, Tenderly supplied state for the contract check and local Forge fork for Gamma event `770450`. Converting one NO or two NOs again left one YES on each of five outcomes and returned 0 or 1 pUSD, respectively. All six gas values matched. The old Gamma page and request records are missing. The original rank, open-order flags, `negRiskAugmented` value, batch reply IDs and retry headers remain unknown. A separate December 1 ranking at 10:39:17 UTC put `770450` first among 50 events and marked it non-augmented. PublicNode's finalized block was 98277380. The rerun saved raw replies, request records and both Forge traces for offline replay. These local calls produced no transaction hashes or receipts.
+
+[Rerun d21ce9b](https://github.com/R1cK-ChaN/onchain-arb/commit/d21ce9b4cc0e16b3fdd37a266aa395e6e983215c)
+
 ## [Lesson 14 · Why tokens refuse](../lessons/14-why-tokens-refuse/README.md)
 
 At block 26499575, 216 of 3,210 route-and-size combinations gained before gas.
@@ -711,6 +767,12 @@ The chart's label now identifies the count as tokens with a gain.
 The repair checks the padding on pool addresses returned by the factory.
 At block 26527825 the fork verified the tokens in all 58 pools and reproduced the quotes for all 29 candidates. The original factory replies needed to check the address padding are unavailable.
 [Repair fa7a1d8](https://github.com/R1cK-ChaN/onchain-arb/commit/fa7a1d8c5ef9b586d8fce8a755d813fc96370ac7)
+
+### Rerun · 2026-12-01
+
+The census and two Forge tests ran again at blocks 26527825, 26527315 and 26499575. At 26527825, five of 29 tokens gained WETH at a smaller input. The largest gain was 16,280,789,438,542 wei, and none covered the gas allowance. The earlier comparisons also matched. dRPC supplied the state after MEV Blocker timed out and PublicNode refused historical storage. The original raw factory replies are missing. The rerun saved the reply bodies, all attempts including timeouts, and Forge results with gas and logs. Offline execution reproduced all six tests. The local calls produced no transaction hashes or receipts.
+
+[Rerun 76e7da9](https://github.com/R1cK-ChaN/onchain-arb/commit/76e7da9b23178777e9677e467d1f973595f06e8d)
 
 ## [Lesson 15 · Routing by prices](../lessons/15-routing-by-prices/README.md)
 
@@ -760,6 +822,12 @@ At block 26,527,857 the solver had already excluded pools with identical tokens 
 The lesson removed the sentence comparing its hash at block 26,527,857 with lesson 22's end hash. Lesson 22 had changed its observation window and no longer published the cited hash.
 [Repair 3623274](https://github.com/R1cK-ChaN/onchain-arb/commit/3623274aae615f8ab483a3421da93c564dbab4e3)
 
+### Rerun · 2026-12-01
+
+At blocks 26527474 and 26527857 the joint route again beat the greedy cycles by 216,171,870,733 and 503,812,604,846 wei before gas, respectively. At the later block the integer route used 26 pools. PublicNode confirmed the later header but returned HTTP 403 for the first factory read. Only dRPC supplied the complete pool reads, with matching headers before and after each census. The original cache use, replies and retries remain unknown. The rerun saved raw replies and attempt records for discarded and retained pools. Offline replay reproduced both reports, pool snapshots and the figure.
+
+[Rerun 41af160](https://github.com/R1cK-ChaN/onchain-arb/commit/41af160a1725fb1d6df06fd3a1f938c7799e758b)
+
 ## [Lesson 16 · A V3 swap tick by tick, compared with V2](../lessons/16-v3-against-v2/README.md)
 
 At block 19000000, the old report treated a zero output at one micro-USDC as a token loss in both directions.
@@ -790,6 +858,12 @@ No published quote, gas measurement or fork outcome changed.
 The RPC reader now checks response IDs and handles rate limits reported by JSON-RPC or by an HTTP `Retry-After` date.
 The saved quotes at block 19000000 contain decoded values only. A JSON-RPC 429 would have stopped the old reader before it saved the snapshot. The original headers and response IDs are unavailable.
 [Repair 7844716](https://github.com/R1cK-ChaN/onchain-arb/commit/78447163fa3eac2960a82584bd443c706ef05bff)
+
+### Rerun · 2026-12-01
+
+At block 19000000 all six Python quotes matched QuoterV2 in raw units. On the local fork, a 10,000 USDC round trip again lost 43.999932 USDC with V3 first and 46.341243 USDC with V2 first, including gas at the block's base fee. Only dRPC supplied state. The original run left six decoded quotes without raw replies or Forge output. The rerun saved both headers, raw Multicall3 replies, request attempts, fork inputs and Forge logs and traces. Offline replay matched the reports and both figures. The in-memory calls produced no transaction hashes or receipts.
+
+[Rerun a49fe33](https://github.com/R1cK-ChaN/onchain-arb/commit/a49fe333e82ba3ce4b749df4a4a033852f608200)
 
 ## [Lesson 17 · Silent calls and arbitrage fills on Base](../lessons/17-probes-on-base/README.md)
 
@@ -830,6 +904,12 @@ The 4,428-unit surplus at 64,209,538 was after pool fees and before network fees
 The reader now combines all receipt bloom filters with bitwise OR and checks the result against the block header (PF-179).
 The published counts for Base blocks 64,238,268–64,238,567 and for their last 60 blocks omit the blooms. The original headers and receipts were unavailable to check either silent-call count.
 [Repair 838a3ce](https://github.com/R1cK-ChaN/onchain-arb/commit/838a3ce02bb0bc2ac4e20857f4046d85bc5734fb)
+
+### Rerun · 2026-12-01
+
+At Base blocks 64,238,268–64,238,567 both classifiers agreed on all 6,905 receipts, including the last 60 blocks. The target with a matched cycle had 2 fills in 7 attempts. In blocks 64,209,518–64,209,817 both classifiers found 7 fills in 15 attempts. Only `mainnet.base.org` supplied the raw replies, saved with request records and the earlier classifier for offline replay. The original November 30 `finalized` reply is missing. A separate query on December 1 at 10:40:19 UTC returned 64,651,243. The rerun did not fetch transaction traces or repeat the paper's measurements.
+
+[Rerun 9ac3d28](https://github.com/R1cK-ChaN/onchain-arb/commit/9ac3d289231497edb1192fca34acd137a6d56ea3)
 
 ## [Lesson 18 · Outcome prices and the fee band](../lessons/18-fee-band-by-category/README.md)
 
@@ -889,6 +969,12 @@ Enabled fees need a numeric exponent of 1. Book reads skip zero-size levels and 
 All five polls at 11:51–11:53 UTC on 2026-11-30 finished. The original books and Gamma pages are unavailable to check exponent types, position IDs or hashes.
 [Repair 6ff5bc8](https://github.com/R1cK-ChaN/onchain-arb/commit/6ff5bc848a3a0c91385c48f15313aad04bd27a48)
 
+### Rerun · 2026-12-01
+
+The November 30 samples could be checked against their terminal output. At 10:04–10:14 UTC the asks cleared modeled fees 11 times for the Bank and 7 for the Fed. The 11:51–11:53 UTC output confirms 10 ask crossings and the values used in the tables and figure. The original Gamma pages and books are missing, so neither roster nor the best prices, depth and hashes can be checked from raw replies. Only five named events could be identified later. Historical charts lack depth, and the Data API gave no payout vector or block for 24 resolved conditions. Two separate December 1 samples overlapped. At 10:43:06.059–10:45:14.938 UTC one fee-free bid crossed and no asks did. At 10:43:26.282–10:53:35.077 UTC seven asks crossed and no bids did. Polymarket's raw replies, request records and poll times reproduced both new recordings and the historical checks offline.
+
+[Rerun 50d9146](https://github.com/R1cK-ChaN/onchain-arb/commit/50d91463285bb3b8ad6f270591591864916b8c58)
+
 ## [Lesson 19 · Direct payments over time](../lessons/19-direct-payments-over-time/README.md)
 
 In Ethereum blocks 26527006–26527505 the published burn of 3.0193 ETH covered execution fees only.
@@ -947,6 +1033,12 @@ The net remainder accounted for 76.52% of total recipient income in the shorter 
 The repaired summarizer replayed the saved rows offline, checking each remainder, the block sequence and the parent hashes. The recording predates the receipt-to-header blob gas check and lacks the individual receipts and header gas totals needed to repeat it.
 [Repair 31b056a](https://github.com/R1cK-ChaN/onchain-arb/commit/31b056aa096ed2a9f8603ff4cb6600cc064abf51)
 
+### Rerun · 2026-12-01
+
+The 500 rows for blocks 26527619–26528118 were rebuilt byte for byte. All 140,057 receipts matched their transactions and blocks. The net remainder again accounted for 41.65% of measured fee-recipient income, with a median block share of 11.70%. PublicNode could not serve the opening balance. MEV Blocker supplied the complete window, and the receipt roots were not independently rebuilt. The earlier cache held only the rows. The rerun saved all 507 response bodies and a record of every attempt, including 27 timeouts. Offline replay reproduced the rows, report and figure.
+
+[Rerun 9d506ad](https://github.com/R1cK-ChaN/onchain-arb/commit/9d506adf521d0a93873834a36367370ad11b9015)
+
 ## [Lesson 20 · When the YES and NO books disagree](../lessons/20-mirror-exceptions/README.md)
 
 At poll 515 in the 09:12:20.910–09:42:23.672 UTC recording on November 30, 2026, both routes repeatedly served the original mismatch.
@@ -996,6 +1088,12 @@ On older summaries with an empty side, replay uses the saved books when availabl
 The recorder now follows Gamma's listing until it has 50 distinct condition IDs, skips unreadable or identical outcome IDs, and discards a book response with an invalid hash.
 At 11:54–11:59 UTC on November 30, the 3,800 requested pairs over 76 scans show that the first listing page supplied 50 distinct conditions. The original listing and recording are unavailable to check position IDs or blank hashes.
 [Repair 5a1a5e8](https://github.com/R1cK-ChaN/onchain-arb/commit/5a1a5e84ca1466e79fbb0c9ee5fc1e4d630af720)
+
+### Rerun · 2026-12-01
+
+For November 30, 11:54–11:59 UTC, the table and figure agree on the trigger counts. The missing roster and books leave the original token IDs and all 19 triggers' sizes, hashes, timings and follow-up classes unverified. Both earlier windows also lack recordings. The Data API reported Soma Bay 2's payout at Polygon block 98226323. The Sindarov name is ambiguous, and the overlapping YES reads lack NO books, sizes and the YES timestamps from polls 49 and 50. Historical charts supply no depth. A separate December 1 sample at 10:39:44.428–10:44:45.317 UTC found nine triggers in 3,800 complete pairs. One cleared on the next read and eight stayed unresolved. Polymarket supplied all three services. The raw replies and request records reproduced the recording and reports offline.
+
+[Rerun ca06dcb](https://github.com/R1cK-ChaN/onchain-arb/commit/ca06dcb0d0e610c5d5c21ac1414c906277cc045f)
 
 ## [Lesson 21 · Counting executed atomic arbitrages](../lessons/21-atomic-arbitrage-census/README.md)
 
@@ -1231,6 +1329,12 @@ In the 16:00–22:00 UTC window on November 24, 2026, all 47 exclusions were due
 A nonempty list in place of an enabled fee schedule, a null Polygon log result or a matching log without a timestamp would have stopped the old recorder. It saved only successful responses, so its retry delays cannot be checked.
 [Repair 938c4c6](https://github.com/R1cK-ChaN/onchain-arb/commit/938c4c615132745f86c27805c96652b1694dd9e4)
 
+### Rerun · 2026-12-01
+
+A separate December 1 recording repeated the two November 24 end-time windows, 16:00–22:00 and 17:00–23:00 UTC, with 800 markets each. Resolution records, CLOB histories and payout logs from Polygon blocks 97847000–98197000 reproduced both sample hashes and tables. In the first window 299 of 306 positions at 0.95 paid out. The 655 positions in a separate November 30 recording of the later window also matched. PublicNode was the only Polygon RPC. The original replies are missing. Gamma's November 30 counts of 9,244 eligible conditions, 114 and 639 markets by fee rate, and 13 dispute flags matched on rereading, but its view as of that date is unavailable. CLOB histories can change. The original token-ID and fee field types, HTTP statuses, retry delays and fee schedules at entry remain unknown. All 503 replies and their request records support offline replay.
+
+[Rerun 40b5d9f](https://github.com/R1cK-ChaN/onchain-arb/commit/40b5d9f72893e3572a1857c7b6572c96fc0b3de0)
+
 ## [Lesson 25 · The same event on two venues](../lessons/25-same-event-two-venues/README.md)
 
 The best-ask quote charged fees as if 100 matched units were available.
@@ -1283,6 +1387,12 @@ This rules out pricing both sides from one token. The raw books were unavailable
 The capture also omitted the retry headers needed to check whether a rate limit delayed sampling.
 [Repair 22e1333](https://github.com/R1cK-ChaN/onchain-arb/commit/22e1333b860d269faef843f0f8db66a3677d81d0)
 
+### Rerun · 2026-12-01
+
+For the seven November 30 pairs, the purchase time, terms and reference times reproduced all 21 hold estimates and both weather scenarios. Kalshi candles supported 20 prices at 12:01 UTC, with none for Fed or Vance. All three windows lack books. The 12:00–12:02 UTC window's 65 depth quotes, ranges, counts below $1 and two plotted costs cannot be read again. Dallas fills, request times, retries and Polymarket timestamps and hashes remain unverified. Only December 1 rule documents were available. The Dallas resolution lacked a payout vector, though the CLOB marked Yes. Kalshi's two closed weather markets had no result. In a separate December 1 sample at 10:40:32.487–10:42:37.830 UTC, only Fed, Boston and Vance were open on both venues. Of 30 direction quotes, 23 could be priced, all at or above $1. Fed lacked a Kalshi No ask, and the first Vance timestamps differed. All 42 replies from the venues and their request records were saved for offline replay.
+
+[Rerun 0423af4](https://github.com/R1cK-ChaN/onchain-arb/commit/0423af43f58f6c6946c0c80a5c43c926f5cf72e0)
+
 ## [Lesson 26 · Flash-loan providers](../lessons/26-flash-loan-providers/README.md)
 
 The old text put both swaps inside every lender's callback.
@@ -1315,6 +1425,12 @@ On a loan of 1 wei of WETH the fee rounded up to 1 wei, and returning just the p
 The observed rate at that block was zero.
 A new test checks the figure against both README tables.
 [Repair 6ec3ccf](https://github.com/R1cK-ChaN/onchain-arb/commit/6ec3ccf98123b0017cfe0e2444246825612dbd99)
+
+### Rerun · 2026-12-01
+
+All four funding routes ran again on a local fork of block 26527187. Using the trader's WETH took 135,849 gas. Aave V3 Core took 266,341 gas and charged an extra 0.002205851964688411 WETH. The swap outputs, profits, rounded fees and reverts matched. PublicNode had refused the historical state, and dRPC alone supplied the rerun. The supplied cache held no evidence from the original run. The rerun saved all 135 reply bodies, including the rate limits, with their request records and Forge JSON containing gas, events and call traces. Running the tests from those reads reproduced the report and figure offline. Forge sent no RPC transactions.
+
+[Rerun 5bc6551](https://github.com/R1cK-ChaN/onchain-arb/commit/5bc65512d1aa7e29f87e6acca346df93809c4dd3)
 
 ## [Lesson 27 · Paying the builder from profit](../lessons/27-paying-the-builder-from-profit/README.md)
 
@@ -1436,6 +1552,12 @@ The saved balances and reserves at blocks 16805000 and 16805001 reproduced the r
 A retry changes when a pinned read finishes. The saved results lack the HTTP headers and JSON-RPC reply IDs needed to check what the endpoint returned during those runs.
 [Repair f2c3e6a](https://github.com/R1cK-ChaN/onchain-arb/commit/f2c3e6a873684fe79f2124b6747417b849edfa52)
 
+### Rerun · 2026-12-01
+
+At blocks 16805000 and 16805001 all 18 quotes per block matched the chain in raw units. On a local fork of 16805001, the Curve-first and V2-first routes returned 750.804870 and 746.161839 USDC, respectively. They used 192,824 and 186,077 gas after refunds. Only dRPC supplied the archive reads, and both routes ran locally. The original request and retry history is unknown. The rerun saved the response bodies, attempt records and Forge JSON with events, gas and traces. Repeating the tests from those reads and replaying the four reports and the figure gave the same results.
+
+[Rerun 308293d](https://github.com/R1cK-ChaN/onchain-arb/commit/308293dba06f0c273ac8e5712ea3ff02fa5c5b34)
+
 ## [Lesson 30 · A census of executed atomic arbitrage on Base](../lessons/30-arbitrage-census-on-base/README.md)
 
 ### First audit · 2026-11-30
@@ -1465,6 +1587,12 @@ The published Base tables contain only matches. Checking for a missing final log
 Checking whether an unrelated NFT transfer caused a V4 rejection requires the rejected receipt's logs.
 The README identifies the comparison with lesson 21 as 12 archived matches in Ethereum blocks 26,527,425–26,527,474 over ten minutes.
 [Repair 863b05b](https://github.com/R1cK-ChaN/onchain-arb/commit/863b05b39b0778a5d20c407cad0591072e68de69)
+
+### Rerun · 2026-12-01
+
+Rescanning Base blocks 64,234,373–64,234,672 found four matches. The WETH loop spent 97.87% of its gain on fees. In 64,255,484–64,255,783 the eight WETH loops again spent 53.42% of their combined gain. On Ethereum the archived detector found the same 12 transactions in 26,527,425–26,527,474. `mainnet.base.org` supplied Base. PublicNode supplied Ethereum receipts and MEV Blocker supplied token reads after dRPC rate-limited them. Bulk and individual receipts came from the same provider on each chain. Neither receipt trie was rebuilt, and the original bulk replies for the earlier Base minute are missing. The saved 1,498 reply bodies, request histories and archived detector reproduced the reports and both figures offline.
+
+[Rerun 7ca1456](https://github.com/R1cK-ChaN/onchain-arb/commit/7ca1456208ffe9f87456998fad77ec58eb9e7a09)
 
 ## [Lesson 31 · WETH/USDC gaps across three chains](../lessons/31-gaps-across-chains/README.md)
 
@@ -1498,6 +1626,12 @@ The smallest loss after modeled gas for 0.1 WETH per leg was 0.141610 USDC.
 Replaying the original 05:00–11:00 UTC window gave 73 targets five minutes apart. Again no pair cleared fees, and the smallest loss was 0.128951 USDC.
 The widest raw gap was 4.953 bp in the hour and 5.649 bp in the six hours.
 [Repair 71f007e](https://github.com/R1cK-ChaN/onchain-arb/commit/71f007e361a21b265b50f09ca895469ddf710f04)
+
+### Rerun · 2026-12-01
+
+The rerun read Ethereum, Base and Arbitrum every five minutes across the November 30 window, 05:00–11:00 UTC. It reproduced all 219 plotted returns. At 10:50 UTC Ethereum priced WETH 5.649 bp above Arbitrum. Trading 0.1 WETH per leg still gave a modeled loss of 0.128951 USDC after gas. The rerun used one provider per chain. It saved all 980 reply bodies and attempt records, including Ethereum dRPC's rate limits and timeout. Offline replay reproduced the samples, report and both figures. The earlier cache cannot establish the original response IDs or HTTP statuses.
+
+[Rerun 904e6c6](https://github.com/R1cK-ChaN/onchain-arb/commit/904e6c67d72982f6c489dedd46f879d87bd16e6a)
 
 ## [Lesson 32 · Resting orders on Polymarket](../lessons/32-resting-orders-on-polymarket/README.md)
 
@@ -1534,6 +1668,12 @@ Selection now skips markets that repeat a market ID, condition ID or YES token. 
 All 2,196 books and 36 selected markets passed those checks in the November 30 11:32–12:02 UTC recording. The per-fill report matched byte for byte.
 For 12:37–13:07 UTC only the 36 distinct market IDs could be verified from the table. Neither complete Gamma listing was available to rerun selection with the duplicate checks.
 [Repair 4ea19b7](https://github.com/R1cK-ChaN/onchain-arb/commit/4ea19b7eb169947317d8cbaca377a617b6d4e648)
+
+### Rerun · 2026-12-01
+
+The November 30 11:32 UTC recording reproduced 26 inferred fills. Gamma confirmed the market IDs and scheduled ends, with one question reworded. All 211 recorded trades matched Polymarket settlements by hash, market, side and size. For 65 of 211, the market stream and settlement feed gave different prices. The model uses the stream price. Both feeds came from Polymarket. No chain receipts were checked. Neither window kept the candidate list, raw replies or stream frames. The old polls and local receipt times cannot be fetched again. The missing 12:37 recording leaves 485 settlements unmatched to messages and the reported 16 fills, 15 three-minute marks and −0.44000¢ mean unverified. A separate December 1 capture at 10:39:12.403–11:09:12.812 UTC gave 38 fills in 4,210 hypothetical orders. HTTP replies, request records and WebSocket frames reproduced it offline. Only the upgrade status and handshake verification header were kept.
+
+[Rerun 891eae9](https://github.com/R1cK-ChaN/onchain-arb/commit/891eae988aa832572cf35d07618f84a21af3ca49)
 
 ## [Lesson 33 · Just-in-time liquidity on Uniswap V3](../lessons/33-jit-liquidity/README.md)
 
