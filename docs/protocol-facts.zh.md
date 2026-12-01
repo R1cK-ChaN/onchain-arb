@@ -660,6 +660,20 @@ Uniswap V3 工厂合约的所有者可以启用一个此前未使用的费率，
 - **Source:** Geth v1.16.5 [收据 gas 的推导](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/types/receipt.go#L388-L401)和[区块 gas 校验](https://github.com/ethereum/go-ethereum/blob/v1.16.5/core/block_validator.go#L127-L133)。
 - **Checked:** 2026-12-01
 
+### PF-456
+
+以太坊的 `eth_getBlockReceipts` 接受区块号或区块哈希，返回该区块全部交易的收据。每张收据都写明所在区块和交易在区块中的位置（PF-82）。读取方把 `eth_getBlockByNumber` 的第二个参数设为 `false`，可以取得按顺序排列的交易哈希，再与这些收据逐一对照。日志查询没有返回匹配兑换的区块，也可以这样核对。
+
+- **Source:** [以太坊执行层 API 的区块方法](https://github.com/ethereum/execution-apis/blob/main/src/eth/block.yaml)。
+- **Checked:** 2026-12-01
+
+### PF-457
+
+Fulu 版本的 Beacon 盲化区块（blinded block）响应除签名区块外，还带有 `finalized` 和 `execution_optimistic` 两个字段。第 22 课要求窗口末尾历史时隙的这两个字段分别为 `true` 和 `false`，并核对载荷头中的执行层区块号和区块哈希（PF-83）。
+
+- **Source:** [Beacon API 的盲化区块响应](https://github.com/ethereum/beacon-APIs/blob/master/apis/beacon/blocks/blinded_block.yaml)。
+- **Checked:** 2026-12-01
+
 ## Binance
 
 本节记录 Binance 交易所的公开现货行情。读取这些链下数据无需账户。
