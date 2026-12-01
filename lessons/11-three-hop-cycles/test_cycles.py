@@ -2,9 +2,10 @@
 
 import io
 import json
+import sqlite3
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from fractions import Fraction
 from pathlib import Path
 from unittest.mock import patch
@@ -243,12 +244,12 @@ class MulticallCacheTest(unittest.TestCase):
         block_hash = "0x" + "a" * 64
         calls = [(cycles.SUSHISWAP_FACTORY, cycles.ALL_PAIRS_LENGTH)]
         short = "0x" + "".join(cycles.word(n) for n in (32, 1, 32, 1, 64, 64, 4843))
-        with tempfile.TemporaryDirectory() as directory:
-            rpc = cycles.Rpc("unused", directory)
-            with patch.object(rpc, "call", return_value=short), patch("cycles.time.sleep"):
+        rpc = cycles.Rpc(RpcTest.url)
+        with tempfile.TemporaryDirectory() as directory, rpc.evidence(Path(directory) / "test.sqlite3", False):
+            with patch("cycles.urllib.request.urlopen", return_value=RpcTest.reply(result=short)):
                 with self.assertRaisesRegex(ValueError, "Truncated Multicall3 reply"):
                     rpc.eth_calls(calls, block_hash)
-            self.assertEqual(list(Path(directory).iterdir()), [])
+            self.assertEqual(rpc.db.execute("SELECT count(*) FROM replies").fetchone()[0], 0)
 
     def test_replays_only_matching_block_hash_and_calldata(self):
         block_a, block_b = ("0x" + digit * 64 for digit in ("a", "b"))
@@ -256,26 +257,68 @@ class MulticallCacheTest(unittest.TestCase):
         other_calls = [(A, cycles.SYMBOL)]
 
         def reply(value):
-            return "0x" + "".join(cycles.word(x) for x in (32, 1, 32, 1, 64, 32, value))
+            raw = "0x" + "".join(cycles.word(x) for x in (32, 1, 32, 1, 64, 32, value))
+            return RpcTest.reply(id=value, result=raw)
 
         with tempfile.TemporaryDirectory() as directory, patch("cycles.time.sleep") as pause:
-            rpc = cycles.Rpc("unused", directory)
-            with patch.object(rpc, "call", side_effect=[reply(1), reply(2), reply(3)]) as request:
+            path = Path(directory) / "test.sqlite3"
+            rpc = cycles.Rpc(RpcTest.url)
+            with rpc.evidence(path, False), patch("cycles.urllib.request.urlopen",
+                                                   side_effect=[reply(1), reply(2), reply(3)]) as request:
                 self.assertEqual(rpc.eth_calls(calls, block_a), ["0x" + cycles.word(1)])
-                request.assert_called_once_with(
-                    "eth_call", [{"to": cycles.MULTICALL3, "data": cycles.encode_aggregate3(calls)},
-                                 {"blockHash": block_a}]
-                )
+                self.assertEqual(json.loads(request.call_args.args[0].data)["params"],
+                                 [{"to": cycles.MULTICALL3, "data": cycles.encode_aggregate3(calls)},
+                                  {"blockHash": block_a}])
                 self.assertEqual(rpc.eth_calls(calls, block_b), ["0x" + cycles.word(2)])
                 self.assertEqual(rpc.eth_calls(other_calls, block_a), ["0x" + cycles.word(3)])
-            replay = cycles.Rpc("unused", directory)
-            with patch.object(replay, "call", side_effect=AssertionError("unexpected RPC request")):
+                self.assertEqual(rpc.eth_calls(calls, block_a), ["0x" + cycles.word(1)])
+            replay = cycles.Rpc("unused")
+            with replay.evidence(path, True), patch("cycles.urllib.request.urlopen") as network:
                 self.assertEqual(replay.eth_calls(calls, block_a), ["0x" + cycles.word(1)])
+                with self.assertRaisesRegex(RuntimeError, "missing saved reply"):
+                    replay.eth_calls(other_calls, block_b)
+                network.assert_not_called()
             self.assertEqual(pause.call_count, 3)
+
+    def test_search_replays_header_and_raw_batches_without_a_node(self):
+        # A factory with no pairs still yields one real Multicall reply.
+        empty_factory = "0x" + "".join(cycles.word(n) for n in (32, 1, 32, 1, 64, 32, 0))
+        with tempfile.TemporaryDirectory() as directory, patch("cycles.DATA", Path(directory)):
+            path = Path(directory)
+            online_args = ["cycles.py", "--block", "123", "--save", str(path / "online.json")]
+            offline_args = ["cycles.py", "--offline", "--block", "123", "--save", str(path / "offline.json")]
+            online_output, offline_output = io.StringIO(), io.StringIO()
+            with (
+                patch("sys.argv", online_args), patch("cycles.time.sleep"),
+                patch("cycles.urllib.request.urlopen", side_effect=[
+                    RpcTest.reply(result=ReserveReadTest.HEADER), RpcTest.reply(id=2, result=empty_factory),
+                ]),
+                redirect_stdout(online_output), redirect_stderr(io.StringIO()),
+            ):
+                cycles.main()
+            with patch("sys.argv", offline_args), patch("cycles.urllib.request.urlopen") as network:
+                with redirect_stdout(offline_output), redirect_stderr(io.StringIO()):
+                    cycles.main()
+                self.assertEqual(online_output.getvalue(), offline_output.getvalue())
+                self.assertEqual((path / "online.json").read_bytes(), (path / "offline.json").read_bytes())
+                db_path = path / "search-123.sqlite3"
+                with closing(sqlite3.connect(db_path)) as db:
+                    header, = db.execute("SELECT reply FROM replies WHERE method='eth_getBlockByNumber'").fetchone()
+                    self.assertEqual(json.loads(header)["result"], ReserveReadTest.HEADER)
+                    params, request_id, raw = db.execute(
+                        "SELECT params, request_id, reply FROM replies WHERE method='eth_call'"
+                    ).fetchone()
+                    self.assertEqual(json.loads(params)[-1], {"blockHash": ReserveReadTest.HEADER["hash"]})
+                    self.assertEqual(json.loads(raw), {"jsonrpc": "2.0", "id": request_id, "result": empty_factory})
+                    with db:
+                        db.execute("UPDATE replies SET request_id=999 WHERE method='eth_call'")
+                with self.assertRaisesRegex(RuntimeError, "ID"):
+                    cycles.main()
+                network.assert_not_called()
 
 
 class ReserveReadTest(unittest.TestCase):
-    HEADER = {"timestamp": "0x2", "baseFeePerGas": "0x1", "hash": "0x" + "12" * 32}
+    HEADER = {"number": "0x7b", "timestamp": "0x2", "baseFeePerGas": "0x1", "hash": "0x" + "12" * 32}
 
     def test_incomplete_discovery_cannot_report_a_complete_census(self):
         one = "0x" + cycles.word(1)
@@ -339,7 +382,7 @@ class ReserveReadTest(unittest.TestCase):
             saved = Path(directory) / "candidates.json"
             args = ["cycles.py", "--block", "123", "--save", str(saved)]
             output = io.StringIO()
-            with patch("cycles.Rpc") as rpc, patch("sys.argv", args), redirect_stdout(output):
+            with patch("cycles.Rpc") as rpc, patch("sys.argv", args), redirect_stdout(output), redirect_stderr(io.StringIO()):
                 rpc.return_value.call.return_value = self.HEADER
                 rpc.return_value.eth_calls.side_effect = responses
                 cycles.main()
@@ -362,7 +405,7 @@ class ReserveReadTest(unittest.TestCase):
             patch("cycles.Rpc") as rpc,
             patch("sys.argv", ["cycles.py", "--block", "123"]),
             patch("cycles.read_pools", return_value=(1, [reference])),
-            redirect_stdout(output),
+            redirect_stdout(output), redirect_stderr(io.StringIO()),
         ):
             rpc.return_value.call.return_value = self.HEADER
             cycles.main()

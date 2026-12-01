@@ -20,14 +20,15 @@ cited by id from docs/protocol-facts.md.
 """
 
 import argparse
-import hashlib
 import json
 import math
 import os
-import tempfile
+import sqlite3
+import sys
 import time
 import urllib.error
 import urllib.request
+from contextlib import closing, contextmanager
 from email.utils import parsedate_to_datetime
 from fractions import Fraction
 from pathlib import Path
@@ -69,12 +70,7 @@ CYCLE_GAS = {2: 152_974, 3: 210_603}
 
 CALLS_PER_REQUEST = 300
 PAUSE = 0.25  # seconds between requests; the public endpoint limits the rate
-MULTICALL_CACHE = Path(__file__).resolve().parent / "data" / "multicall"
-
-
-def cache_filename(block_hash, calldata):
-    key = hashlib.sha256((block_hash + calldata).encode("ascii")).hexdigest()
-    return f"{key}.hex"
+DATA = Path(__file__).resolve().parent / "data"
 
 
 def retry_delay(header, attempt):
@@ -101,12 +97,66 @@ def is_rate_limit(error):
 
 
 class Rpc:
-    def __init__(self, url, cache_dir=MULTICALL_CACHE):
+    def __init__(self, url):
         self.url = url
-        self.cache_dir = Path(cache_dir)
+        self.db = None
+        self.offline = False
+        self.network_requests = 0
 
-    def call(self, method, params):
-        request_id = 1
+    @contextmanager
+    def evidence(self, path, offline):
+        """Record successful replies or require an exact match in a read-only replay."""
+        if offline:
+            location = path.resolve().as_uri() + "?mode=ro"
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            location = path
+        with closing(sqlite3.connect(location, uri=offline)) as db:
+            if not offline:
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS replies ("
+                    "method TEXT, params TEXT, request_id INTEGER, reply BLOB, PRIMARY KEY(method, params))"
+                )
+            self.db, self.offline = db, offline
+            try:
+                yield
+            finally:
+                self.db, self.offline = None, False
+
+    @staticmethod
+    def check_reply(method, request_id, reply):
+        reply_id = reply.get("id") if isinstance(reply, dict) else None
+        if type(reply_id) is not int or reply_id != request_id:
+            raise RuntimeError(f"{method}: JSON-RPC response ID differs from request")
+
+    def call(self, method, params, decode=None):
+        key = json.dumps(params, separators=(",", ":"))
+        # A fresh online header binds this run to the current hash at that height.
+        saved = None
+        if self.db is not None and (self.offline or method == "eth_call"):
+            saved = self.db.execute(
+                "SELECT request_id, reply FROM replies WHERE method=? AND params=?", (method, key)
+            ).fetchone()
+        if saved is None:
+            if self.offline:
+                raise RuntimeError(f"{method}: missing saved reply for requested block and parameters")
+            request_id = self.network_requests + 1
+            raw, reply = self.fetch(method, params, request_id)
+        else:
+            request_id, raw = saved
+            reply = json.loads(raw)
+            self.check_reply(method, request_id, reply)
+            if "error" in reply:
+                raise RuntimeError(f"{method} failed: {reply['error']}")
+        result = decode(reply["result"]) if decode else reply["result"]
+        if saved is None and self.db is not None:
+            with self.db:
+                self.db.execute("INSERT OR REPLACE INTO replies VALUES (?, ?, ?, ?)",
+                                (method, key, request_id, raw))
+            time.sleep(PAUSE)
+        return result
+
+    def fetch(self, method, params, request_id):
         body = json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
         request = urllib.request.Request(
             self.url,
@@ -115,19 +165,19 @@ class Rpc:
         )
         for attempt in range(6):
             retry_after = None
+            self.network_requests += 1
             try:
                 with urllib.request.urlopen(request, timeout=60) as response:
-                    reply = json.load(response)
+                    raw = response.read()
+                    reply = json.loads(raw)
             except (urllib.error.URLError, TimeoutError) as error:
                 reason = str(error)
                 if isinstance(error, urllib.error.HTTPError) and error.headers:
                     retry_after = error.headers.get("Retry-After")
             else:
-                reply_id = reply.get("id") if isinstance(reply, dict) else None
-                if type(reply_id) is not int or reply_id != request_id:
-                    raise RuntimeError(f"{method}: JSON-RPC response ID differs from request")
+                self.check_reply(method, request_id, reply)
                 if "error" not in reply:
-                    return reply["result"]
+                    return raw, reply
                 reason = reply["error"]
                 if not is_rate_limit(reason):
                     raise RuntimeError(f"{method} failed: {reason}")
@@ -136,29 +186,19 @@ class Rpc:
             time.sleep(retry_delay(retry_after, attempt))
 
     def eth_calls(self, calls, block_hash):
-        """Cache each Multicall3 reply by block hash and calldata (PF-22).
-        Return one hex result per subcall, or None where the subcall failed."""
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        """Read Multicall3 batches keyed by fork hash and calldata (PF-22)."""
         results = []
         for start in range(0, len(calls), CALLS_PER_REQUEST):
             chunk = calls[start : start + CALLS_PER_REQUEST]
-            calldata = encode_aggregate3(chunk)
-            path = self.cache_dir / cache_filename(block_hash, calldata)
-            cached = path.is_file()
-            if cached:
-                reply = path.read_text(encoding="ascii")
-            else:
-                reply = self.call("eth_call", [{"to": MULTICALL3, "data": calldata}, {"blockHash": block_hash}])
-            decoded = decode_aggregate3(reply)
-            if len(decoded) != len(chunk):
-                raise RuntimeError(f"asked for {len(chunk)} calls, got {len(decoded)} results")
-            results.extend(decoded)
-            if not cached:
-                with tempfile.TemporaryDirectory(dir=self.cache_dir) as staging:
-                    temporary = Path(staging) / "reply"
-                    temporary.write_text(reply, encoding="ascii")
-                    temporary.replace(path)
-                time.sleep(PAUSE)
+            params = [{"to": MULTICALL3, "data": encode_aggregate3(chunk)}, {"blockHash": block_hash}]
+
+            def decode(result):
+                decoded = decode_aggregate3(result)
+                if len(decoded) != len(chunk):
+                    raise RuntimeError(f"asked for {len(chunk)} calls, got {len(decoded)} results")
+                return decoded
+
+            results.extend(self.call("eth_call", params, decode))
         return results
 
 
@@ -413,12 +453,9 @@ def read_pools(rpc, block_hash):
                 # may return the zero address to indicate that no pair exists.
                 if result[2:26] == "0" * 24 and (selector == GET_PAIR or decode_address(result) != ZERO_ADDRESS):
                     continue
-            start = index // CALLS_PER_REQUEST * CALLS_PER_REQUEST
-            calldata = encode_aggregate3(calls[start : start + CALLS_PER_REQUEST])
-            filename = cache_filename(block_hash, calldata)
             raise RuntimeError(
                 f"Incomplete pool discovery: {getters[selector]} at {target} failed or returned an invalid word "
-                f"(read {index + 1} of {len(calls)}). To retry, remove {filename} from the Multicall cache."
+                f"(read {index + 1} of {len(calls)} at {block_hash})."
             )
         return results
 
@@ -493,6 +530,7 @@ def rate_text(rate):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--block", type=int, help="block to read (default: latest)")
+    parser.add_argument("--offline", action="store_true", help="replay the saved header and Multicall replies")
     parser.add_argument("--top", type=int, default=10, help="rows in each ranking (default: 10)")
     parser.add_argument(
         "--save", metavar="FILE", help="write the three-pool quotes above the gas allowance to FILE"
@@ -502,8 +540,18 @@ def main():
     rpc = Rpc(os.environ.get("RPC_URL", DEFAULT_RPC_URL))
     block = args.block
     if block is None:
+        if args.offline:
+            parser.error("--offline needs --block to choose the saved evidence")
         block = int(rpc.call("eth_blockNumber", []), 16)
+    with rpc.evidence(DATA / f"search-{block}.sqlite3", args.offline):
+        report(rpc, block, args)
+    print(f"Search HTTP requests: {rpc.network_requests}", file=sys.stderr)
+
+
+def report(rpc, block, args):
     header = rpc.call("eth_getBlockByNumber", [hex(block), False])
+    if not header or int(header["number"], 16) != block:
+        raise ValueError(f"wrong header for block {block}")
     now = int(header["timestamp"], 16)
     base_fee = int(header["baseFeePerGas"], 16)
 

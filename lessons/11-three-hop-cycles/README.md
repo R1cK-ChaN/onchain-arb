@@ -10,22 +10,26 @@ run locally.
 
 ## Run it
 
-From the repository root, run the Python search, then walk its saved
-three-pool candidates with Foundry.
+From the repository root, run the receipt control, then search and walk the
+published candidates. The control starts its own Anvil fork. The walks run
+in Forge.
 
 ```bash
 L=lessons/11-three-hop-cycles
 export RPC_URL=https://eth.drpc.org
-python3 "$L/cycles.py" --block 26527920 --save "$L/data/candidates.json" &&
-    ~/.foundry/bin/forge test --root "$L" -vv
+python3 "$L/control_receipt.py"
+python3 "$L/cycles.py" --block 26527920 --save "$L/data/candidates-26527920.json" &&
+    python3 "$L/walk.py"
 ```
 
 With no `--block`, the search selects the latest block once. It batches
 reads with Multicall3 (PF-22) and caches the replies by block hash and
-calldata in `data/`. The fork uses the block number in the candidates file.
+calldata in `data/`. The walk script checks that the candidates are from
+block 26527920 and reads its fork state at that block.
 Replaying a historical block needs its state from the endpoint or a cache.
-`RPC_URL` selects the endpoint. `CANDIDATES` can point Foundry to another
-saved file. Its `first`, `second` and `third` arrays contain pool addresses,
+`RPC_URL` selects the public read endpoint. To run Forge directly on
+another search, set `CANDIDATES` to its saved file. The `first`,
+`second` and `third` arrays contain pool addresses,
 `tokenA` and `tokenB` contain the intermediate tokens, and `inputs` and
 `predicted` contain the inputs and gross gains as decimal strings in wei.
 
@@ -184,25 +188,38 @@ Gas, tips and ordering payments were not measured for the candidates.
 
 At block 26527920 the report used only the 50th percentile. Both the old
 and corrected calculations select the 15th of 30 gross quotes and the 10th
-of 20 rate ranks after sorting. The candidate file available for this check
-holds 41 routes from the earlier block 26503367.
+of 20 rate ranks after sorting.
 
-For the control on the fork of block 26503367, the original script accepted
-a successful receipt at local block 26503374. The available files omit the
-hash returned by the send and the raw receipt, so we cannot check whether
-the receipt belonged to that transaction. The search at block 26527920
-used the reported 210,603 gas as its fixed three-pool allowance.
+On 2026-12-01 UTC we repeated the control on a fork of block 26503367.
+Using Anvil's own accounts changed the sender and deployed runner addresses.
+In `data/control-26503367.json` we saved the fork block number and hash, all seven send
+hashes, raw receipts and local block headers, and the WETH balance reads.
+Each receipt named the hash returned by its send and matched its block.
+At local block 26503374 the same 1 WETH call used 210,603 gas.
 
-The available files for block 26527920 contain no raw Multicall replies,
-JSON-RPC response IDs or HTTP headers. The fork confirmed the quotes for the 20
-selected routes. The saved results cannot show whether a reply had the wrong
-ID or a payload shorter than its declared length. A JSON-RPC rate-limit
-error would have stopped the original run. An HTTP 429 could have delayed a
-successful read at the pinned block. Its retry timing cannot be recovered.
+Using that allowance, we repeated the search and all 20 walks at block
+26527920. The saved Multicall replies include their request and response
+IDs. Offline replay checked the IDs and decoded the replies again. The
+control, search, walks and figure values reproduced the published numbers.
+These records cover the rerun. The public state reads came from one
+provider, and the original run's HTTP retry timing is unknown.
 
 ## Offline checks
 
-From the repository root:
+After the online run, replay the three measurements from the files in
+`data/`. The control rechecks the saved RPC requests and replies. The
+search rebuilds the graph. Forge loads the saved accounts and storage,
+runs the same walks, and compares each route's output. All three commands
+run without a network request or a local node.
+
+```bash
+L=lessons/11-three-hop-cycles
+python3 "$L/control_receipt.py" --offline
+python3 "$L/cycles.py" --block 26527920 --offline
+python3 "$L/walk.py" --offline
+```
+
+The fixture tests run without the measurement files.
 
 ```bash
 L=lessons/11-three-hop-cycles

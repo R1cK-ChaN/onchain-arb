@@ -16,6 +16,7 @@ interface IFactory {
 /// The Foundry cheatcodes this lesson uses. They exist only on the local fork.
 interface Vm {
     function createSelectFork(string calldata url, uint256 blockNumber) external returns (uint256);
+    function loadAllocs(string calldata path) external;
     function envOr(string calldata name, string calldata defaultValue) external view returns (string memory);
     function etch(address account, bytes calldata code) external;
     function expectRevert(bytes calldata reason) external;
@@ -71,9 +72,15 @@ contract CyclesTest {
     function _setUpFork() private returns (string memory json) {
         string memory path = vm.envOr("CANDIDATES", string.concat(vm.projectRoot(), "/data/candidates.json"));
         json = vm.readFile(path);
-        string memory url = vm.envOr("RPC_URL", string("https://ethereum-rpc.publicnode.com"));
-        // The fork must be the block the search read, or its numbers mean nothing here.
-        vm.createSelectFork(url, vm.parseJsonUint(json, ".block"));
+        uint256 height = vm.parseJsonUint(json, ".block");
+        string memory allocs = vm.envOr("WALK_ALLOCS", string(""));
+        if (bytes(allocs).length == 0) {
+            string memory url = vm.envOr("RPC_URL", string("https://ethereum-rpc.publicnode.com"));
+            vm.createSelectFork(url, height);
+        } else {
+            vm.loadAllocs(allocs);
+        }
+        require(block.number == height, "wrong walk block");
 
         runner = new CycleRunner();
         vm.deal(address(this), 10_000 ether);
