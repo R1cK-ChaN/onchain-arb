@@ -1713,6 +1713,19 @@ agreed with Gamma and the version-specific IDs in PF-14.
   and [its CLOB record](https://clob.polymarket.com/markets/0x0f296a38e6d345a696ea35f796dc10464c64267c4ea4584481dceba1cc42e772).
 - **Checked:** 2026-12-01
 
+### PF-506
+
+Polymarket's public Data API serves taker-side fills through `GET /v2/trades`.
+A query can include up to 20 condition IDs. With this filter the API ignores
+`start` and `end`. Keep the same conditions on each cursor request and
+filter the returned rows by time. The trade's `timestamp` is the settlement
+block time in whole seconds. The row also gives the settlement transaction
+hash. The market WebSocket supplies a separate millisecond execution clock
+(PF-193).
+
+- **Source:** [Data API v2, trades endpoint and Trade schema](https://data-api.polymarket.com/v2/openapi.json).
+- **Checked:** 2026-12-01
+
 ## Kalshi
 
 ### PF-97
