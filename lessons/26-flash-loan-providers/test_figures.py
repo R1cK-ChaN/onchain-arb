@@ -1,3 +1,4 @@
+import json
 import shutil
 import subprocess
 import sys
@@ -47,6 +48,38 @@ class FiguresTest(unittest.TestCase):
                 with self.subTest(run=run):
                     subprocess.run([sys.executable, script], cwd=temporary, check=True)
                     self.assertEqual(svg_files(copy / "figures"), expected)
+
+    def test_offline_figure_uses_the_given_report(self):
+        lesson = Path(__file__).resolve().parent
+        report = {
+            "block_number": 26_527_187,
+            "routes": {
+                "Own WETH": {"gas": 135_849, "fee_wei": 0},
+                "Uniswap V2 flash swap": {"gas": 162_544, "fee_wei": 0},
+                "Balancer V2 Vault": {"gas": 192_151, "fee_wei": 0},
+                "Aave V3 Core": {"gas": 266_341, "fee_wei": 2_205_851_964_688_411},
+            },
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            report_file = Path(directory) / "report.json"
+            output = Path(directory) / "measured.svg"
+            command = [sys.executable, "-B", lesson / "figures.py", "--offline",
+                       "--report", report_file, "--output", output]
+            report_file.write_text(json.dumps(report), encoding="utf-8")
+            subprocess.run(command, check=True)
+            self.assertEqual(output.read_bytes(), (lesson / "figures" / "funding-costs.svg").read_bytes())
+
+            report["block_number"] += 1
+            report["routes"]["Own WETH"]["gas"] = 350_001
+            report["routes"]["Balancer V2 Vault"]["fee_wei"] = 1
+            report["routes"]["Aave V3 Core"]["fee_wei"] = 0
+            report_file.write_text(json.dumps(report), encoding="utf-8")
+            subprocess.run(command, check=True)
+            figure = output.read_text(encoding="utf-8")
+            for label in ("26527188", "350,001", "Balancer V2 Vault: 0.000000000000000001"):
+                self.assertIn(label, figure)
+            for stale in ("135,849", "Aave used the most gas", "Only Aave charged", "0.002205851964688411"):
+                self.assertNotIn(stale, figure)
 
 
 if __name__ == "__main__":

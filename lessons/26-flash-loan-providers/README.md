@@ -8,23 +8,23 @@ four trials use the same starting reserves and trade size.
 
 ## Run it
 
-From the repository root, with Foundry 1.10.0 and Solidity 0.8.30:
+From the repository root, use Python 3, Foundry 1.10.0 and a locally installed
+Solidity 0.8.30.
 
 ```bash
 cd lessons/26-flash-loan-providers
-mkdir -p data
-set -o pipefail
-FORK_BLOCK=26527187 ~/.foundry/bin/forge test --threads 1 \
-  --fork-retries 5 --fork-retry-backoff 2000 -vv | tee data/fork.txt
+python3 -B measure.py
+python3 -B figures.py --offline --report data/measurement.json --output data/funding-costs.svg
 ```
 
-The default is a local fork of Ethereum block 26527187. Forge reads state
-from the free dRPC endpoint and caches it by block. The command saves the
-readings under the lesson's ignored `data/` directory. All token transfers
-take place inside Forge. `RPC_URL` selects another free endpoint with state
-for that block. PublicNode served the initial run and later returned HTTP
-403 for the same historical state. A different `FORK_BLOCK` gives a new
-four-route comparison. The smaller-gap test always uses block 26527187.
+The measurement reads Ethereum block 26527187 from the free dRPC endpoint.
+One Multicall3 request reads both pools' reserves, Aave's premium, the
+Vault's fee collector and its rate. Forge gets its fork state through a
+read-only recorder. All token transfers take place inside Forge. Run the
+same command to resume after an interruption. To use a different public
+archive, select it with `measure.py --provider`. Each provider has a
+separate set of replies. PublicNode served the original run and later
+returned HTTP 403 for the same historical state. [PF-22](../../docs/protocol-facts.md#pf-22).
 
 ## What it does
 
@@ -136,19 +136,43 @@ and does not optimize it for each lender. Gas was measured for the
 
 ## Offline checks
 
-From the lesson directory, with Solidity 0.8.30 already installed:
+On 2026-12-01 UTC we repeated the measurement from an empty cache at block
+26527187, hash `0x2409bfa3982787f9a2a103f145214740aaab8a32c6868d59f77b33d3a07865ba`.
+dRPC answered 108 requests successfully and returned HTTP 429 on 27 attempts.
+After backoff and a restart, all 11 Forge tests passed. The four gas readings,
+fees and profits, both swap outputs, the smaller sale, the rounded fees and
+the reverts matched the published results. The hypothetical gas cost and the
+figure also matched. Only dRPC supplied the historical state.
+
+`data/fork-rpc.sqlite3` holds the compressed raw response bodies for all
+135 attempts, with the host, method, parameters, UTC time, attempt number,
+HTTP status and any Retry-After value. `data/forge-26527187.json.gz` holds
+the original Forge JSON with logs, gas snapshots and call traces.
+`data/run-26527187.json` identifies the inputs and Forge output by digest.
+The tests sent no RPC transactions. The traces record the calls and each of
+the four routes has an isolated gas snapshot. The supplied cache location
+had no evidence directory from the original run.
+
+From the lesson directory, replay the measurement with the same Foundry and
+Solidity versions installed. The replay reads the saved header, accounts
+and storage, runs the same Solidity tests, and recomputes both swaps using
+the reserves from Multicall3. It needs no network connection or local node.
+
+```bash
+python3 -B measure.py --offline > data/replay.json
+cmp data/measurement.json data/replay.json
+python3 -B figures.py --offline --report data/replay.json --output data/replay.svg
+cmp data/funding-costs.svg data/replay.svg
+cmp figures/funding-costs.svg data/replay.svg
+```
+
+With networking disabled, the replay produced a byte-identical report and
+SVG. From the repository root, `sh lessons/26-flash-loan-providers/data/replay.sh`
+repeats both comparisons with the online files. From the lesson directory,
+the following checks also work with an empty `data/` directory.
 
 ```bash
 python3 -B -m unittest discover -v
 ~/.foundry/bin/forge fmt --check
 ~/.foundry/bin/forge test --offline --match-contract FundingMathTest -vv
 ```
-
-The pure test replays the smaller sale from the recorded reserves and
-checks which lender fee the gain covers. The four funding trials, three
-unpaid trials, smaller-gap execution and both nonzero Vault fee tests use
-the fork.
-
-Run `python3 figures.py` from this directory to regenerate the figure. The
-Python tests compare the plotted values with both README tables and check
-that the regenerated SVG matches the saved file byte for byte.

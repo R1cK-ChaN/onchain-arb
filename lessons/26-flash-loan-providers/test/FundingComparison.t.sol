@@ -18,6 +18,7 @@ import {
 
 interface Vm {
     function createSelectFork(string calldata url, uint256 blockNumber) external returns (uint256);
+    function loadAllocs(string calldata path) external;
     function envOr(string calldata key, string calldata value) external view returns (string memory);
     function envOr(string calldata key, uint256 value) external view returns (uint256);
     function deal(address account, uint256 newBalance) external;
@@ -37,8 +38,13 @@ abstract contract FundingFork {
     uint256 internal constant PRINCIPAL = 4.411703929376820811 ether; // Lesson 4's WETH input.
 
     function _selectFork(uint256 forkBlock) internal {
-        string memory url = vm.envOr("RPC_URL", string("https://eth.drpc.org"));
-        vm.createSelectFork(url, forkBlock);
+        string memory allocs = vm.envOr("FUNDING_ALLOCS", string(""));
+        if (bytes(allocs).length == 0) {
+            string memory url = vm.envOr("RPC_URL", string("https://eth.drpc.org"));
+            vm.createSelectFork(url, forkBlock);
+        } else {
+            vm.loadAllocs(allocs);
+        }
         require(block.chainid == 1 && block.number == forkBlock, "expected pinned Ethereum fork");
     }
 

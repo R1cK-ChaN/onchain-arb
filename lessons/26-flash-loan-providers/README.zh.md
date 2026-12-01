@@ -6,17 +6,15 @@
 
 ## 运行方法
 
-使用 Foundry 1.10.0 和 Solidity 0.8.30，从仓库根目录运行以下命令。
+使用 Python 3、Foundry 1.10.0 和本机已安装的 Solidity 0.8.30，从仓库根目录运行以下命令。
 
 ```bash
 cd lessons/26-flash-loan-providers
-mkdir -p data
-set -o pipefail
-FORK_BLOCK=26527187 ~/.foundry/bin/forge test --threads 1 \
-  --fork-retries 5 --fork-retry-backoff 2000 -vv | tee data/fork.txt
+python3 -B measure.py
+python3 -B figures.py --offline --report data/measurement.json --output data/funding-costs.svg
 ```
 
-默认使用 Ethereum 区块 26527187 的本地 fork。Forge 从免费的 dRPC 节点读取状态，按区块缓存。命令将读数保存在本课的 `data/` 目录中，Git 会忽略这个目录。所有代币转账都在 Forge 内完成。用 `RPC_URL` 可以指定另一个能提供该区块状态的免费节点。第一次运行时 PublicNode 能提供数据，后来再读取同一历史状态时，它返回了 HTTP 403。更改 `FORK_BLOCK` 即可在另一个区块比较四条路径。小价差测试始终使用区块 26527187。
+脚本从免费的 dRPC 节点读取 Ethereum 区块 26527187。一次 Multicall3 请求就能读到两个池子的储备、Aave 的借款费率、Vault 的收费合约地址及其费率。Forge 通过只读代理获取并记录本地 fork 所需的状态，所有代币转账都在 Forge 内完成。运行中断后，再执行同一条命令就能接着读取。用 `measure.py --provider` 可以选择其他公共归档节点。不同节点的回复分开保存。PublicNode 在最初的实验中提供了数据，后来再读取同一历史状态时返回了 HTTP 403。见 [PF-22](../../docs/protocol-facts.md#pf-22)。
 
 ## 实验步骤
 
@@ -68,14 +66,24 @@ FORK_BLOCK=26527187 ~/.foundry/bin/forge test --threads 1 \
 
 ## 离线检查
 
-已安装 Solidity 0.8.30 时，从本课目录运行以下命令。
+2026-12-01 UTC，我们从空缓存开始，复跑了区块 26527187，区块哈希为 `0x2409bfa3982787f9a2a103f145214740aaab8a32c6868d59f77b33d3a07865ba`。dRPC 成功响应了 108 次请求，另有 27 次返回 HTTP 429。等待重试并从断点续跑后，11 项 Forge 测试全部通过。四条路径的 gas、费用、利润，两次兑换的输出量、小额卖出的结果、向上取整的费用和各项回滚结果均与原文一致。按假定 gas 价格算出的成本和图也一致。历史状态只取自 dRPC。
+
+`data/fork-rpc.sqlite3` 压缩保存了 135 次请求的原始回复，并记录主机名、方法、参数、UTC 时间、尝试次数、HTTP 状态和节点返回的 Retry-After 值。`data/forge-26527187.json.gz` 保存 Forge 输出的原始 JSON，含日志、gas 快照和调用轨迹。`data/run-26527187.json` 保存输入和 Forge 输出的校验值。测试通过 RPC 发送的交易数为零，每次隔离执行的调用都有 Forge 轨迹，四条路径各有 gas 快照。指定的旧缓存位置没有原实验的证据目录。
+
+安装相同版本的 Foundry 和 Solidity 后，在本课目录执行以下命令。重放会读取保存的区块头、账户和合约存储，重新运行同一组 Solidity 测试，并根据 Multicall3 读到的储备重算两次兑换。整个过程无需联网或启动本地节点。
+
+```bash
+python3 -B measure.py --offline > data/replay.json
+cmp data/measurement.json data/replay.json
+python3 -B figures.py --offline --report data/replay.json --output data/replay.svg
+cmp data/funding-costs.svg data/replay.svg
+cmp figures/funding-costs.svg data/replay.svg
+```
+
+断网重放生成的报告和 SVG 均与在线结果逐字节一致。在仓库根目录运行 `sh lessons/26-flash-loan-providers/data/replay.sh` 即可重复这两项比较。以下检查在本课目录运行，即使 `data/` 是空的也能执行。
 
 ```bash
 python3 -B -m unittest discover -v
 ~/.foundry/bin/forge fmt --check
 ~/.foundry/bin/forge test --offline --match-contract FundingMathTest -vv
 ```
-
-纯函数测试根据记录的储备重演规模较小的那笔卖出，检查所得收益能覆盖哪些出借方的借款费。四种资金来源的对比、三组不还款实验、小价差实验和两组 Vault 非零费率测试都在本地 fork 上运行。
-
-在本课目录运行 `python3 figures.py` 即可重新生成插图。Python 测试会将图中的数值与中英文观测表逐项核对，并逐字节比较重新生成的 SVG 和仓库中的文件。
