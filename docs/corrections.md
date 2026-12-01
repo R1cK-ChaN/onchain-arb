@@ -311,7 +311,10 @@ Replaying both shorter windows from the full window’s logs and candles reprodu
 The reader compares the ordered `Sync` and `Swap` logs from two providers. It caches each page by provider and filter, fetches disagreeing pages again and stops if either reserve is zero.
 
 The original pages for blocks 26519000..26527999 have no source URL. All 851 `Sync` and 835 `Swap` logs matched MEV Blocker and dRPC, including the block timestamps. Both reserves were positive in every snapshot. “A log missing from every source would escape this comparison.”
+
+A rerun on 2026-12-01 started from an empty cache and read blocks 26519000..26527999 again from MEV Blocker and dRPC, with 109 pages of Binance candles. All 202 requests returned HTTP 200 on the first attempt. Both providers returned the same 851 `Sync` and 835 `Swap` logs, timestamps included. The rerun reproduced the three tables, the fee sums, the times and both shorter windows. Every reply is saved with a record of its request and replays offline. A log omitted by both providers would still escape the comparison.
 [Repair b15ac46](https://github.com/R1cK-ChaN/onchain-arb/commit/b15ac46c48ba25dadfb38f1b2703839ea5c63d8a)
+[Rerun 7a5b0ac](https://github.com/R1cK-ChaN/onchain-arb/commit/7a5b0ac116c3126af40d0f5c981141676359f8e8)
 
 ## [Lesson 07 · Buying YES and NO](../lessons/07-yes-no-sum/README.md)
 
@@ -634,7 +637,10 @@ The value given up on actual swaps before fees went from 102.07% of fees to 83.7
 Matching end reserves can hide a missing intermediate `Sync`. The replay now compares SQD and PublicNode at every block, checking each reserve write’s log index and both reserves, and all four amounts on each paired `Swap`. A mismatch stops the calculation.
 
 The offline command uses the saved inputs to rebuild the table and model comparison for all 9,000 blocks at 26519000–26527999. “If an older cache lacks the RPC log pages, run once online to fetch them.”
+
+A rerun on 2026-12-01 started from an empty cache and read blocks 26519000–26527999 with this lesson's own reader, where the published observation had reused lesson 6's log pages and candles. PublicNode returned HTTP 403 for the first log page, so MEV Blocker's archive supplied the RPC side of the comparison. SQD answered 27 requests with HTTP 529 and a ten-second `Retry-After` before serving every page. The two log sources agreed at every block, and the rerun reproduced every table entry, the event counts and the model comparison. All replies, the error replies included, are saved with their request records and replay offline.
 [Repair 060c37d](https://github.com/R1cK-ChaN/onchain-arb/commit/060c37d9006262bfa697ece5ed50649f6cd0796d)
+[Rerun e030b21](https://github.com/R1cK-ChaN/onchain-arb/commit/e030b213125d6046777a1e0dbde6216ed127f2e0)
 
 ## [Lesson 13 · Converting NO shares on a Polygon fork](../lessons/13-negrisk-convert-on-fork/README.md)
 
@@ -1112,7 +1118,10 @@ The combined gross return, previously positive only at +5 s and +10 s, was posit
 Before picking the first buy or sale, the scanner now checks every watched swap against receipts for every transaction in each block where the scan found a swap. An omitted earlier swap could change which trade came first. A receipt log marked `removed` stops selection, even if it is a transfer.
 
 In blocks 26527700..26527999, all 48,866 receipts in the 167 blocks with reported swaps gave the same 386 watched swap logs as the scan. “The scan alone covered the other 133 blocks.” The replay reproduced the same 79 candidate transactions.
+
+A rerun on 2026-12-01 started from an empty cache and read the receipts of all 300 blocks in 26527700..26527999, 82,163 in total. The 33,297 receipts in the 133 blocks where the scan had reported nothing contained no watched swap, so the scan no longer stands alone there. The rerun reproduced every published table and both figures, and its `candidates.json` is byte for byte the earlier file. All 394 replies are saved with their request records and replay offline. The scan and the receipts both came from PublicNode, and the receipt roots were not rebuilt.
 [Repair 691f8f8](https://github.com/R1cK-ChaN/onchain-arb/commit/691f8f86b21cb0caa377e53ac484a2a8ba3c4ccf)
+[Rerun bf9a362](https://github.com/R1cK-ChaN/onchain-arb/commit/bf9a36283a5f1f250215e1ae352121467549f6f9)
 
 ## [Lesson 23 · Who won Arbitrum's express lane?](../lessons/23-timeboost-rounds/README.md)
 
