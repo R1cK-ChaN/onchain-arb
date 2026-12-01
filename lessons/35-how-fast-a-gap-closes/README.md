@@ -12,24 +12,24 @@ From the repository root, use Python 3.10 or later.
 ```sh
 L=lessons/35-how-fast-a-gap-closes
 python3 "$L/measure.py" --summary
-python3 "$L/measure.py" --offline
+python3 "$L/measure.py" --blocks 16805000 16805499 --summary
 ```
 
-The first command checks the chain ID and block headers with MEV Blocker.
-Before reusing a checked cache, it compares the number, hash, parent hash
-and timestamp of the parent, first and last blocks with their saved headers.
-It then reuses the saved pool reads, logs and receipts. That run can
-finish without contacting dRPC.
-For a fresh comparison, set `L` to a copy of the lesson with an empty
-`data/` directory and rerun the first command. It reads historical pool
-state through Multicall3 and compares logs and receipts from the free
-public RPCs at MEV Blocker and dRPC. It requests logs in 100-block chunks
-and backs off on HTTP 429.
+Each command reads one 500-block window. MEV Blocker supplies the chain ID,
+finalized head and boundary headers, plus three Multicall3 reads pinned to
+the parent and final block hashes. Both MEV Blocker and dRPC supply every
+100-block log page and every receipt used in the report. The script checks
+the boundary headers again after collecting logs. Omit `--summary` to print
+the full episode table as JSON.
 
-The second command prints every episode from the checked cache in `data/`,
-which Git ignores. If the cache predates the receipt log removal check, run
-the first command once to refresh those receipts. Use `--blocks FIRST LAST`
-to select another inclusive finalized range.
+Each window has its own `data/raw-FIRST-LAST/` directory. Each HTTP attempt
+has a `reply.body` with the bytes received and a `request.json` with the host,
+request parameters and IDs, attempt number, UTC times, HTTP status and
+`Retry-After` header. An interrupted run reuses completed requests and
+honors the retry delay. To collect both windows independently again, start
+in a copy with an empty `data/` directory. If you have the older decoded
+cache, run both online commands once to collect the raw replies. Git ignores
+these files.
 
 ## What it does
 
@@ -202,6 +202,15 @@ measure the time between logs or when a searcher noticed the gap. [Transaction o
 
 ## Offline checks
 
+After the online runs, rebuild both full reports from their saved HTTP
+replies. Neither command needs a network connection or a local node.
+
+```sh
+L=lessons/35-how-fast-a-gap-closes
+python3 "$L/measure.py" --offline
+python3 "$L/measure.py" --offline --blocks 16805000 16805499
+```
+
 Regenerate the figure with `python3 lessons/35-how-fast-a-gap-closes/figures.py`.
 
 ```sh
@@ -219,11 +228,17 @@ that only one provider marked as removed. The figure test counts the gaps
 from the opening and closing blocks in the episode table and checks each
 row of dots against that count.
 
-Replaying blocks 16,805,000–16,805,499 and 16,805,500–16,805,999 from cache
-reproduced both full reports. All 18 opening quotes fit both pools. At their
-shared boundary, the two snapshots agree on the header and all six pools'
-reserves. All 18 saved receipts pass the bloom check. The cache keeps decoded
-pool reads and a digest of the second provider's logs and receipt fields.
-Checking the original Multicall3 offsets, a past online header comparison,
-the second provider's blooms or the RPC IDs, errors and retry delays would
-require the original responses and retry records.
+On 2026-12-01 UTC we collected both 500-block windows from empty caches.
+When we requested blocks 16,805,500–16,805,999, MEV Blocker reported finalized
+height 26,534,394. For blocks 16,805,000–16,805,499 it reported 26,534,426.
+The boundary recheck returned 26,534,426 in both runs. Of 50 HTTP attempts,
+two timed out and succeeded on retry. The hand-made tests exercise HTTP 429
+and both forms of `Retry-After`.
+
+Offline replay checked the saved boundary headers, Multicall3 offsets, RPC
+reply IDs and retry timing. It compared both providers' log pages and all 18
+receipts, including each provider's bloom. Each offline report matched its
+online report byte for byte. All published measurements and the figure bytes
+matched. The reports differed from the earlier cache only in the finalized
+header at collection time. All 18 opening quotes fit both pools. The windows
+also agreed on the header and all six pools' reserves at block 16,805,499.

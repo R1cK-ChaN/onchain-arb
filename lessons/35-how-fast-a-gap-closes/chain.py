@@ -1,19 +1,10 @@
 """Pin a finalized Ethereum window and read six V2 pools and closing receipts."""
 
-import gzip
-import hashlib
-import http.client
-import json
-import os
-import re
-import tempfile
-import time
-import urllib.error
-import urllib.request
 from collections import defaultdict
-from datetime import timezone
-from email.utils import parsedate_to_datetime
 from pathlib import Path
+from time import time_ns
+
+from evidence import Evidence
 
 RPC_URL = "https://rpc.mevblocker.io"
 CHECK_RPC = "https://eth.drpc.org"
@@ -44,101 +35,6 @@ GET_PAIR, TOKEN0, TOKEN1, RESERVES = "e6a43905", "0dfe1681", "d21220a7", "0902f1
 MIN_WETH = 100 * 10**18
 LOG_FIELDS = ("blockNumber", "blockHash", "transactionHash", "transactionIndex",
               "logIndex", "address", "topics", "data")
-RECEIPT_CHECK = "drpc_receipt_v2_sha256"  # Includes each log's removal flag.
-
-
-def retry_delay(header, fallback):
-    if not header:
-        return fallback
-    try:
-        seconds = int(header)
-    except ValueError:
-        try:
-            date = parsedate_to_datetime(header)
-            if date.tzinfo is None:
-                date = date.replace(tzinfo=timezone.utc)
-            seconds = date.timestamp() - time.time()
-        except (ValueError, TypeError, OverflowError):
-            return fallback
-    return max(fallback, seconds)
-
-
-def rate_limited(error):
-    if isinstance(error, dict):
-        if error.get("code") in (429, -32005):
-            return True
-        error = error.get("message", "")
-    return re.search(r"too many requests|rate limit|\b429\b", str(error), re.IGNORECASE) is not None
-
-
-def rpc(calls, url=RPC_URL):
-    """Send a small batch. Retry throttling and transient transport errors."""
-    messages = [
-        {"jsonrpc": "2.0", "id": i, "method": method, "params": params}
-        for i, (method, params) in enumerate(calls, 1)
-    ]
-    request = urllib.request.Request(
-        url, data=json.dumps(messages[0] if len(messages) == 1 else messages).encode(),
-        headers={"Content-Type": "application/json", "User-Agent": "lesson35"},
-    )
-    for attempt in range(5):
-        time.sleep(0.3)
-        wait = 2 ** (attempt + 1)
-        try:
-            with urllib.request.urlopen(request, timeout=45) as response:
-                replies = json.load(response)
-            if isinstance(replies, dict):
-                replies = [replies]
-            if not isinstance(replies, list) or len(replies) != len(messages):
-                raise ValueError("incomplete JSON-RPC batch")
-            by_id = {}
-            for item in replies:
-                reply_id = item.get("id") if isinstance(item, dict) else None
-                if type(reply_id) is not int or not 1 <= reply_id <= len(messages) or reply_id in by_id:
-                    raise ValueError("unexpected or duplicate JSON-RPC response ID")
-                by_id[reply_id] = item
-            errors = [item["error"] for item in replies if "error" in item]
-            for error in errors:
-                if not rate_limited(error):
-                    raise ValueError(f"RPC error: {error}")
-            if errors:
-                raise OSError(str(errors[0]))
-            return [by_id[message["id"]]["result"] for message in messages]
-        except urllib.error.HTTPError as error:
-            if error.code not in (408, 429, 500, 502, 503, 504):
-                raise RuntimeError(f"RPC returned HTTP {error.code} on {url}") from error
-            wait = retry_delay(error.headers.get("Retry-After") if error.headers else None, wait)
-            reason = f"HTTP {error.code}"
-        except (OSError, http.client.IncompleteRead, json.JSONDecodeError) as error:
-            reason = str(error)
-        if attempt == 4:
-            raise RuntimeError(f"RPC retries exhausted: {reason}")
-        time.sleep(wait)
-
-
-def save(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        name = tmp.name
-    try:
-        with gzip.open(name, "wt", encoding="utf-8") as stream:
-            json.dump(data, stream, separators=(",", ":"))
-        os.replace(name, path)
-    finally:
-        Path(name).unlink(missing_ok=True)
-
-
-def read(path):
-    if not path.is_file():
-        raise FileNotFoundError(f"missing {path.name}; run once online to populate data/")
-    with gzip.open(path, "rt", encoding="utf-8") as stream:
-        return json.load(stream)
-
-
-def digest(value):
-    """Keep the independent provider's result compact for offline comparisons."""
-    serialized = json.dumps(value, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(serialized.encode()).hexdigest()
 
 
 def normalize_hex(value):
@@ -151,19 +47,11 @@ def normalize_hex(value):
     return value
 
 
-def check_digest(record, expected, label):
-    """Also accept an exact match to a cache written before case normalization."""
-    if not expected:
-        raise ValueError(f"missing independent check for {label}; run once online")
-    if digest(normalize_hex(record)) != expected and digest(record) != expected:
-        raise ValueError(f"providers disagree on {label}")
-
-
 def word(value):
     return f"{int(value, 16) if isinstance(value, str) else value:064x}"
 
 
-def multicall(calls, block_hash):
+def multicall(calls, block_hash, rpc):
     """ABI encode PF-22 aggregate3 with allowFailure=false for every read."""
     offsets, tuples = [], []
     offset = 32 * len(calls)
@@ -176,7 +64,7 @@ def multicall(calls, block_hash):
         offset += len(tail) // 2
     data = "0x82ad56cb" + word(32) + word(len(calls)) + "".join(offsets + tuples)
     result, = rpc([("eth_call", [{"to": MULTICALL3, "data": data},
-                                  {"blockHash": block_hash, "requireCanonical": True}])])
+                                  {"blockHash": block_hash, "requireCanonical": True}])], RPC_URL)
     return decode_multicall(result, len(calls))
 
 
@@ -244,15 +132,15 @@ def check_pools(pools):
         raise ValueError("missing tracked pools")
 
 
-def get_pools(parent_hash, last_hash):
+def get_pools(parent_hash, last_hash, rpc):
     specs = [(symbol, venue) for symbol in TOKENS for venue in FACTORIES]
     calls = [(FACTORIES[v], GET_PAIR + word(WETH) + word(TOKENS[s])) for s, v in specs]
-    pairs = [address(raw) for raw in multicall(calls, parent_hash)]
+    pairs = [address(raw) for raw in multicall(calls, parent_hash, rpc)]
     if len(set(pairs)) != len(specs):
         raise ValueError("factories returned duplicate pool addresses")
     getters = [(pool, selector) for pool in pairs for selector in (TOKEN0, TOKEN1, RESERVES)]
-    initial = multicall(getters, parent_hash)
-    final = multicall([(pool, RESERVES) for pool in pairs], last_hash)
+    initial = multicall(getters, parent_hash, rpc)
+    final = multicall([(pool, RESERVES) for pool in pairs], last_hash, rpc)
     pools = {}
     for i, ((symbol, venue), pool) in enumerate(zip(specs, pairs, strict=True)):
         offset = 3 * i
@@ -273,7 +161,7 @@ def header(value, expected=None):
             "timestamp": int(value["timestamp"], 16)}
 
 
-def get_logs(first, last, pools, url=RPC_URL):
+def get_logs(first, last, pools, url, rpc):
     logs = []
     for start in range(first, last + 1, 100):
         stop = min(start + 99, last)
@@ -312,46 +200,64 @@ def check_headers(headers, first, last):
     return by_height
 
 
+def window_directory(first, last):
+    return DATA / f"raw-{first}-{last}"
+
+
+def read_headers(first, last, rpc, group):
+    heights = {"parent": first - 1, "first": first, "last": last, "finalized": None}
+    calls = [("eth_getBlockByNumber", [hex(n) if n is not None else "finalized", False])
+             for n in heights.values()]
+    chain_id, *blocks = rpc([("eth_chainId", []), *calls], RPC_URL, group=group)
+    if int(chain_id, 16) != 1:
+        raise ValueError("expected Ethereum mainnet")
+    return {k: header(b, heights[k]) for k, b in zip(heights, blocks, strict=True)}
+
+
+def recheck_headers(directory, first, last, offline):
+    checks = directory / "boundary-checks"
+    latest = max(checks.glob("check-*"), default=None)
+    if latest is not None:
+        try:
+            recorded = read_headers(first, last, Evidence(latest, True).rpc, "closing-headers")
+        except FileNotFoundError:
+            # Resume the recorded retry sequence, including its outstanding delay.
+            if offline:
+                raise
+            return read_headers(first, last, Evidence(latest, False).rpc, "closing-headers")
+        if offline:
+            return recorded
+    elif offline:
+        raise FileNotFoundError(f"missing boundary header recheck in {checks}")
+    # A complete earlier observation stays on disk when a new one is taken.
+    fresh = checks / f"check-{time_ns()}"
+    return read_headers(first, last, Evidence(fresh, False).rpc, "closing-headers")
+
+
 def load_window(first=FIRST, last=LAST, offline=False):
     if not 0 < first <= last:
         raise ValueError("expected 0 < first <= last")
-    path = DATA / f"window-{first}-{last}.json.gz"
-    cached = read(path) if offline or path.is_file() else None
-    result = cached
-    if not offline:
-        heights = {"parent": first - 1, "first": first, "last": last, "finalized": None}
-        calls = [("eth_getBlockByNumber", [hex(n) if n is not None else "finalized", False])
-                 for n in heights.values()]
-        chain_id, *blocks = rpc([("eth_chainId", []), *calls])
-        if int(chain_id, 16) != 1:
-            raise ValueError("expected Ethereum mainnet")
-        headers = {k: header(b, heights[k]) for k, b in zip(heights, blocks, strict=True)}
-        check_headers(headers, first, last)
-        # Only reuse a snapshot if its numbered headers still match the chain.
-        boundaries = ("parent", "first", "last")
-        if (not cached or "drpc_logs_sha256" not in cached or any(
-                cached["headers"][key]["hash"].lower() != headers[key]["hash"].lower() for key in boundaries)):
-            pools = get_pools(headers["parent"]["hash"], headers["last"]["hash"])
-            result = {"first": first, "last": last, "headers": headers, "pools": pools,
-                      "logs": get_logs(first, last, pools),
-                      "drpc_logs_sha256": digest(normalize_hex(get_logs(first, last, pools, CHECK_RPC)))}
-        elif any(normalize_hex(cached["headers"][key]) != normalize_hex(headers[key]) for key in boundaries):
-            raise ValueError("cached boundary header differs from its pinned header")
-    headers = result["headers"]
+    directory = window_directory(first, last)
+    rpc = Evidence(directory, offline).rpc
+    headers = read_headers(first, last, rpc, "opening-headers")
     block_hashes = check_headers(headers, first, last)
-    if result["first"] != first or result["last"] != last:
-        raise ValueError("cached window does not match requested bounds")
-    check_digest(result["logs"], result.get("drpc_logs_sha256"), "window logs")
-    if result is cached:
-        check_pools(result["pools"])
-    for log in result["logs"]:
+    pools = get_pools(headers["parent"]["hash"], headers["last"]["hash"], rpc)
+    logs = get_logs(first, last, pools, RPC_URL, rpc)
+    other_logs = get_logs(first, last, pools, CHECK_RPC, rpc)
+    if normalize_hex(logs) != normalize_hex(other_logs):
+        raise ValueError("providers disagree on window logs")
+    for log in logs:
         height = int(log["blockNumber"], 16)
         block_hash = log["blockHash"].lower()
         if block_hashes.setdefault(height, block_hash) != block_hash:
             raise ValueError(f"conflicting hashes at {height}")
-    if result is not cached:
-        save(path, result)
-    return result
+
+    checked = recheck_headers(directory, first, last, offline)
+    check_headers(checked, first, last)
+    for key in ("parent", "first", "last"):
+        if normalize_hex(headers[key]) != normalize_hex(checked[key]):
+            raise ValueError(f"{key} boundary header changed during log collection")
+    return {"first": first, "last": last, "headers": headers, "pools": pools, "logs": logs}
 
 
 def receipt_record(receipt):
@@ -366,10 +272,6 @@ def receipt_record(receipt):
     return record
 
 
-def receipt_digest(receipt):
-    return digest(normalize_hex(receipt_record(receipt)))
-
-
 def check_receipt_bloom(receipt):
     if not receipt:
         raise ValueError("missing receipt")
@@ -382,7 +284,6 @@ def checked_receipt(tx_hash, receipt, expected, pools):
     if not receipt or receipt["transactionHash"].lower() != tx_hash.lower() or int(receipt["status"], 16) != 1:
         raise ValueError(f"missing or unsuccessful receipt for {tx_hash}")
     check_receipt_bloom(receipt)
-    check_digest(receipt_record(receipt), receipt.get(RECEIPT_CHECK), f"receipt {tx_hash}")
     for key in ("blockHash", "blockNumber", "transactionIndex"):
         if any(e[key].lower() != receipt[key].lower() for e in expected):
             raise ValueError(f"wrong {key} in receipt for {tx_hash}")
@@ -414,25 +315,17 @@ def load_receipts(window, hashes, offline=False):
             expected[tx_hash].append(event)
     if hashes != expected.keys():
         raise ValueError("receipt requested outside this window's watched transactions")
-    result, missing = {}, []
-    paths = {h: DATA / "receipts" / f"{h}.json.gz" for h in hashes}
-    for h in sorted(hashes):
-        if offline or paths[h].is_file():
-            cached = read(paths[h])
-            if offline or RECEIPT_CHECK in cached:
-                result[h] = checked_receipt(h, cached, expected[h], window["pools"])
-                continue
-        missing.append(h)
-    for start in range(0, len(missing), 2):
-        chunk = missing[start:start + 2]
+    rpc = Evidence(window_directory(window["first"], window["last"]), offline).rpc
+    result = {}
+    ordered = sorted(hashes)
+    for start in range(0, len(ordered), 2):
+        chunk = ordered[start:start + 2]
         calls = [("eth_getTransactionReceipt", [h]) for h in chunk]
-        replies = rpc(calls)
-        checks = rpc(calls, CHECK_RPC)
-        for h, reply, check in zip(chunk, replies, checks, strict=True):
-            if not reply:
-                raise ValueError(f"missing receipt for {h}")
-            check_receipt_bloom(check)
-            reply = {**reply, RECEIPT_CHECK: receipt_digest(check)}
+        primary = rpc(calls, RPC_URL)
+        secondary = rpc(calls, CHECK_RPC)
+        for h, reply, other in zip(chunk, primary, secondary, strict=True):
+            check_receipt_bloom(other)
+            if normalize_hex(receipt_record(reply)) != normalize_hex(receipt_record(other)):
+                raise ValueError(f"providers disagree on receipt {h}")
             result[h] = checked_receipt(h, reply, expected[h], window["pools"])
-            save(paths[h], reply)
     return result

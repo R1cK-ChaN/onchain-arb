@@ -128,7 +128,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--blocks", type=int, nargs=2, metavar=("FIRST", "LAST"),
                         default=(FIRST, LAST), help="inclusive finalized block range")
-    parser.add_argument("--offline", action="store_true", help="use only this lesson's cached reads")
+    parser.add_argument("--offline", action="store_true", help="verify and replay this window's saved raw RPC replies")
     parser.add_argument("--summary", action="store_true", help="omit the individual episodes from JSON")
     args = parser.parse_args()
     report = measure(*args.blocks, args.offline)

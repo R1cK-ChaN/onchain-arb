@@ -1,11 +1,9 @@
 """Offline checks for the hash-pinned pool snapshot and opening depth screen."""
 
-import io
-import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 import chain
 
@@ -20,6 +18,12 @@ def reserve_words(amounts):
 
 class PinnedPoolTests(unittest.TestCase):
     def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        directory = patch("chain.DATA", Path(temporary.name))
+        directory.start()
+        self.addCleanup(directory.stop)
+        self.rpc = Mock()
         self.parent, self.last = "0x" + "aa" * 32, "0x" + "bb" * 32
         self.lookups, self.getters, self.ends = [], [], []
         self.pairs, self.starts, self.finals = [], [], []
@@ -44,23 +48,19 @@ class PinnedPoolTests(unittest.TestCase):
                 self.expected[pool] = {"symbol": symbol, "venue": venue, "token0": token0,
                                        "token1": token1, "initial": initial, "final": final}
 
-    def snapshot(self, logs=()):
+    def headers(self):
         first, last = chain.FIRST, chain.LAST
-        headers = {
-            key: {"number": height, "hash": chain.END_HASH if height == last else hex(height),
-                  "parentHash": hex(height - 1), "timestamp": 1678551791 + (height - last) * 12}
-            for key, height in (("parent", first - 1), ("first", first), ("last", last),
-                                ("finalized", last + 2))
-        }
-        return {"first": first, "last": last, "pools": self.expected, "headers": headers,
-                "logs": list(logs), "drpc_logs_sha256": chain.digest(logs)}
+        return [
+            {"number": hex(n), "hash": chain.END_HASH if n == last else hex(n),
+             "parentHash": hex(n - 1), "timestamp": hex(1678551791 + (n - last) * 12)}
+            for n in (first - 1, first, last, last + 2)
+        ]
 
-    def test_cached_pool_labels_match_token_slots(self):
-        cached = self.snapshot()
-        for pool in cached["pools"].values():
+    def test_pool_labels_match_token_slots(self):
+        for pool in self.expected.values():
             pool["symbol"] = {"USDC": "USDT", "USDT": "USDC", "DAI": "DAI"}[pool["symbol"]]
-        with patch("chain.read", return_value=cached), self.assertRaisesRegex(ValueError, "token"):
-            chain.load_window(offline=True)
+        with self.assertRaisesRegex(ValueError, "token"):
+            chain.check_pools(self.expected)
 
     @patch("chain.multicall")
     def test_swapped_token_getters(self, multicall):
@@ -68,69 +68,67 @@ class PinnedPoolTests(unittest.TestCase):
         self.starts[2] = reserve_words((200 * 10**18, 300 * 10**18))
         multicall.side_effect = [self.pairs, self.starts, self.finals]
         with self.assertRaisesRegex(ValueError, "token"):
-            chain.get_pools(self.parent, self.last)
+            chain.get_pools(self.parent, self.last, self.rpc)
 
-    @patch("chain.rpc")
-    def test_matching_hash_cannot_hide_cached_timestamp(self, rpc):
-        cached = self.snapshot()
-        blocks = [{**header, "timestamp": hex(header["timestamp"]), "number": hex(header["number"])}
-                  for header in cached["headers"].values()]
-        rpc.return_value = ["0x1", *blocks]
-        cached["headers"]["last"]["timestamp"] = 0
-        with TemporaryDirectory() as temporary, patch("chain.DATA", Path(temporary)):
-            chain.save(chain.DATA / f"window-{chain.FIRST}-{chain.LAST}.json.gz", cached)
-            with self.assertRaisesRegex(ValueError, "header"):
-                chain.load_window()
-        rpc.assert_called_once()
-
-    def test_logs_must_match_last_headers_parent(self):
-        events = [{"blockNumber": hex(chain.LAST - 1), "blockHash": "0x" + "ee" * 32,
-                   "logIndex": hex(index)} for index in (4, 5)]
-        with patch("chain.read", return_value=self.snapshot(events)), self.assertRaisesRegex(ValueError, "hash"):
-            chain.load_window(offline=True)
+    @patch("chain.get_logs", return_value=[])
+    @patch("chain.get_pools")
+    @patch("chain.Evidence.rpc")
+    def test_matching_hash_cannot_hide_changed_timestamp(self, rpc, get_pools, _logs):
+        opening = self.headers()
+        closing = [dict(block) for block in opening]
+        closing[2]["timestamp"] = "0x1"
+        rpc.side_effect = [["0x1", *opening], ["0x1", *closing]]
+        get_pools.return_value = self.expected
+        with self.assertRaisesRegex(ValueError, "boundary header"):
+            chain.load_window()
+        self.assertEqual([c.kwargs["group"] for c in rpc.call_args_list],
+                         ["opening-headers", "closing-headers"])
 
     @patch("chain.get_pools")
-    @patch("chain.rpc")
+    @patch("chain.Evidence.rpc")
+    def test_logs_must_match_last_headers_parent(self, rpc, get_pools):
+        rpc.return_value = ["0x1", *self.headers()]
+        get_pools.return_value = self.expected
+        events = [{"blockNumber": hex(chain.LAST - 1), "blockHash": "0x" + "ee" * 32,
+                   "logIndex": hex(index)} for index in (4, 5)]
+        with patch("chain.get_logs", return_value=events), self.assertRaisesRegex(ValueError, "hash"):
+            chain.load_window()
+
+    @patch("chain.get_pools")
+    @patch("chain.Evidence.rpc")
     def test_range_log_hex_case(self, rpc, get_pools):
-        cached = self.snapshot()
+        blocks = self.headers()
         pool = chain.USDC_POOLS["Uniswap V2"]
         event = {"address": pool, "topics": [chain.SYNC_TOPIC], "data": "0xcafe",
-                 "blockHash": cached["headers"]["last"]["parentHash"], "blockNumber": hex(chain.LAST - 1),
+                 "blockHash": blocks[2]["parentHash"], "blockNumber": hex(chain.LAST - 1),
                  "transactionHash": "0xabcd", "transactionIndex": "0x2", "logIndex": "0x3"}
         other = {**event, "address": "0x" + pool[2:].upper(), "data": "0xCAFE",
                  "blockHash": "0x" + event["blockHash"][2:].upper()}
-        blocks = [{**header, "timestamp": hex(header["timestamp"]), "number": hex(header["number"])}
-                  for header in cached["headers"].values()]
         rpc.return_value = ["0x1", *blocks]
         get_pools.return_value = self.expected
-        with TemporaryDirectory() as temporary, patch("chain.DATA", Path(temporary)):
-            with patch("chain.get_logs", side_effect=[[event], [other]]):
-                chain.load_window()
-            self.assertEqual(chain.load_window(offline=True)["logs"], [event])
-            with patch("chain.read", return_value=self.snapshot([other])):
-                self.assertEqual(chain.load_window(offline=True)["logs"], [other])
+        with patch("chain.get_logs", side_effect=[[event], [other]]):
+            self.assertEqual(chain.load_window()["logs"], [event])
 
     @patch("chain.multicall")
     def test_parent_discovery_and_reserves_then_final_reserves(self, multicall):
         multicall.side_effect = [self.pairs, self.starts, self.finals]
-        self.assertEqual(chain.get_pools(self.parent, self.last), self.expected)
-        self.assertEqual(multicall.call_args_list, [call(self.lookups, self.parent),
-                                                    call(self.getters, self.parent),
-                                                    call(self.ends, self.last)])
+        self.assertEqual(chain.get_pools(self.parent, self.last, self.rpc), self.expected)
+        self.assertEqual(multicall.call_args_list, [call(self.lookups, self.parent, self.rpc),
+                                                    call(self.getters, self.parent, self.rpc),
+                                                    call(self.ends, self.last, self.rpc)])
 
-    @patch("chain.time.sleep")
-    @patch("chain.urllib.request.urlopen")
-    def test_multicall_pins_canonical_hash_in_eth_call(self, urlopen, _sleep):
+    def test_multicall_pins_canonical_hash_in_eth_call(self):
         reserves = reserve_words((123, 456))
         # One successful aggregate3 result containing the getReserves reply.
         result = "0x" + "".join(chain.word(n) for n in (32, 1, 32, 1, 64, len(reserves)))
-        reply = {"jsonrpc": "2.0", "id": 1, "result": result + reserves.hex()}
-        urlopen.return_value = io.BytesIO(json.dumps(reply).encode())
+        self.rpc.return_value = [result + reserves.hex()]
 
-        self.assertEqual(chain.multicall([self.ends[0]], self.last), [reserves])
-        request = json.loads(urlopen.call_args.args[0].data)
-        self.assertEqual(request["method"], "eth_call")
-        transaction, block = request["params"]
+        self.assertEqual(chain.multicall([self.ends[0]], self.last, self.rpc), [reserves])
+        calls, url = self.rpc.call_args.args
+        (method, params), = calls
+        self.assertEqual(method, "eth_call")
+        self.assertEqual(url, chain.RPC_URL)
+        transaction, block = params
         self.assertEqual(transaction["to"], chain.MULTICALL3)
         self.assertEqual(block, {"blockHash": self.last, "requireCanonical": True})
 
@@ -145,7 +143,7 @@ class PinnedPoolTests(unittest.TestCase):
                 starts[3 * i + 2] = reserve_words(amounts)
                 multicall.side_effect = [self.pairs, starts, self.finals]
                 with self.assertRaisesRegex(ValueError, "100 WETH opening depth"):
-                    chain.get_pools(self.parent, self.last)
+                    chain.get_pools(self.parent, self.last, self.rpc)
 
 
 if __name__ == "__main__":
