@@ -17,14 +17,18 @@ standard library and public endpoints. The default run takes about 30 minutes.
 ```bash
 L=lessons/32-resting-orders-on-polymarket
 python3 "$L/resting_orders.py" --record "$L/data/my-window.jsonl"
-python3 "$L/resting_orders.py" --replay "$L/data/my-window.jsonl" --fills
+python3 -B "$L/resting_orders.py" --offline "$L/data/my-window.jsonl.raw" --fills
 ```
 
 Use a new filename for each window. The JSON lines file contains the selected
-markets, book observations and YES trade messages. New captures also save the
-market selection fields in a compressed file beside the recording. Replay
-reads only the JSON lines. `--markets`, `--samples` and `--interval` set the
-live sample size, number of polls and seconds between polls. Use
+markets, book observations and YES trade messages. The adjacent `.raw`
+directory holds the public HTTP replies, request attempts and WebSocket
+frames. `--offline` reselects the markets and rebuilds the window from these
+files. Use `--replay FILE` for an older JSON lines recording.
+`--markets`, `--samples` and `--interval` set the
+live sample size, number of polls and seconds between polls. A capture needs
+the requested number of eligible markets and a continuous stream. If the
+stream breaks, keep the partial evidence and start a new window. Use
 `--horizons 30 60 180` to set the delays in seconds on either run.
 
 ## What it does
@@ -164,6 +168,33 @@ the in-window message count, individual fills and marks cannot be checked.
 The −0.16400¢ above comes from the earlier window. Replaying that file
 before and after the freshness fix gave identical per-fill reports.
 
+On 2026-12-01 UTC we replayed the surviving 11:32 recording. All 153
+comparisons matched, including the tables, figure labels, worked fill and
+clock-shift calculation. The file holds the selected markets and normalized
+observations. Neither November 30 window retains the original Gamma
+candidate list, HTTP replies or WebSocket frames. The public feeds cannot
+return the old polls or the recorder's receipt times. The 12:37 window also
+lacks its recording, so its 16 inferred fills, 15 three-minute marks and
+−0.44000¢ mean remain unverified.
+
+We saved 32 fresh HTTP replies from Polymarket for the two published lists
+of 36 markets, which share 32 IDs. All market, condition and YES token IDs
+and scheduled ends in the 11:32 header matched Gamma. One question had
+changed wording (4418549). Both lists retained their published end-date
+bands. We also saved resolution states and 1,080 in-window chart prices
+per list. In the 11:32 window, 57 chart points fell between two polls with
+the same book hash, update time and quotes. All 57 matched the midpoint.
+[PF-94](../../docs/protocol-facts.md#pf-94) · [PF-95](../../docs/protocol-facts.md#pf-95)
+
+The Data API returned 211 and 485 YES taker fills by settlement time in
+the 11:32 and 12:37 windows. Each of the 211 recorded prints matched a
+unique settlement hash, market, side and size. Prices matched exactly on
+146. For the 100-share buy in 7217538 above, the stream recorded 1.30¢
+and the settlement feed returned 1.27916¢. The model uses the stream price.
+The 12:37 window has no original message hashes or receipt times to check
+against its 485 settlements. Both feeds are from Polymarket.
+[PF-193](../../docs/protocol-facts.md#pf-193) · [PF-506](../../docs/protocol-facts.md#pf-506)
+
 ## What this lesson cannot tell
 
 The offset between the venue and recorder clocks was never measured. The
@@ -183,8 +214,9 @@ whether it would have arrived in time. Both the fill count and the average
 value could differ for a real maker. [PF-193](../../docs/protocol-facts.md#pf-193)
 
 Only direct YES prints count. Buying or selling the complementary token can
-also match an order. The recorder neither reconstructs those matches nor
-checks trade messages against settlements. The clock for time to resolution
+also match an order. The model omits those matches. The December 1 check
+compared the stream with the Data API. It did not inspect chain receipts.
+The clock for time to resolution
 is the scheduled end in Gamma. Actual resolution can come later. Midpoints
 value open inventory. Liquidating that inventory would require an executable
 price and size. The measurement omits maker rebates, rewards and inventory
@@ -209,20 +241,42 @@ The tests also check touch prices, minimum size, delayed and duplicate
 prints, expired quotes and missing books. Replacing the five-second book
 with a superseded copy leaves the mark missing. A retry starting after the
 target can supply the mark even when the first attempt started before it.
-The stream tests feed a handmade trade frame to an in-memory reader and
-check the JSON lines in a string buffer. The disconnect test truncates the
-first frame, before subscription acknowledgement or any saved poll. A
-disconnect after a saved poll was not tested.
+The stream tests use handmade frames and HTTP replies. They cover a
+disconnect before subscription acknowledgement and another after the first
+saved poll. Replay rejects an incomplete stream.
 
-To reproduce the observation with the ignored cache from this worktree, run
-the following commands from the repository root. The SHA-256 of the
-recording is `5b95c048e40980a5238787a0afd11f3b0c9093d34a666b8119ae201270d01ccf`.
+With the saved evidence installed, run from the repository root. The SHA-256
+of the surviving November 30 recording is
+`5b95c048e40980a5238787a0afd11f3b0c9093d34a666b8119ae201270d01ccf`.
 
 ```bash
-sha256sum "$L/data/observed.jsonl"
-python3 "$L/resting_orders.py" --replay "$L/data/observed.jsonl" --fills
+L=lessons/32-resting-orders-on-polymarket
+python3 -B "$L/published_audit.py" --offline
+python3 -B "$L/figures.py" --offline --output "$L/data/maker-value.svg"
+python3 -B "$L/resting_orders.py" --replay "$L/data/observed.jsonl" --fills
+python3 -B "$L/historical.py" --offline
+python3 -B "$L/resting_orders.py" --offline "$L/data/live/window.jsonl.raw" --fills
+sh "$L/data/replay.sh"
 ```
 
-The figure reads the target rows from the English table. With the cache
-present, the figure test checks the table against replay. The byte-for-byte
-SVG regeneration test also runs in a clean checkout.
+`data/published/comparison.tsv` lists the published value beside each
+recalculated value. `data/history/online.json` lists the 65 differing prices,
+the title change and their source files. To repeat the history queries,
+run `python3 -B "$L/historical.py"` with the November 30 recording installed.
+This command reuses completed requests in `data/history/`. Each request
+record names the host, query or body, UTC time, attempt, status and
+`Retry-After`. The stored bodies preserve their HTTP content encoding.
+
+The figure reads the target rows from the English table. The figure test
+compares these rows with the recording and regenerates the SVG byte for byte.
+
+A separate capture on **2026-12-01, 10:39:12.403–11:09:12.812 UTC**, used
+36 markets, 61 polls and a 30 s interval. The file held 276 YES trade
+messages. Of 4,210 hypothetical orders, 38 filled. At 30, 60 and 180 s the
+model marked 37, 37 and 35 fills. Mean value was +0.00270¢, +0.05541¢ and
+−0.05286¢ per share. The recorder saved the Gamma reply, 61 batched book
+replies and 294,914 incoming WebSocket frames. The upgrade record kept the
+HTTP status and the header used to verify the handshake. The remaining
+upgrade headers were discarded. All requests succeeded on their first
+attempt. Rebuilding from these files reproduced the JSON lines, compressed
+market selection and per-fill output byte for byte.

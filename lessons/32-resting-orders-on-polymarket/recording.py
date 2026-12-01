@@ -3,8 +3,6 @@
 import asyncio
 import base64
 import gzip
-import hashlib
-import http.client
 import io
 import json
 import os
@@ -20,6 +18,9 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+
+from capture_evidence import FrameDecoder, StreamEvidence, validate_handshake
+from http_evidence import Evidence
 
 GAMMA = "https://gamma-api.polymarket.com/markets"
 BOOKS = "https://clob.polymarket.com/books"
@@ -137,8 +138,8 @@ def choose(markets, count, checked_ms):
     return selected
 
 
-def book_poll(by_token):
-    start, request, read, reply = request_json(BOOKS, [{"token_id": token} for token in by_token])
+def book_poll(by_token, fetch=None):
+    start, request, read, reply = (fetch or request_json)(BOOKS, [{"token_id": t} for t in by_token])
     if not isinstance(reply, list):
         raise ValueError("Invalid batch of books")
     books = {}
@@ -174,37 +175,45 @@ def book_poll(by_token):
 async def upgrade_stream():
     reader, writer = await asyncio.open_connection(WS_HOST, 443, ssl=ssl.create_default_context())
     nonce = base64.b64encode(os.urandom(16)).decode()
-    writer.write((
-        f"GET /ws/market HTTP/1.1\r\nHost: {WS_HOST}\r\nUpgrade: websocket\r\n"
-        f"Connection: Upgrade\r\nSec-WebSocket-Key: {nonce}\r\nSec-WebSocket-Version: 13\r\n\r\n"
-    ).encode())
     try:
+        writer.write((
+            f"GET /ws/market HTTP/1.1\r\nHost: {WS_HOST}\r\nUpgrade: websocket\r\n"
+            f"Connection: Upgrade\r\nSec-WebSocket-Key: {nonce}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        ).encode())
         await writer.drain()
-        response = await reader.readuntil(b"\r\n\r\n")
-        status_line, fields = response.split(b"\r\n", 1)
-        status = status_line.decode()
-        headers = http.client.parse_headers(io.BytesIO(fields))
-        code = int(status.split()[1])
-        if code != 101:
-            raise urllib.error.HTTPError(WS_HOST, code, status, headers, None)
-        magic = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-        accept = base64.b64encode(hashlib.sha1((nonce + magic).encode()).digest()).decode()
-        if headers.get("Sec-WebSocket-Accept") != accept:
-            raise OSError("Invalid WebSocket handshake response")
+        return reader, writer, nonce, await reader.readuntil(b"\r\n\r\n")
     except BaseException:
         writer.close()
         raise
-    return reader, writer
 
 
-async def open_stream():
+async def open_stream(evidence=None):
     for attempt in range(4):
+        start = now_ms()
+        retry_after = None
         try:
-            return await asyncio.wait_for(upgrade_stream(), timeout=20)
-        except urllib.error.HTTPError as exc:
-            if attempt == 3 or (exc.code != 429 and not 500 <= exc.code <= 599):
+            reader, writer, nonce, response = await asyncio.wait_for(upgrade_stream(), timeout=20)
+        except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError) as error:
+            if evidence is not None:
+                evidence.handshake(attempt + 1, start, now_ms(), error=error)
+            if attempt == 3:
                 raise
-            await asyncio.sleep(retry_delay(attempt, exc.headers.get("retry-after", "0")))
+        else:
+            try:
+                if evidence is not None:
+                    evidence.handshake(attempt + 1, start, now_ms(), nonce, response)
+                validate_handshake(WS_HOST, nonce, response)
+            except urllib.error.HTTPError as error:
+                writer.close()
+                if attempt == 3 or (error.code != 429 and not 500 <= error.code <= 599):
+                    raise
+                retry_after = error.headers.get("Retry-After")
+            except BaseException:
+                writer.close()
+                raise
+            else:
+                return reader, writer
+        await asyncio.sleep(retry_delay(attempt, retry_after))
 
 
 async def send_frame(writer, opcode, payload):
@@ -216,34 +225,26 @@ async def send_frame(writer, opcode, payload):
     await writer.drain()
 
 
-async def messages(reader, writer):
-    chunks = bytearray()
-    assembling = False
+async def messages(reader, writer, evidence=None):
+    decoder = FrameDecoder()
     while True:
-        first, second = await reader.readexactly(2)
-        opcode = first & 15
-        size = second & 127
-        if first & 112 or second & 128:
-            raise ValueError("Unexpected extended or masked server frame")
-        if size == 126:
-            size = int.from_bytes(await reader.readexactly(2), "big")
-        elif size == 127:
-            size = int.from_bytes(await reader.readexactly(8), "big")
-        if size + len(chunks) > 16_000_000:
-            raise ValueError("Oversized market message")
-        body = await reader.readexactly(size)
-        if opcode == 8:
-            raise ConnectionError("Public market stream closed")
+        header = await reader.readexactly(2)
+        size = header[1] & 127
+        if size >= 126:
+            extended = await reader.readexactly(2 if size == 126 else 8)
+            size = int.from_bytes(extended, "big")
+            header += extended
+        decoder.check_size(size)
+        frame = header + await reader.readexactly(size)
+        if evidence is not None:
+            evidence.frame(frame, now_ms())
+        opcode, body = decoder.feed(frame)
         if opcode == 9:
+            if evidence is not None:
+                evidence.sent(10, body, now_ms())
             await send_frame(writer, 10, body)
-        elif opcode != 10:
-            if opcode != (0 if assembling else 1):
-                raise ValueError("Unexpected market frame opcode")
-            chunks.extend(body)
-            assembling = not first & 128
-            if not assembling:
-                yield bytes(chunks)
-                chunks.clear()
+        elif opcode == 1:
+            yield body
 
 
 def trade_row(event, market, read_ms):
@@ -259,7 +260,28 @@ def trade_row(event, market, read_ms):
     }
 
 
-async def collect(out, selected, interval, samples):
+def decode_message(message, by_token, acknowledged, read_ms):
+    if message == b"PONG":
+        return
+    events = json.loads(message, parse_float=str)
+    for event in events if isinstance(events, list) else [events]:
+        token = event.get("asset_id")
+        if token not in by_token:
+            continue
+        if (event.get("event_type") == "book"
+                and event.get("market") == by_token[token]["condition_id"]):
+            acknowledged.add(token)
+        elif event.get("event_type") == "last_trade_price":
+            yield trade_row(event, by_token[token], read_ms)
+
+
+def numbered_poll(http, by_token, number):
+    def fetch(url, body):
+        return http.request_json(url, body, sample=f"poll-{number:03d}")
+    return book_poll(by_token, fetch)
+
+
+async def collect(out, selected, interval, samples, evidence=None, http=None):
     def save(row):
         print(json.dumps(row, separators=(",", ":")), file=out, flush=True)
 
@@ -267,41 +289,43 @@ async def collect(out, selected, interval, samples):
     acknowledged = set()
     ready = asyncio.Event()
     last_read = 0
-    reader, writer = await open_stream()
+    reader, writer = await (open_stream(evidence) if evidence else open_stream())
 
     async def listen():
         nonlocal last_read
-        async for message in messages(reader, writer):
-            last_read = now_ms()
-            if message == b"PONG":
-                continue
-            events = json.loads(message, parse_float=str)
-            for event in events if isinstance(events, list) else [events]:
-                token = event.get("asset_id")
-                if token not in by_token:
-                    continue
-                if (event.get("event_type") == "book"
-                        and event.get("market") == by_token[token]["condition_id"]):
-                    acknowledged.add(token)
-                    if len(acknowledged) == len(by_token):
-                        ready.set()
-                elif event.get("event_type") == "last_trade_price":
-                    save(trade_row(event, by_token[token], last_read))
+        async for message in messages(reader, writer, evidence):
+            last_read = now_ms() if evidence is None else evidence.frame_ms
+            for row in decode_message(message, by_token, acknowledged, last_read):
+                save(row)
+            if len(acknowledged) == len(by_token):
+                ready.set()
+
+    async def send(opcode, payload):
+        if evidence is not None:
+            evidence.sent(opcode, payload, now_ms())
+        await send_frame(writer, opcode, payload)
 
     async def heartbeat():
         while True:
             await asyncio.sleep(8)
             if last_read and now_ms() - last_read > 25_000:
                 raise TimeoutError("No public market messages or heartbeat replies for 25 seconds")
-            await send_frame(writer, 1, b"PING")
+            await send(1, b"PING")
 
     async def polls():
         await asyncio.wait_for(ready.wait(), timeout=30)
         start = now_ms()
+        if evidence is not None:
+            evidence.event("start", start)
         next_poll = time.monotonic()
         for seq in range(samples):
             await asyncio.sleep(max(0, next_poll - time.monotonic()))
-            poll = await asyncio.to_thread(book_poll, by_token)
+            if http is None:
+                poll = await asyncio.to_thread(book_poll, by_token)
+            else:
+                poll = await asyncio.to_thread(numbered_poll, http, by_token, seq + 1)
+            if evidence is not None:
+                evidence.event("poll", seq + 1)
             save(poll)
             if seq % 10 == 0 or seq == samples - 1:
                 print(f"Poll {seq + 1}/{samples}: recorded {len(poll['books'])} books", file=sys.stderr)
@@ -313,7 +337,7 @@ async def collect(out, selected, interval, samples):
         return {"type": "end", "start_ms": start, "end_ms": poll["read_ms"]}
 
     try:
-        await send_frame(writer, 1, json.dumps({"type": "market", "assets_ids": list(by_token)}).encode())
+        await send(1, json.dumps({"type": "market", "assets_ids": list(by_token)}).encode())
         poll_task = asyncio.create_task(polls())
         tasks = [asyncio.create_task(listen()), asyncio.create_task(heartbeat()), poll_task]
         try:
@@ -327,13 +351,41 @@ async def collect(out, selected, interval, samples):
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
         save(poll_task.result())
+        if evidence is not None:
+            evidence.event("end", poll_task.result()["end_ms"])
     finally:
         # Continuous data can still be in flight when the completed window closes.
         with suppress(ConnectionError, ssl.SSLError):
-            await send_frame(writer, 8, struct.pack("!H", 1000))
+            await send(8, struct.pack("!H", 1000))
         writer.close()
         with suppress(ConnectionError, ssl.SSLError):
             await writer.wait_closed()
+
+
+DISCOVERY = f"{GAMMA}?active=true&closed=false&order=volume24hr&ascending=false&limit=500"
+
+
+def recording_header(http, name, markets, samples, interval):
+    _, _, checked, reply = http.request_json(DISCOVERY)
+    selected = choose(reply, markets, checked)
+    if len(selected) != markets:
+        raise ValueError(f"Requested {markets} markets, selected {len(selected)}")
+    header = {"type": "header", "version": 1, "discovery_ms": checked,
+              "interval_ms": interval * 1000, "samples": samples, "markets": selected,
+              "discovery_url": DISCOVERY, "discovery_file": name + ".markets.json.gz"}
+    return header, reply
+
+
+def write_discovery(path, header, reply, *, exclusive=False):
+    fields = ("id", "question", "active", "closed", "acceptingOrders", "enableOrderBook",
+              "outcomes", "version", "clobTokenIds", "positionIds", "conditionId", "endDate",
+              "orderMinSize", "bestBid", "bestAsk", "volume24hr")
+    with path.open("xb" if exclusive else "wb") as output:
+        with gzip.GzipFile(filename=header["discovery_file"], fileobj=output, mode="wb",
+                           mtime=header["discovery_ms"] // 1000) as compressed:
+            with io.TextIOWrapper(compressed, encoding="utf-8") as cache:
+                json.dump([{k: m[k] for k in fields if k in m} for m in reply], cache,
+                          separators=(",", ":"))
 
 
 def record(path, markets=36, samples=61, interval=30):
@@ -341,19 +393,17 @@ def record(path, markets=36, samples=61, interval=30):
         raise ValueError("Use 1–100 markets, at least 2 samples, and an interval of at least 2 seconds")
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    directory = path.with_name(path.name + ".raw")
+    if path.exists():
+        raise FileExistsError(path)
+    directory.mkdir()
+    settings = dict(name=path.name, markets=markets, samples=samples, interval=interval)
+    (directory / "settings.json").write_text(json.dumps(settings) + "\n", encoding="utf-8")
+    http = Evidence(directory / "http")
+    header, reply = recording_header(http, **settings)
     with path.open("x", encoding="utf-8") as out:
-        query = f"{GAMMA}?active=true&closed=false&order=volume24hr&ascending=false&limit=500"
-        _, _, checked, reply = request_json(query)
-        selected = choose(reply, markets, checked)
-        fields = ("id", "question", "active", "closed", "acceptingOrders", "enableOrderBook",
-                  "outcomes", "version", "clobTokenIds", "positionIds", "conditionId", "endDate",
-                  "orderMinSize", "bestBid", "bestAsk", "volume24hr")
-        discovery = path.with_name(path.name + ".markets.json.gz")
-        with gzip.open(discovery, "xt", encoding="utf-8") as cache:
-            json.dump([{k: m[k] for k in fields if k in m} for m in reply], cache,
-                      separators=(",", ":"))
-        header = {"type": "header", "version": 1, "discovery_ms": checked,
-                  "interval_ms": interval * 1000, "samples": samples, "markets": selected,
-                  "discovery_url": query, "discovery_file": discovery.name}
+        write_discovery(path.with_name(header["discovery_file"]), header, reply, exclusive=True)
         print(json.dumps(header, separators=(",", ":")), file=out, flush=True)
-        asyncio.run(collect(out, selected, interval, samples))
+        with StreamEvidence(directory) as evidence:
+            asyncio.run(collect(out, header["markets"], interval, samples, evidence, http))
+            evidence.event("complete", now_ms())

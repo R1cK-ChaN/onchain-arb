@@ -1,3 +1,4 @@
+import argparse
 import re
 from decimal import Decimal
 from html import escape
@@ -28,7 +29,30 @@ def y_position(cents):
 
 
 def maker_value(readme):
-    window, horizons = observed_table(readme)
+    return render(*observed_table(readme))
+
+
+def recording_table(path):
+    from markouts import analyze, utc
+    from published_audit import delay_range, mean_cents
+    from resting_orders import rows
+
+    result = analyze(rows(path))
+    date, start = utc(result.started_ms)[:-1].split("T")
+    end = utc(result.ended_ms)[11:-1]
+    horizons = []
+    for target in result.horizons:
+        fills = [fill for fill in result.fills if target in fill.marks]
+        if not fills:
+            raise ValueError(f"The recording has no fills with a {target} s mark")
+        delays = [fill.marks[target].read_ms - fill.filled_ms for fill in fills]
+        spread = mean_cents([fill.spread2 for fill in fills], 5)
+        net = mean_cents([fill.marks[target].net2 for fill in fills], 5)
+        horizons.append((f"{target} s", len(fills), delay_range(delays), spread, net))
+    return f"{date} · {start}–{end} UTC", horizons
+
+
+def render(window, horizons):
     parts = [f'''<svg xmlns="http://www.w3.org/2000/svg" width="430" height="355" viewBox="0 0 430 355"
     role="img" aria-labelledby="title desc" fill="currentColor" font-family="'Source Sans 3', Arial, sans-serif" font-size="15">
   <title id="title">Mean maker value after a fill</title>
@@ -74,9 +98,24 @@ def maker_value(readme):
     return "\n".join(parts) + "\n"
 
 
-if __name__ == "__main__":
+def main():
+    parser = argparse.ArgumentParser(description="Draw the published maker-value figure.")
+    parser.add_argument("--offline", action="store_true", help="recompute from data/observed.jsonl")
+    parser.add_argument("--output", type=Path, help="write the SVG to this file")
+    args = parser.parse_args()
     lesson = Path(__file__).resolve().parent
-    directory = lesson / "figures"
-    directory.mkdir(exist_ok=True)
-    readme = (lesson / "README.md").read_text(encoding="utf-8")
-    (directory / "maker-value.svg").write_bytes(maker_value(readme).encode("utf-8"))
+    published = lesson / "figures/maker-value.svg"
+    if args.offline:
+        output = args.output or lesson / "data/maker-value.svg"
+        if output.resolve() == published or (output.exists() and output.samefile(published)):
+            parser.error("choose a separate output for the replayed figure")
+        svg = render(*recording_table(lesson / "data/observed.jsonl"))
+    else:
+        output = args.output or published
+        svg = maker_value((lesson / "README.md").read_text(encoding="utf-8"))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(svg.encode("utf-8"))
+
+
+if __name__ == "__main__":
+    main()

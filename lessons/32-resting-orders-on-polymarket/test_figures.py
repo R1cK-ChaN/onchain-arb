@@ -17,6 +17,21 @@ RECORDING = LESSON / "data/observed.jsonl"
 
 class FiguresTest(unittest.TestCase):
     @unittest.skipUnless(RECORDING.is_file(), "observed recording is not cached")
+    def test_raw_values_regenerate_the_published_svg(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            generated = Path(temporary) / "from-recording.svg"
+            subprocess.run([sys.executable, "-B", LESSON / "figures.py", "--offline",
+                            "--output", generated], check=True)
+            self.assertEqual(generated.read_bytes(), (LESSON / "figures/maker-value.svg").read_bytes())
+
+    def test_offline_output_cannot_overwrite_the_published_svg(self):
+        published = LESSON / "figures/maker-value.svg"
+        result = subprocess.run([sys.executable, "-B", LESSON / "figures.py", "--offline",
+                                 "--output", published], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("choose a separate output", result.stderr)
+
+    @unittest.skipUnless(RECORDING.is_file(), "observed recording is not cached")
     def test_figure_table_matches_replay(self):
         result = analyze(rows(RECORDING))
         table = (LESSON / "README.md").read_text(encoding="utf-8")
