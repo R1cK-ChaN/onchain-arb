@@ -7,11 +7,14 @@ Uniswap V2 和 SushiSwap 各有一个 WETH/USDC 池。本课读取同一区块�
 ## 运行方法
 
 ```bash
-python3 lessons/01-two-pool-gap/gap.py
-python3 lessons/01-two-pool-gap/gap.py --block 26527856
+L=lessons/01-two-pool-gap
+python3 "$L/gap.py"
+export RPC_URL=https://rpc.mevblocker.io/archive
+python3 "$L/gap.py" --block 26527491
+python3 "$L/gap.py" --block 26527856
 ```
 
-第一条命令选择最新区块。如果已有 `data/block-26527856.json`，第二条命令就用其中保存的区块哈希、基础费和储备离线重跑。首次读取时，节点需要能查询该高度的历史状态，脚本会把读数存入缓存。链重组可能使同一高度换成另一个区块（PF-200）。要确认复现的是同一份状态，请核对输出首行的完整哈希和下文观测结果中的哈希。设置 `RPC_URL` 可以改用其他免费公共节点。
+省略区块号时，脚本先查询最新高度。后两条命令使用本次复跑时能读取这两个区块的归档节点。读取指定区块时，脚本会复用 `data/rpc/` 中同一节点、同一请求的完整记录。如果中途停下，重新运行即可接着读取。链重组可能使同一高度换成另一个区块（PF-200）。读取区块 26527856 时，可将输出首行的完整哈希与下文观测结果中的哈希核对。
 
 ## 实验步骤
 
@@ -45,12 +48,28 @@ python3 lessons/01-two-pool-gap/gap.py --block 26527856
 
 只看一个区块结束时的储备，无法判断区块内的价差一度有多大，或持续了多久。第 2 课追踪价差随时间的变化。本课只计算报价，没有执行兑换，也没有测量实际 gas 用量、优先费或能成交的价格。第 3 课在本地分叉上测试如何用一笔交易完成两次兑换。
 
-用保存的储备可以复算区块 26527491 和 26527856 的价差和两次兑换的输出。已发表的记录没有保留 HTTP 响应头或 JSON-RPC 回复 ID，因此无法核实脚本当时是否早于节点指定的时间重试，或是否接受了其他请求的回复。旧版脚本一旦收到 JSON-RPC 限流错误，就会在输出报价前退出。
+2026-12-01 UTC，我们从空缓存重新读取了区块 26527491 和 26527856。PublicNode 返回了区块 26527856 的区块头，随后查询工厂合约时返回 HTTP 403。MEV Blocker archive 返回了每个区块的区块头和两次 Multicall3 调用的结果。两家节点在区块 26527856 返回的区块头一致。这次复跑的池状态全部来自 MEV Blocker。
+
+八次请求的响应正文都已原样保存，包括 403 的正文。每份记录都包含节点主机名、方法、参数和请求 ID，以及每次尝试的 UTC 开始时间、HTTP 状态、Retry-After 值和正文摘要。七份成功响应的 ID 均与请求一致，八次请求均未重试。最初发表结果时的请求记录仍然缺失。
+
+区块 26527856 的哈希、表中储备与价格、两次兑换的输出和亏损均与原文相同。区块 26527491 的价差和收回的 USDC 数额也相同。两个区块的价差都低于两次兑换的手续费门槛。从原始响应离线重算，两份报告与在线版逐字节一致，重新生成的 SVG 也与已发表的图逐字节一致。
 
 ## 离线检查
 
+将本次复跑的 `data/` 放在本课目录后，从仓库根目录运行以下命令。`--offline` 会核对保存的请求，并重新解码原始响应。
+
 ```bash
-python3 lessons/01-two-pool-gap/figures.py
+L=lessons/01-two-pool-gap
+export RPC_URL=https://rpc.mevblocker.io/archive
+python3 -B "$L/gap.py" --block 26527491 --offline
+python3 -B "$L/gap.py" --block 26527856 --offline
+python3 -B "$L/figures.py" --offline --output "$L/data/replayed/fee-band.svg"
+cmp "$L/data/replayed/fee-band.svg" "$L/figures/fee-band.svg"
+```
+
+`sh lessons/01-two-pool-gap/data/replay.sh` 还会把两份报告和图与 `data/online/` 中的在线输出比较。新检出的仓库也能运行单元测试，测试使用手工构造的响应。
+
+```bash
 python3 -m unittest discover -s lessons/01-two-pool-gap
 ```
 

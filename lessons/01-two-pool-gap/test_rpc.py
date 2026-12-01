@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock, call, patch
+from unittest.mock import patch
 from urllib.error import HTTPError
 
 from gap import FACTORIES, MULTICALL3, Rpc, USDC, WETH, read_snapshot
@@ -25,11 +25,25 @@ def batch_reply(*word_lists):
     return "0x" + abi_words(32, len(word_lists), *offsets, *items)
 
 
+class Response(io.BytesIO):
+    status = 200
+    headers = {}
+
+
 def rpc_reply(**fields):
-    return io.BytesIO(json.dumps({"jsonrpc": "2.0", **fields}).encode())
+    return Response(json.dumps({"jsonrpc": "2.0", **fields}).encode())
 
 
 class RpcTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.data_dir = Path(temporary.name)
+        self.url = "https://rpc.example"
+
+    def rpc(self, offline=False):
+        return Rpc(self.url, self.data_dir / "rpc", offline=offline)
+
     def test_http_429_backs_off_and_retries_same_request(self):
         url = "https://rpc.example"
         for headers, delay in (
@@ -42,11 +56,11 @@ class RpcTest(unittest.TestCase):
             success = rpc_reply(id=1, result="0x2a")
             with (
                 self.subTest(headers=headers),
-                patch("urllib.request.urlopen", side_effect=[limited, success]) as send,
+                patch("rpc_evidence.open_request", side_effect=[limited, success]) as send,
                 patch("time.time", return_value=0),
                 patch("time.sleep") as sleep,
             ):
-                self.assertEqual(Rpc(url).call("eth_blockNumber", []), "0x2a")
+                self.assertEqual(self.rpc().call("eth_blockNumber", []), "0x2a")
                 sleep.assert_called_once_with(delay)
                 self.assertEqual(send.call_args_list[0], send.call_args_list[1])
 
@@ -54,20 +68,20 @@ class RpcTest(unittest.TestCase):
         for fields in ({"id": 999}, {"id": True}, {}):
             with (
                 self.subTest(fields=fields),
-                patch("urllib.request.urlopen", return_value=rpc_reply(**fields, result="0x1")),
+                patch("rpc_evidence.open_request", return_value=rpc_reply(**fields, result="0x1")),
                 self.assertRaisesRegex(RuntimeError, "ID"),
             ):
-                Rpc("https://rpc.example").call("eth_chainId", [])
+                self.rpc().call("eth_chainId", [])
 
     def test_rpc_rate_limit_retries_same_request(self):
         for error in ({"code": 429, "message": "Busy"}, {"code": -32005, "message": "Rate limit"}):
             replies = [rpc_reply(id=1, error=error), rpc_reply(id=1, result="0x1")]
             with (
                 self.subTest(error=error),
-                patch("urllib.request.urlopen", side_effect=replies) as send,
+                patch("rpc_evidence.open_request", side_effect=replies) as send,
                 patch("time.sleep") as sleep,
             ):
-                self.assertEqual(Rpc("https://rpc.example").call("eth_chainId", []), "0x1")
+                self.assertEqual(self.rpc().call("eth_chainId", []), "0x1")
                 sleep.assert_called_once_with(1)
                 self.assertEqual(send.call_args_list[0], send.call_args_list[1])
 
@@ -77,11 +91,11 @@ class RpcTest(unittest.TestCase):
                        for _ in range(attempts)]
             with (
                 self.subTest(code=code),
-                patch("urllib.request.urlopen", side_effect=replies) as send,
+                patch("rpc_evidence.open_request", side_effect=replies) as send,
                 patch("time.sleep") as sleep,
             ):
                 with self.assertRaisesRegex(RuntimeError, str(code)):
-                    Rpc("https://rpc.example").call("eth_chainId", [])
+                    self.rpc().call("eth_chainId", [])
                 self.assertEqual(send.call_count, attempts)
                 self.assertEqual(sleep.call_count, attempts - 1)
 
@@ -90,18 +104,22 @@ class RpcTest(unittest.TestCase):
         header = {"number": "0x2a", "hash": block_hash, "baseFeePerGas": "0x7"}
         factories = batch_reply([1], [2])
         pairs = batch_reply([int(USDC, 16)], [10, 20, 0], [int(WETH, 16)], [30, 40, 0])
-        rpc = Rpc("https://rpc.example")
-        rpc.call = Mock(side_effect=[header, factories, pairs])
-        with tempfile.TemporaryDirectory() as directory:
-            data_dir = Path(directory)
-            result = read_snapshot(rpc, 42, data_dir)
-            self.assertEqual(read_snapshot(rpc, 42, data_dir), result)
+        # A maintainer may overlay the evidence on older decoded snapshots.
+        (self.data_dir / "block-42.json").write_text('{"pools": []}')
+        with self.assertRaisesRegex(RuntimeError, "offline evidence"):
+            read_snapshot(self.rpc(offline=True), 42)
+        replies = [rpc_reply(id=n, result=value) for n, value in enumerate((header, factories, pairs), 1)]
+        with patch("rpc_evidence.open_request", side_effect=replies) as send:
+            result = read_snapshot(self.rpc(), 42)
+        with patch("rpc_evidence.open_request", side_effect=AssertionError("unexpected request")):
+            self.assertEqual(read_snapshot(self.rpc(offline=True), 42), result)
         self.assertEqual(result, (42, block_hash, 7, [
             ("Uniswap V2", f"0x{1:040x}", 10, 20),
             ("SushiSwap", f"0x{2:040x}", 40, 30),
         ]))
-        header_call, *batches = rpc.call.call_args_list
-        self.assertEqual(header_call, call("eth_getBlockByNumber", ["0x2a", False]))
+        header_call, *batches = [json.loads(sent.args[0].data) for sent in send.call_args_list]
+        self.assertEqual(header_call["method"], "eth_getBlockByNumber")
+        self.assertEqual(header_call["params"], ["0x2a", False])
         self.assertEqual(len(batches), 2)
 
         # Fixed ABI offsets for these requests. Each tuple holds the target,
@@ -117,8 +135,8 @@ class RpcTest(unittest.TestCase):
                 pair_data += abi_words(pair, 0, 96, 4) + selector.ljust(64, "0")
 
         for request, expected_data in zip(batches, (factory_data, pair_data)):
-            method, (contract_call, block) = request.args
-            self.assertEqual(method, "eth_call")
+            contract_call, block = request["params"]
+            self.assertEqual(request["method"], "eth_call")
             self.assertEqual(block, {"blockHash": block_hash, "requireCanonical": True})
             self.assertEqual(contract_call["to"], MULTICALL3)
             self.assertEqual(contract_call["data"], expected_data)
@@ -126,20 +144,21 @@ class RpcTest(unittest.TestCase):
     def test_cached_and_replacement_blocks_keep_their_own_hash_and_fee(self):
         first = {"number": "0x2a", "hash": "0x" + "ab" * 32, "baseFeePerGas": "0x7"}
         second = {"number": "0x2a", "hash": "0x" + "cd" * 32, "baseFeePerGas": "0x8"}
-        rpc = Mock()
-        rpc.call.side_effect = [first, second, second]
-        with tempfile.TemporaryDirectory() as directory:
-            cached = Path(directory) / "cached"
-            fresh = Path(directory) / "fresh"
-            with patch("gap.read_pools", return_value=[]) as collect:
-                original = read_snapshot(rpc, None, cached)
-                replay = read_snapshot(rpc, 42, cached)
-                replacement = read_snapshot(rpc, 42, fresh)
-                refreshed = read_snapshot(rpc, None, cached)
+        # Both latest polls discover height 42, first before and then after a reorg.
+        replies = [rpc_reply(id=n, result=value) for n, value in enumerate(("0x2a", first, "0x2a", second), 1)]
+        rpc = self.rpc()
+        with (
+            patch("rpc_evidence.open_request", side_effect=replies) as send,
+            patch("gap.read_pools", return_value=[]) as collect,
+        ):
+            original = read_snapshot(rpc)
+            replay = read_snapshot(self.rpc(offline=True), 42)
+            replacement = read_snapshot(rpc)
+            refreshed = read_snapshot(self.rpc(offline=True), 42)
         self.assertEqual(original, (42, first["hash"], 7, []))
         self.assertEqual(replay, original)
         self.assertEqual(replacement, (42, second["hash"], 8, []))
         self.assertEqual(refreshed, replacement)
-        self.assertEqual(collect.call_args_list, [
-            call(rpc, first["hash"]), call(rpc, second["hash"]), call(rpc, second["hash"])
-        ])
+        self.assertEqual(send.call_count, 4)
+        self.assertEqual([c.args[1] for c in collect.call_args_list],
+                         [first["hash"], first["hash"], second["hash"], second["hash"]])

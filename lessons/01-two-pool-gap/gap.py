@@ -11,16 +11,12 @@ Protocol facts are cited by id from docs/protocol-facts.md.
 """
 
 import argparse
-import json
 import math
 import os
-import tempfile
-import time
-import urllib.error
-import urllib.request
 from decimal import Decimal
-from email.utils import parsedate_to_datetime
 from pathlib import Path
+
+from rpc_evidence import Rpc as EvidenceRpc
 
 DEFAULT_RPC_URL = "https://ethereum-rpc.publicnode.com"
 DATA = Path(__file__).resolve().parent / "data"
@@ -52,64 +48,7 @@ FEE_NUM = 997
 FEE_DEN = 1000
 
 
-def retry_delay(header, attempt):
-    delay = 2**attempt
-    if header:
-        try:
-            seconds = int(header)
-        except ValueError:
-            try:
-                seconds = parsedate_to_datetime(header).timestamp() - time.time()
-            except (TypeError, ValueError, OverflowError):
-                return delay
-        return max(delay, seconds)
-    return delay
-
-
-def rate_limited(error):
-    if not isinstance(error, dict):
-        return False
-    message = str(error.get("message", "")).lower()
-    return error.get("code") == 429 or any(
-        hint in message for hint in ("rate limit", "too many requests", "http 429")
-    )
-
-
-class Rpc:
-    def __init__(self, url):
-        self.url = url
-        self.next_id = 1
-
-    def call(self, method, params):
-        request_id = self.next_id
-        self.next_id += 1
-        body = json.dumps(
-            {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
-        ).encode()
-        request = urllib.request.Request(
-            self.url,
-            data=body,
-            headers={"Content-Type": "application/json", "User-Agent": "onchain-arb-lesson"},
-        )
-        for attempt in range(5):
-            retry_after = None
-            try:
-                with urllib.request.urlopen(request, timeout=20) as response:
-                    reply = json.load(response)
-            except urllib.error.HTTPError as error:
-                if error.code != 429 or attempt == 4:
-                    raise
-                retry_after = error.headers.get("Retry-After") if error.headers else None
-            else:
-                reply_id = reply.get("id") if isinstance(reply, dict) else None
-                if type(reply_id) is not int or reply_id != request_id:
-                    raise RuntimeError(f"{method}: expected response ID {request_id}, got {reply_id!r}")
-                if "error" not in reply:
-                    return reply["result"]
-                if attempt == 4 or not rate_limited(reply["error"]):
-                    raise RuntimeError(f"{method} failed: {reply['error']}")
-            time.sleep(retry_delay(retry_after, attempt))
-
+class Rpc(EvidenceRpc):
     def eth_calls(self, calls, block_hash):
         """Require every call to succeed at this canonical block hash (PF-200)."""
         params = [
@@ -117,6 +56,10 @@ class Rpc:
             {"blockHash": block_hash, "requireCanonical": True},
         ]
         return decode_aggregate3(self.call("eth_call", params), len(calls))
+
+
+def make_rpc(offline=False):
+    return Rpc(os.environ.get("RPC_URL", DEFAULT_RPC_URL), DATA / "rpc", offline=offline)
 
 
 def word(value):
@@ -191,32 +134,21 @@ def read_pools(rpc, block_hash):
     return pools
 
 
-def read_snapshot(rpc, block=None, data_dir=DATA):
+def read_snapshot(rpc, block=None):
     """Return the block number, hash, base fee in wei per gas and both oriented pools."""
-    header = None
-    if block is None:
-        header = rpc.call("eth_getBlockByNumber", ["latest", False])
-        block = int(header["number"], 16)
-    path = data_dir / f"block-{block}.json"
-    if path.exists():
-        cached = json.loads(path.read_text())
-        if header is None or cached["hash"] == header["hash"]:
-            pools = [tuple(pool) for pool in cached["pools"]]
-            return block, cached["hash"], cached["base_fee_per_gas"], pools
-
-    if header is None:
-        header = rpc.call("eth_getBlockByNumber", [hex(block), False])
+    latest = block is None
+    if latest:
+        block = int(rpc.call("eth_blockNumber", []), 16)
+    # Reading today's head twice can encounter a replacement at the same height.
+    header = rpc.call("eth_getBlockByNumber", [hex(block), False], refresh=latest)
     if not header or int(header["number"], 16) != block:
         raise ValueError(f"Missing header for block {block}")
     base_fee = int(header["baseFeePerGas"], 16)
-    pools = read_pools(rpc, header["hash"])
-    snapshot = {"block": block, "hash": header["hash"], "base_fee_per_gas": base_fee, "pools": pools}
-    data_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=data_dir) as temp:
-        staged = Path(temp) / path.name
-        staged.write_text(json.dumps(snapshot, indent=2) + "\n")
-        staged.replace(path)
-    return block, header["hash"], base_fee, pools
+    block_hash = header["hash"]
+    if not isinstance(block_hash, str) or len(block_hash) != 66 or not block_hash.startswith("0x"):
+        raise ValueError(f"Invalid hash for block {block}")
+    bytes.fromhex(block_hash[2:])
+    return block, block_hash, base_fee, read_pools(rpc, block_hash)
 
 
 def amount_out(amount_in, reserve_in, reserve_out):
@@ -268,9 +200,23 @@ def fmt(amount, decimals, places):
     return f"{value:,.{places}f}"
 
 
+def price_gap(pools):
+    first, second = pools
+    if first[2] * second[3] <= second[2] * first[3]:
+        buy, sell = first, second
+    else:
+        buy, sell = second, first
+    cheaper = buy[2] * sell[3]
+    dearer = sell[2] * buy[3]
+    gap_bps = (dearer - cheaper) * 10_000 / cheaper
+    fee_bps = (FEE_DEN**2 - FEE_NUM**2) * 10_000 / FEE_NUM**2
+    return buy, sell, gap_bps, fee_bps
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--block", type=int, help="block number (default: latest)")
+    parser.add_argument("--offline", action="store_true", help="use only the saved RPC requests and replies")
     parser.add_argument(
         "--gas-units",
         type=int,
@@ -281,7 +227,7 @@ def main():
     if args.gas_units < 0:
         parser.error("--gas-units must be nonnegative")
 
-    rpc = Rpc(os.environ.get("RPC_URL", DEFAULT_RPC_URL))
+    rpc = make_rpc(offline=args.offline)
     block, block_hash, base_fee, pools = read_snapshot(rpc, args.block)
 
     print(f"block {block} ({block_hash})")
@@ -295,16 +241,7 @@ def main():
         )
     print()
 
-    # Buy WETH where it is cheaper (fewer USDC per WETH), sell where it is dearer.
-    first, second = pools
-    if first[2] * second[3] <= second[2] * first[3]:
-        buy, sell = first, second
-    else:
-        buy, sell = second, first
-    cheaper = buy[2] * sell[3]
-    dearer = sell[2] * buy[3]
-    gap_bps = (dearer - cheaper) * 10_000 / cheaper
-    fee_bps = (FEE_DEN**2 - FEE_NUM**2) * 10_000 / FEE_NUM**2
+    buy, sell, gap_bps, fee_bps = price_gap(pools)
 
     print(f"cheaper in {buy[0]}, dearer in {sell[0]}")
     print(f"gap between the two prices   {gap_bps:8.2f} bps")

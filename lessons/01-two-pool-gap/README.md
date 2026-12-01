@@ -7,18 +7,20 @@ it in the other would return more USDC than it cost.
 ## Run it
 
 ```bash
-python3 lessons/01-two-pool-gap/gap.py
-python3 lessons/01-two-pool-gap/gap.py --block 26527856
+L=lessons/01-two-pool-gap
+python3 "$L/gap.py"
+export RPC_URL=https://rpc.mevblocker.io/archive
+python3 "$L/gap.py" --block 26527491
+python3 "$L/gap.py" --block 26527856
 ```
 
-The first command selects the latest block. The second replays the hash,
-base fee and reserves in `data/block-26527856.json` offline if that file
-exists. Otherwise it reads and caches the state at that height, which the
-node must still serve.
+With no block argument, the script asks for the latest height. The two
+numbered runs use the archive endpoint that served the published blocks
+on the rerun. A pinned read reuses a complete request and reply from the
+same endpoint in `data/rpc/`. Rerunning the command resumes a partial read.
 A chain reorganization can replace a block at the same height (PF-200).
-Compare the full hash on the first output line with the one under
-**Observed** to confirm the same state. Set `RPC_URL` to use another free
-public endpoint.
+For block 26527856, compare the hash on the first output line with the
+published hash below.
 
 ## What it does
 
@@ -77,17 +79,42 @@ quotes the swaps without executing them. It does not measure gas used, a
 priority fee or the price a transaction would have received. Lesson 3 tests
 both swaps in one transaction on a local fork.
 
-The saved reserves reproduce the quoted gaps and swap amounts at blocks
-26527491 and 26527856. The published record contains no HTTP headers or
-JSON-RPC reply IDs. We cannot tell whether a retry started before the
-endpoint's requested time or whether a reply belonged to another request.
-A JSON-RPC rate-limit error would have stopped the original run before it
-printed a quote.
+On 2026-12-01 UTC we read blocks 26527491 and 26527856 again from an
+empty cache. PublicNode supplied the header for 26527856, then returned
+HTTP 403 for the factory lookup. MEV Blocker archive supplied a header
+and both Multicall3 replies at each height. The two providers agreed on
+the header for 26527856. All pool state in the rerun came from MEV Blocker.
+
+We saved the exact bodies of all eight replies, including the 403. Each
+request record gives the host, method, parameters, ID and each attempt's
+UTC start time, HTTP status, Retry-After value and body digest. All seven
+successful replies matched their request IDs. No request needed a retry.
+The original run's request history is still unavailable.
+
+The later block's hash, reserve table, prices, quoted amounts and loss
+all matched. So did the earlier block's gap and return. Both gaps were
+below the two-fee threshold. Replaying the raw replies reproduced both
+reports and the published figure byte for byte.
 
 ## Offline checks
 
+With the rerun's `data/` installed, run from the repository root.
+`--offline` checks the saved requests and decodes the raw bodies again.
+
 ```bash
-python3 lessons/01-two-pool-gap/figures.py
+L=lessons/01-two-pool-gap
+export RPC_URL=https://rpc.mevblocker.io/archive
+python3 -B "$L/gap.py" --block 26527491 --offline
+python3 -B "$L/gap.py" --block 26527856 --offline
+python3 -B "$L/figures.py" --offline --output "$L/data/replayed/fee-band.svg"
+cmp "$L/data/replayed/fee-band.svg" "$L/figures/fee-band.svg"
+```
+
+`sh lessons/01-two-pool-gap/data/replay.sh` also compares both reports
+and the figure with the copies in `data/online/`. On a fresh checkout,
+the unit tests run with hand-made replies.
+
+```bash
 python3 -m unittest discover -s lessons/01-two-pool-gap
 ```
 
