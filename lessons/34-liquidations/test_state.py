@@ -9,6 +9,7 @@ USER = "0x" + "22" * 20
 LIQUIDATOR = "0x" + "33" * 20
 ORACLE = "0x" + "44" * 20
 ZERO = "0x" + "00" * 20
+BLOCK_HASH = "0x" + "cd" * 32
 
 
 def abi_word(number):
@@ -49,20 +50,37 @@ class EventTests(unittest.TestCase):
             with self.subTest(override=override), self.assertRaises(ValueError):
                 state.decode_event({**log, **override})
 
+    def test_liquidation_abi_hex(self):
+        for field in ("data", 1, 2, 3):
+            for prefix in ("zz", "  "):
+                log = make_log()
+                fields = log if field == "data" else log["topics"]
+                fields[field] = prefix + fields[field][2:]
+                with self.subTest(field=field, prefix=prefix), self.assertRaises(ValueError):
+                    state.decode_event(log)
+
 
 class MulticallTests(unittest.TestCase):
+    def test_aliased_offsets_and_unpadded_tail(self):
+        for count, words, tail in ((2, (32, 2, 64, 64, 1, 64, 32, 6), b""),
+                                   (1, (32, 1, 32, 1, 96, 0, 32, 6), b""),
+                                   (1, (32, 1, 32, 1, 64, 1), b"\x06")):
+            with self.subTest(words=words), self.assertRaises(ValueError):
+                state.decode_aggregate3("0x" + (b"".join(map(abi_word, words)) + tail).hex(), count)
+
     def test_request_and_response_at_pinned_block(self):
         calldata = bytes.fromhex("313ce567").ljust(32, b"\x00")
         request = b"".join(abi_word(n) for n in (32, 1, 32, int(DEBT, 16), 1, 96, 4))
         expected = "0x82ad56cb" + (request + calldata).hex()
         reply = b"".join(abi_word(n) for n in (32, 1, 32, 1, 64, 32, 6))
 
-        def rpc(method, params):
+        def rpc(method, params, *, decode):
             self.assertEqual(method, "eth_call")
-            self.assertEqual(params, [{"to": state.MULTICALL3, "data": expected}, "0x64"])
-            return "0x" + reply.hex()
+            self.assertEqual(params, [{"to": state.MULTICALL3, "data": expected},
+                                      {"blockHash": BLOCK_HASH, "requireCanonical": True}])
+            return decode("0x" + reply.hex())
 
-        self.assertEqual(state.multicall(rpc, 100, [(DEBT, state.DECIMALS)]), [abi_word(6)])
+        self.assertEqual(state.multicall(rpc, BLOCK_HASH, [(DEBT, state.DECIMALS)]), [abi_word(6)])
 
     def test_decode_failed_and_dynamic_returns_and_reject_truncation(self):
         # Array offsets are relative to its head after the length word.
@@ -78,6 +96,14 @@ class MulticallTests(unittest.TestCase):
 
 
 class QuoteTests(unittest.TestCase):
+    def test_zero_oracle(self):
+        def block_state(rpc, block, calls, *, decode):
+            return [decode(call, value) for call, value in zip(calls, [address_word(ZERO), abi_word(18), None])]
+
+        with (patch.object(state, "multicall", side_effect=block_state),
+              self.assertRaisesRegex(ValueError, "oracle")):
+            state.read_market(None, BLOCK_HASH, [])
+
     def test_historical_oracle_currency_token_decimals_and_fee_asset(self):
         debt_symbol = abi_word(32) + abi_word(4) + b"USDC".ljust(32, b"\0")
         calls_seen = []
@@ -93,13 +119,13 @@ class QuoteTests(unittest.TestCase):
             (ORACLE, state.GET_ASSET_PRICE + address_word(state.WETH).hex()): abi_word(2345 * 10**8),
         }
 
-        def block_state(rpc, block, calls):
-            self.assertEqual(block, 100)
+        def block_state(rpc, block, calls, *, decode):
+            self.assertEqual(block, BLOCK_HASH)
             calls_seen.append(list(calls))
-            return [replies[key] for key in calls]
+            return [decode(key, replies[key]) for key in calls]
 
         with patch.object(state, "multicall", side_effect=block_state):
-            market = state.read_market(None, 100, [DEBT, DEBT])
+            market = state.read_market(None, BLOCK_HASH, [DEBT, DEBT])
         self.assertEqual(len(calls_seen), 2)
         self.assertEqual((market["oracle"], market["base_currency"], market["base_unit"]),
                          (ORACLE, ZERO, 10**8))

@@ -2,7 +2,9 @@
 
 import gzip
 import hashlib
+import http.client
 import json
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 import tempfile
 import time
@@ -14,12 +16,36 @@ DATA = Path(__file__).resolve().parent / "data"
 PUBLIC_NODE = "https://rpc.mevblocker.io/archive"
 METHODS = {
     "eth_chainId", "eth_getBlockByNumber", "eth_getLogs", "eth_call",
-    "eth_getTransactionReceipt", "trace_transaction", "trace_replayTransaction",
+    "eth_getBlockReceipts", "eth_getTransactionReceipt", "trace_transaction", "trace_replayTransaction",
 }
 
 
 class ReadError(RuntimeError):
     pass
+
+
+def retry_delay(header, fallback):
+    if not header:
+        return fallback
+    try:
+        seconds = int(header)
+    except ValueError:
+        try:
+            seconds = parsedate_to_datetime(header).timestamp() - time.time()
+        except (TypeError, ValueError, OverflowError):
+            return fallback
+    return max(fallback, seconds)
+
+
+def save_cache(path, result):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        name = Path(tmp.name)
+    try:
+        with gzip.open(name, "wt") as stream:
+            json.dump(result, stream, separators=(",", ":"))
+        name.replace(path)
+    finally:
+        name.unlink(missing_ok=True)
 
 
 class Rpc:
@@ -30,24 +56,29 @@ class Rpc:
         self.directory = directory / "rpc" / quote(url, safe="")
         self.directory.mkdir(parents=True, exist_ok=True)
         self.requests = 0
+        self.next_id = 1
 
-    def __call__(self, method, params):
+    def __call__(self, method, params, *, fresh=False, decode=lambda result: result):
         if method not in METHODS:
             raise ValueError(f"Unsupported read method {method}")
         key = json.dumps([method, params], sort_keys=True, separators=(",", ":"))
         digest = hashlib.sha256(key.encode()).hexdigest()
         path = self.directory / f"{method}-{digest}.json.gz"
-        # The cached finalized head is a witness for an offline replay.
-        fresh = method == "eth_getBlockByNumber" and params[0] == "finalized"
         if path.exists() and (self.offline or not fresh):
-            with gzip.open(path, "rt") as stream:
-                return json.load(stream)
+            try:
+                with gzip.open(path, "rt") as stream:
+                    return decode(json.load(stream))
+            except (OSError, EOFError, ValueError, TypeError, KeyError, AttributeError):
+                if self.offline:
+                    raise
         if self.offline:
             raise ReadError(f"No cached {method} response for {digest[:12]}")
+        request_id = self.next_id
+        self.next_id += 1
         request = urllib.request.Request(
             self.url,
             headers={"Content-Type": "application/json", "User-Agent": "onchain-arb-lesson-34"},
-            data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode(),
+            data=json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}).encode(),
         )
         for attempt in range(4):
             time.sleep(0.15)
@@ -56,28 +87,29 @@ class Rpc:
             try:
                 with urllib.request.urlopen(request, timeout=35) as response:
                     reply = json.load(response)
-                if "error" in reply:
-                    message = str(reply["error"])
-                    if not any(word in message.lower() for word in ("rate limit", "too many requests", "429")):
-                        raise ReadError(f"{method}: {message}")
-                elif reply.get("result") is None:
-                    raise ReadError(f"{method}: missing result")
-                else:
-                    result = reply["result"]
-                    with tempfile.NamedTemporaryFile(dir=self.directory, delete=False) as tmp:
-                        with gzip.open(tmp, "wt") as stream:
-                            json.dump(result, stream, separators=(",", ":"))
-                    Path(tmp.name).replace(path)
-                    return result
             except urllib.error.HTTPError as exc:
                 message = f"HTTP {exc.code}"
-                if exc.code not in (429, 502, 503, 504):
+                if exc.code not in (408, 429, 500, 502, 503, 504):
                     raise ReadError(f"{method}: {message}") from exc
-                retry = exc.headers.get("Retry-After", "")
-                if retry.isdigit():
-                    delay = max(delay, int(retry))
-            except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+                delay = retry_delay(exc.headers.get("Retry-After") if exc.headers else None, delay)
+            except (OSError, EOFError, http.client.IncompleteRead, json.JSONDecodeError, UnicodeDecodeError) as exc:
                 message = str(exc)
+            else:
+                if not isinstance(reply, dict) or type(reply.get("id")) is not int or reply["id"] != request_id:
+                    raise ValueError(f"{method}: expected JSON-RPC id {request_id}")
+                if "error" not in reply:
+                    raw = reply.get("result")
+                    if raw is None:
+                        raise ReadError(f"{method}: missing result")
+                    result = decode(raw)
+                    save_cache(path, raw)
+                    return result
+                error = reply["error"]
+                message = str(error)
+                code = error.get("code") if isinstance(error, dict) else None
+                if code not in (429, -32005) and not any(
+                        word in message.lower() for word in ("rate limit", "too many requests", "429")):
+                    raise ReadError(f"{method}: {message}")
             if attempt < 3:
                 time.sleep(delay)
         raise ReadError(f"{method}: {message} (after four attempts)")

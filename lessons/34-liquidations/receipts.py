@@ -3,7 +3,7 @@
 import re
 from collections import Counter
 
-from state import POOL
+from state import POOL, transaction_hashes
 
 BALANCER_VAULT = "0xba12222222228d8ba445958a75a0704d566bf2c8"
 MORPHO = "0xbbbbbbbbbb9cc5e90e3b3af64bdaf62c37eeffcb"
@@ -42,10 +42,46 @@ def quantity(value):
     return value if isinstance(value, int) else int(value, 16)
 
 
+def receipt_logs(receipt, first_index=None):
+    logs = receipt.get("logs")
+    if not isinstance(logs, list) or bool(quantity(receipt["logsBloom"])) != bool(logs):
+        raise ValueError("Receipt bloom disagrees with logs")
+    for log in logs:
+        if log.get("removed"):
+            raise ValueError("Receipt contains a removed log")
+        index = quantity(log["logIndex"])
+        if index < 0 or (first_index is not None and index != first_index):
+            raise ValueError("Nonconsecutive receipt log index")
+        if (any(log[key].lower() != receipt[key].lower() for key in ("blockHash", "transactionHash"))
+                or any(quantity(log[key]) != quantity(receipt[key]) for key in ("blockNumber", "transactionIndex"))):
+            raise ValueError("Log block or transaction index/hash disagrees with its receipt")
+        first_index = index + 1
+    return logs
+
+
+def compare_receipts(receipt, reference):
+    """Compare the ordered logs and the fields used for attribution on every replay."""
+    def payloads(row):
+        return [(quantity(log["logIndex"]), log["address"].lower(),
+                 tuple(topic.lower() for topic in log["topics"]), log["data"].lower())
+                for log in receipt_logs(row)]
+
+    if payloads(receipt) != payloads(reference):
+        raise ValueError("Receipt logs disagree between endpoints")
+    for key in ("from", "to"):
+        if (receipt[key] or "").lower() != (reference[key] or "").lower():
+            raise ValueError(f"Receipt {key} disagrees between endpoints")
+    for key in ("status", "gasUsed", "cumulativeGasUsed", "effectiveGasPrice", "type", "blobGasUsed", "blobGasPrice"):
+        if quantity(receipt.get(key) or 0) != quantity(reference.get(key) or 0):
+            raise ValueError(f"Receipt gas or status disagrees between endpoints ({key})")
+
+
 def receipt_evidence(logs):
     """Return distinct labels for matching flash-loan and swap logs in this receipt."""
     flash, swaps = set(), set()
     for log in logs:
+        if log.get("removed"):
+            raise ValueError("Receipt contains a removed log")
         topics = log["topics"]
         if not topics:
             continue
@@ -59,10 +95,17 @@ def receipt_evidence(logs):
                 or len(data) != 2 + 64 * word_count or not re.fullmatch(r"0x[0-9a-fA-F]+", data)
                 or not all(re.fullmatch(r"0x[0-9a-fA-F]{64}", t) for t in topics[1:])):
             continue
+        words = [int(data[offset:offset + 64], 16) for offset in range(2, len(data), 64)]
         if topic in SWAP_EVENTS:
+            if any(int(item, 16) >= 1 << 160 for item in topics[-2:]):
+                continue
+            if topic in (V3_SWAP, PANCAKE_V3_SWAP):
+                tick = words[4] - (1 << 256) if words[4] >= 1 << 255 else words[4]
+                if (words[2] >= 1 << 160 or words[3] >= 1 << 128 or not -(1 << 23) <= tick < 1 << 23
+                        or any(fee >= 1 << 128 for fee in words[5:])):
+                    continue
             swaps.add(label)
             continue
-        words = [int(data[i:i + 64], 16) for i in range(2, len(data), 64)]
         if topic == AAVE_FLASH:
             # Mode zero repays the loan in this transaction. Other modes open debt.
             borrowed = words[1] if words[2] == 0 else 0
@@ -146,14 +189,13 @@ def v3_callback_liquidation(frames):
     return any(path[:i] in callbacks for path in liquidations for i in range(1, len(path)))
 
 
-def receipt_position(receipt, block):
+def receipt_position(receipt, block, hashes=None):
     index = quantity(receipt["transactionIndex"])
-    transactions = block["transactions"]
-    if not 0 <= index < len(transactions):
+    if hashes is None:
+        hashes = transaction_hashes(block)
+    if not 0 <= index < len(hashes):
         raise ValueError("Receipt index is outside the block")
-    tx = transactions[index]
-    tx_hash = tx["hash"] if isinstance(tx, dict) else tx
-    if (tx_hash.lower() != receipt["transactionHash"].lower()
+    if (hashes[index] != receipt["transactionHash"].lower()
             or receipt["blockHash"].lower() != block["hash"].lower()
             or quantity(receipt["blockNumber"]) != quantity(block["number"])):
         raise ValueError("Receipt disagrees with block or transaction position")
@@ -161,7 +203,10 @@ def receipt_position(receipt, block):
 
 
 def gas_paid(receipt):
-    execution = quantity(receipt["gasUsed"]) * quantity(receipt["effectiveGasPrice"])
+    gas = quantity(receipt["gasUsed"])
+    if gas <= 0:
+        raise ValueError("Expected positive receipt gas usage")
+    execution = gas * quantity(receipt["effectiveGasPrice"])
     if (quantity(receipt.get("type", 0)) == 3 or receipt.get("blobGasUsed") is not None
             or receipt.get("blobGasPrice") is not None):
         return execution + quantity(receipt["blobGasUsed"]) * quantity(receipt["blobGasPrice"])
@@ -195,7 +240,7 @@ def receipt_summary(receipt, block, trace=None):
     if frames is not None:
         direct = sum(wei for src, dst, wei in transfer_values(frames) if dst == recipient and src != recipient)
         callback = v3_callback_liquidation(frames)
-    flash, swaps = receipt_evidence(receipt["logs"])
+    flash, swaps = receipt_evidence(receipt_logs(receipt))
     return {
         "tx_index": index, "block_tx_count": len(block["transactions"]),
         **gas_fees(receipt, block), "direct_wei": direct,

@@ -33,7 +33,13 @@ class ReceiptTest(unittest.TestCase):
             "transactionHash": SECOND, "blockHash": BLOCK, "blockNumber": "0xa",
             "transactionIndex": "0x1", "from": SENDER, "to": ROUTER,
             "status": "0x1", "gasUsed": "0x5208", "effectiveGasPrice": "0xe", "logs": [],
+            "logsBloom": "0x" + "00" * 256,
         }
+
+    def set_logs(self, logs):
+        identity = {key: self.receipt[key] for key in ("blockNumber", "blockHash", "transactionHash", "transactionIndex")}
+        self.receipt["logs"] = [{**row, **identity, "logIndex": hex(index)} for index, row in enumerate(logs)]
+        self.receipt["logsBloom"] = "0x" + "01" * 256
 
     def test_position_cost_and_missing_trace(self):
         row = r.receipt_summary(self.receipt, self.block)
@@ -58,8 +64,34 @@ class ReceiptTest(unittest.TestCase):
         self.assertEqual(row["tip_wei"], 21_000 * 3)
         self.assertEqual(row["gas_fee_wei"], row["burn_wei"] + row["tip_wei"])
 
+    def test_removed_swap(self):
+        self.set_logs([{**event(r.V2_SWAP, ROUTER, 2, [4, 0, 0, 3]), "removed": True}])
+        with self.assertRaisesRegex(ValueError, "removed"):
+            r.receipt_summary(self.receipt, self.block)
+
+    def test_nonpositive_receipt_gas(self):
+        with self.assertRaisesRegex(ValueError, "gas"):
+            r.receipt_summary({**self.receipt, "gasUsed": "0x0"}, self.block)
+
+    def test_swap_abi_widths(self):
+        amounts = [4, 2**256 - 3, 1, 2, 0, 1, 0]
+        for topic in (r.V3_SWAP, r.PANCAKE_V3_SWAP):
+            for index, invalid in ((2, 2**160), (3, 2**128), (4, 2**23), (4, 2**24 - 1),
+                                   (5, 2**128), (6, 2**128)):
+                words = amounts.copy() if topic == r.PANCAKE_V3_SWAP else amounts[:5]
+                if index < len(words):
+                    words[index] = invalid
+                    with self.subTest(topic=topic, index=index, value=invalid):
+                        self.assertEqual(r.receipt_evidence([event(topic, ROUTER, 2, words)]), ([], []))
+            row = event(topic, ROUTER, 2, amounts if topic == r.PANCAKE_V3_SWAP else amounts[:5])
+            row["topics"][1] = "0x01" + row["topics"][1][4:]
+            with self.subTest(topic=topic, field="address"):
+                self.assertEqual(r.receipt_evidence([row]), ([], []))
+        row = event(r.V3_SWAP, ROUTER, 2, [4, 2**256 - 3, 1, 2, 2**256 - 1])
+        self.assertEqual(r.receipt_evidence([row]), ([], ["V3-style Swap"]))
+
     def test_funding_and_swap_signatures_are_independent(self):
-        self.receipt["logs"] = [
+        self.set_logs([
             event(r.MORPHO_FLASH, r.MORPHO, 2, [2**200]),
             event(r.BALANCER_FLASH, r.BALANCER_VAULT, 2, [1, 1]),
             event(r.AAVE_FLASH, r.POOL, 3, [1, 7, 0, 2]),
@@ -67,7 +99,7 @@ class ReceiptTest(unittest.TestCase):
             event(r.V2_SWAP, ROUTER, 2, [4, 0, 0, 3]),
             event(r.V3_SWAP, ROUTER, 2, [4, 2**256 - 3, 1, 2, 0]),
             event(r.BALANCER_SWAP, r.BALANCER_VAULT, 3, [5, 4]),
-        ]
+        ])
         row = r.receipt_summary(self.receipt, self.block)
         self.assertEqual(row["flash_evidence"], ["Aave V3 Core", "Balancer V2", "Morpho Blue", "V3-style Flash"])
         self.assertEqual(row["swap_evidence"], ["Balancer V2", "V2-style Swap", "V3-style Swap"])

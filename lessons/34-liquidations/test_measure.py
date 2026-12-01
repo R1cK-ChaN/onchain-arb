@@ -2,10 +2,11 @@ import unittest
 
 from flows import TRANSFER
 from measure import check_receipt_events, measure_transaction, summarize
-from receipts import LIQUIDATION_CALL, V3_SWAP_CALL, V3_SWAP_CALLBACK
+from receipts import LIQUIDATION_CALL, MORPHO, MORPHO_FLASH, V3_SWAP_CALL, V3_SWAP_CALLBACK
 from rpc import ReadError
 from state import POOL, WETH, decode_event
 from test_flows import log as flow_log
+from test_receipts import event as evidence_log
 from test_state import DEBT, LIQUIDATOR, USER, make_log
 
 
@@ -20,10 +21,12 @@ class MeasurementTest(unittest.TestCase):
             "blockHash": block_hash, "blockNumber": log["blockNumber"], "from": USER, "to": DEBT,
             "transactionIndex": log["transactionIndex"], "transactionHash": log["transactionHash"],
             "status": "0x1", "gasUsed": "0x4", "effectiveGasPrice": "0x7", "logs": self.logs,
+            "cumulativeGasUsed": "0x68", "logsBloom": "0x" + "01" * 256,
         }
         self.block = {
             "number": log["blockNumber"], "hash": block_hash, "miner": WETH,
-            "transactions": [None] * 25 + [log["transactionHash"], "0x" + "cd" * 32],
+            "transactions": [f"0x{index:064x}" for index in range(25)]
+                            + [log["transactionHash"], "0x" + "cd" * 32],
             "baseFeePerGas": "0x5",
         }
         self.market = {"assets": {
@@ -41,6 +44,8 @@ class MeasurementTest(unittest.TestCase):
         def trace_rpc(method, params):
             if method == missing:
                 raise ReadError(f"{method} unavailable")
+            if method == "eth_getTransactionReceipt":
+                return self.receipt
             if method == "trace_transaction":
                 return [
                     call([], 2, USER, DEBT),
@@ -55,7 +60,7 @@ class MeasurementTest(unittest.TestCase):
             return {"stateDiff": {USER: {"nonce": {"*": {"from": "0x2", "to": "0x3"}}},
                                   WETH: {"balance": {"+": hex(8 + payment)}}}}
 
-        return measure_transaction(lambda m, p: self.receipt, trace_rpc, self.block, self.market,
+        return measure_transaction(lambda method, params, *, decode: decode(self.receipt), trace_rpc, self.block, self.market,
                                    self.events, self.history)
 
     def test_two_events_one_gas_bill_and_one_direct_payment(self):
@@ -68,6 +73,29 @@ class MeasurementTest(unittest.TestCase):
         self.assertEqual(summary["direct_usd8"], 3)
         self.assertEqual(summary["residual_usd8"], summary["bonus_usd8"] - 31)
         self.assertEqual(summary["balance_checks"], 1)
+
+    def test_non_liquidation_log_identity_order_removal_and_bloom(self):
+        extra = {**self.logs[0], **flow_log(DEBT, TRANSFER, [POOL, LIQUIDATOR], 11), "logIndex": "0x42"}
+        for change in ({"transactionHash": self.block["transactions"][26]}, {"transactionIndex": "0x1a"},
+                       {"blockNumber": hex(20_460_020)}, {"blockHash": self.block["transactions"][26]},
+                       {"logIndex": "0x41"}, {"logIndex": "0x43"},
+                       {**evidence_log(MORPHO_FLASH, MORPHO, 2, [1]), "removed": True}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.receipt["logs"] = [*self.logs, {**extra, **change}]
+                self.measure_payment(3)
+        self.receipt["logs"] = self.logs
+        self.receipt["logsBloom"] = "0x" + "00" * 256
+        with self.assertRaisesRegex(ValueError, "bloom"):
+            self.measure_payment(3)
+
+    def test_wrong_header_height_or_duplicate_hash(self):
+        self.block["number"] = self.receipt["blockNumber"] = hex(20_460_020)
+        with self.subTest(case="height"), self.assertRaisesRegex(ValueError, "Unexpected block"):
+            self.measure_payment(3)
+        self.block["number"] = self.receipt["blockNumber"] = hex(20_460_019)
+        self.block["transactions"][26] = self.block["transactions"][25]
+        with self.subTest(case="duplicate"), self.assertRaisesRegex(ValueError, "(?i)duplicate"):
+            self.measure_payment(3)
 
     def test_missing_call_trace_leaves_amounts_and_counts_unknown(self):
         # Payment and callback at block 20,460,019, index 25.
@@ -119,7 +147,8 @@ class MeasurementTest(unittest.TestCase):
         priced = self.measure_payment(3)
         self.assertEqual(priced["actor_net_usd8"], -28)
         asset = "0x" + "55" * 20
-        self.logs.append(flow_log(asset, TRANSFER, [LIQUIDATOR, POOL], 11))
+        self.logs.append({**self.logs[0], **flow_log(asset, TRANSFER, [LIQUIDATOR, POOL], 11),
+                          "logIndex": "0x42"})
         tx = self.measure_payment(3)
         self.assertEqual(tx["actor_flows_raw"][asset], -11)
         self.assertIsNone(tx["actor_flows_usd8"][asset])

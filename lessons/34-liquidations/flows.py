@@ -3,7 +3,7 @@
 import re
 from collections import Counter
 
-from receipts import gas_fees, gas_paid, native_transfers, quantity
+from receipts import gas_fees, gas_paid, native_transfers, quantity, receipt_logs
 from state import WETH
 
 
@@ -27,7 +27,7 @@ def actor_flows(receipt, trace, liquidators, block=None):
     actors = {a.lower() for a in liquidators} | {receipt["from"].lower()}
     actor_topics = {"0x" + address[2:].zfill(64) for address in actors}
     delta = Counter()
-    for log in receipt["logs"]:
+    for log in receipt_logs(receipt):
         topics = log["topics"]
         if not topics or not WORD.fullmatch(log["data"]):
             continue

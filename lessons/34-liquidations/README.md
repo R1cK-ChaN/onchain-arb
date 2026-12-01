@@ -15,19 +15,20 @@ Run this from the repository root using Python 3 and its standard library.
 python3 lessons/34-liquidations/measure.py
 ```
 
-The window is fixed. The script asks the free MEV Blocker archive and
-dRPC endpoint for the same logs. On each endpoint it checks the chain ID,
-the finalized head and both boundary hashes. Receipts and historical
-contract state come from MEV Blocker. Call traces and transaction balance
-changes come from dRPC. Responses are cached by endpoint in the lesson's
-ignored `data/rpc/` directory. The script backs off on rate limits. Older
-cache files have no endpoint label and require a fresh online read.
+The window is fixed. An online scan asks the free MEV Blocker archive
+and dRPC for their chain IDs, finalized heads and both boundary headers
+on every run, even with a warm cache. An offline scan checks the saved
+replies. MEV Blocker supplies the selected receipts and historical state.
+dRPC supplies receipts for each event block, call traces and transaction
+balance changes. The script backs off on rate limits and keeps responses
+by endpoint in the lesson's ignored `data/rpc/` directory.
 
 The command prints the measured costs and writes `data/report.json`.
 `log_sources` lists the endpoints that supplied the matching event list.
 If dRPC cannot supply the logs, the report records the reason in
-`log_check_error` and uses the MEV Blocker scan alone. If the event lists
-disagree, the run stops.
+`log_check_error` and uses the MEV Blocker scan alone. Event blocks still
+need the independent receipts. A disagreement or an incomplete receipt
+inventory stops the run.
 
 Under `transactions`, each record has its hash, position, gas fee in wei,
 receipt evidence, direct payment and net asset flows. Its `events` list contains
@@ -41,14 +42,19 @@ millionths of a dollar.
 1. Scan the Core Pool for every `LiquidationCall` in ranges of up to 50
    blocks. Compare the two scans by block and transaction hash, log and
    transaction index, emitter, topics and event data. Check that the
-   requested transaction, its successful receipt and its block slot have
-   the same hash. Match the receipt's liquidation logs to the scanned events.
+   header has the requested height and distinct transaction hashes. Read
+   all dRPC receipts in each event block and fetch missing slots by hash.
+   Check every log's block, transaction, index and removal flag, and check
+   its receipt's bloom against the presence of logs. Match all receipt
+   liquidations to the scan. Compare each selected MEV Blocker receipt's
+   ordered logs with dRPC before counting token transfers or swaps.
    Keep the Pool caller and the transaction sender separately
-   (PF-82, PF-104, PF-276).
+   (PF-82, PF-104, PF-179, PF-276).
 2. At the end of each event block, call the addresses provider's
    `getPriceOracle()`, then the returned oracle's `getAssetPrice(asset)`.
    Read the quote currency, unit and token decimals at the same block.
-   Batch contract reads with Multicall3 (PF-22, PF-278). Value each leg as
+   Pin market and borrower history reads to their header hashes and batch
+   them with Multicall3 (PF-22, PF-200, PF-278). Value each leg as
    raw amount times price divided by the token's unit, rounding down.
    Subtract debt value from collateral value. The event already accounts
    for the treasury's share of the bonus (PF-277).
@@ -59,7 +65,9 @@ millionths of a dollar.
    swap caller with the Uniswap V3 or PancakeSwap V3 selector. Count a
    transaction once if a successful callback encloses a Core liquidation
    (PF-266, PF-280, PF-281).
-4. Charge each transaction once, including those with several liquidations.
+4. Check receipt gas against the cumulative gas at each slot and the
+   block header's total (PF-436). Charge each transaction once, including
+   those with several liquidations.
    Separate the gas burned from the priority fee. Sum successful ETH
    transfers from other addresses to the fee recipient in
    `trace_transaction`. That sum is the direct payment. When
@@ -199,7 +207,8 @@ caller together spent $2,872.48 net in that transaction.
   The builder's final profit was not observed.
 - The 200 blocks were chosen for liquidation activity. They cannot
   establish the typical payment share. The scan finds successful Pool
-  events. It excludes reverted attempts,
+  events. A block missed by both scans receives no receipt inventory.
+  The scan excludes reverted attempts,
   losing transactions that were never included, and their costs. A place
   near the front of the block does not reveal the competing bids.
 
@@ -216,7 +225,22 @@ compare the chart inputs with the measured totals.
 python3 -B -m unittest discover -s lessons/34-liquidations
 ```
 
-After an online run has cached all the reads, replay the 200 blocks from
+For blocks 20460000–20460199, the original recording reproduces the
+published report. Both scans agree. The 1,154 stored receipt logs pass
+the identity, order and removal checks. All 971 returns in 227 Multicall3
+batches decode with the stricter offsets. The gas charges for all 46
+selected transactions agree with the senders' balance changes after
+accounting for traced ETH transfers.
+
+The original client refreshed the finalized head online but could reuse
+the chain ID and both boundary headers. It requested state by height.
+The saved results lack the original reply IDs, HTTP headers and a second
+endpoint's receipt inventory. One unlabelled receipt set covers block
+20460019. Transaction 25 ends with a WETH withdrawal, its 18th log and
+log 153 in that block. A replay with the new `--offline` checks stops at
+the first missing independent receipt.
+
+After an online run with the new checks, replay the 200 blocks from
 both endpoints' caches. The command rebuilds `data/report.json`. Its
 `summary` gives the totals used for the percentages. The transaction
 records give the event counts, positions and individual amounts. The cached

@@ -6,10 +6,11 @@ import json
 
 from balance_check import check_payment
 from flows import actor_flows
-from receipts import quantity, receipt_summary
+from receipts import compare_receipts, quantity, receipt_logs, receipt_position, receipt_summary
 from rpc import DATA, Rpc, ReadError
 from state import (
-    LIQUIDATION_TOPIC, POOL, WETH, decode_event, format_units, health_history, read_market, value,
+    LIQUIDATION_TOPIC, POOL, WETH, decode_event, format_units, health_history, read_header, read_market,
+    transaction_hashes, value,
 )
 
 FIRST = 20_460_000
@@ -24,45 +25,103 @@ USD = "0x" + "00" * 20
 
 
 def collect_events(rpc):
-    if int(rpc("eth_chainId", []), 16) != 1:
-        raise ValueError("Expected Ethereum mainnet")
-    finalized = rpc("eth_getBlockByNumber", ["finalized", False])
-    if int(finalized["number"], 16) < LAST:
-        raise ValueError("Window is above the finalized head")
+    def check_chain(chain_id):
+        if int(chain_id, 16) != 1:
+            raise ValueError("Expected Ethereum mainnet")
+
+    def check_finalized(header):
+        if int(header["number"], 16) < LAST:
+            raise ValueError("Window is above the finalized head")
+
+    rpc("eth_chainId", [], fresh=True, decode=check_chain)
+    rpc("eth_getBlockByNumber", ["finalized", False], fresh=True, decode=check_finalized)
     for number, expected in ANCHORS.items():
-        block = rpc("eth_getBlockByNumber", [hex(number), False])
-        if block["hash"] != expected or int(block["number"], 16) != number:
-            raise ValueError(f"Unexpected boundary block {number}")
+        read_header(rpc, number, expected, fresh=True)
+
+    def page(rows):
+        if not isinstance(rows, list):
+            raise ValueError("Expected a list of liquidation logs")
+        decoded = [event_row(log) for log in rows]
+        positions = set()
+        for event in decoded:
+            position = (event["block"], event["log_index"])
+            if position in positions or not start <= event["block"] <= end:
+                raise ValueError("Duplicate or out-of-range liquidation log")
+            positions.add(position)
+        return decoded
 
     events = []
-    seen = set()
     for start in range(FIRST, LAST + 1, 50):
         end = min(start + 49, LAST)
         query = {"address": POOL, "topics": [LIQUIDATION_TOPIC],
                  "fromBlock": hex(start), "toBlock": hex(end)}
-        for log in rpc("eth_getLogs", [query]):
-            event = decode_event(log)
-            event["block_hash"] = log["blockHash"].lower()
-            key = (event["block"], event["log_index"])
-            if key in seen or not start <= event["block"] <= end:
-                raise ValueError("Duplicate or out-of-range liquidation log")
-            seen.add(key)
-            events.append(event)
+        events.extend(rpc("eth_getLogs", [query], decode=page))
     return sorted(events, key=lambda e: (e["block"], e["log_index"]))
 
 
+def event_row(log):
+    return {**decode_event(log), "block_hash": log["blockHash"].lower()}
+
+
+def liquidations(logs):
+    return [event_row(log) for log in logs if log["address"].lower() == POOL and log["topics"]
+            and log["topics"][0].lower() == LIQUIDATION_TOPIC]
+
+
 def check_receipt_events(receipt, events):
-    """Check both the event payloads and the complete list within each receipt."""
-    found = []
-    for log in receipt["logs"]:
-        if (log["address"].lower() == POOL and log["topics"]
-                and log["topics"][0].lower() == LIQUIDATION_TOPIC):
-            found.append({**decode_event(log), "block_hash": log["blockHash"].lower()})
-    if found != events:
+    if liquidations(receipt_logs(receipt)) != events:
         raise ValueError("Receipt liquidation events disagree with the range scan")
-    index = quantity(receipt["transactionIndex"])
-    if any(event["tx_index"] != index for event in found):
-        raise ValueError("Liquidation event disagrees with receipt transaction index")
+
+
+def block_receipts(rpc, block, events):
+    """Cover every header slot, including transactions absent from both scans."""
+    hashes = transaction_hashes(block)
+    by_tx = defaultdict(list)
+    for event in events:
+        by_tx[event["tx_hash"]].append(event)
+    if not by_tx.keys() <= set(hashes):
+        raise ValueError("Range scan transaction is missing from the block header")
+
+    def complete(rows):
+        if not isinstance(rows, list):
+            raise ValueError("Expected a list of block receipts")
+        indexed = {}
+        for receipt in rows:
+            index = receipt_position(receipt, block, hashes)
+            if hashes[index] in indexed:
+                raise ValueError("Duplicate receipt in block")
+            indexed[hashes[index]] = receipt
+        gas = next_log = 0
+        for index, tx_hash in enumerate(hashes):
+            def check_slot(receipt):
+                if receipt_position(receipt, block, hashes) != index:
+                    raise ValueError("Wrong transaction in individual receipt")
+                used = quantity(receipt["gasUsed"])
+                if used <= 0 or quantity(receipt["cumulativeGasUsed"]) != gas + used:
+                    raise ValueError(f"Receipt cumulative gas disagrees at index {index}")
+                if liquidations(receipt_logs(receipt, next_log)) != by_tx.get(tx_hash, []):
+                    raise ValueError("Block receipts disagree with liquidation range scan")
+                return receipt
+
+            if tx_hash in indexed:
+                receipt = check_slot(indexed[tx_hash])
+            else:
+                try:
+                    receipt = rpc("eth_getTransactionReceipt", [tx_hash], decode=check_slot)
+                except ReadError as exc:
+                    raise RuntimeError(f"Incomplete receipt inventory at block {quantity(block['number'])}, "
+                                       f"index {index}: {exc}") from exc
+                indexed[tx_hash] = receipt
+            gas = quantity(receipt["cumulativeGasUsed"])
+            next_log += len(receipt["logs"])
+        if gas != quantity(block["gasUsed"]):
+            raise ValueError("Receipt gas total disagrees with block header")
+        return indexed
+
+    try:
+        return rpc("eth_getBlockReceipts", [block["number"]], decode=complete)
+    except ReadError:
+        return complete([])
 
 
 def mark_event(event, quotes, history):
@@ -78,15 +137,25 @@ def mark_event(event, quotes, history):
     return row
 
 
-def measure_transaction(rpc, trace_rpc, block, market, events, history):
+def measure_transaction(rpc, trace_rpc, block, market, events, history, reference=None):
     tx_hash = events[0]["tx_hash"]
-    receipt = rpc("eth_getTransactionReceipt", [tx_hash])
-    if receipt["transactionHash"].lower() != tx_hash:
-        raise ValueError("Receipt hash disagrees with the requested transaction hash")
-    check_receipt_events(receipt, events)
-    if block["hash"].lower() != events[0]["block_hash"]:
+    if block["hash"].lower() != events[0]["block_hash"] or quantity(block["number"]) != events[0]["block"]:
         raise ValueError(f"Unexpected block for {tx_hash}")
 
+    if reference is None:
+        reference = trace_rpc("eth_getTransactionReceipt", [tx_hash])
+
+    def checked(receipt):
+        hashes = transaction_hashes(block)
+        for row in (receipt, reference):
+            if row["transactionHash"].lower() != tx_hash:
+                raise ValueError("Receipt hash disagrees with the requested transaction hash")
+            receipt_position(row, block, hashes)
+        check_receipt_events(receipt, events)
+        compare_receipts(receipt, reference)
+        return receipt
+
+    receipt = rpc("eth_getTransactionReceipt", [tx_hash], decode=checked)
     missing = []
     try:
         trace = trace_rpc("trace_transaction", [tx_hash])
@@ -181,23 +250,27 @@ def measure(rpc, trace_rpc):
             if other_events != events:
                 raise ValueError("The endpoints disagree on the liquidation events")
             log_sources.append(trace_rpc.url)
+    if events and rpc.url == trace_rpc.url:
+        raise ValueError("An independent endpoint is required for receipt checks")
     history = health_history(rpc, events, LOOKBACK)
     by_block = defaultdict(list)
     for event in events:
         by_block[event["block"]].append(event)
     transactions, markets = [], {}
     for number, block_events in by_block.items():
-        block = rpc("eth_getBlockByNumber", [hex(number), False])
+        block = read_header(rpc, number, block_events[0]["block_hash"])
+        references = block_receipts(trace_rpc, block, block_events)
         assets = {e[k] for e in block_events for k in ("debt", "collateral")}
-        market = read_market(rpc, number, assets)
+        market = read_market(rpc, block["hash"], assets)
         if market["base_currency"] != USD or market["base_unit"] != 10**8:
             raise ValueError(f"Unexpected oracle base currency or unit at {number}")
         markets[str(number)] = {"hash": block["hash"], **market}
         by_tx = defaultdict(list)
         for event in block_events:
             by_tx[event["tx_hash"]].append(event)
-        for tx_events in by_tx.values():
-            transactions.append(measure_transaction(rpc, trace_rpc, block, market, tx_events, history))
+        for tx_hash, tx_events in by_tx.items():
+            transactions.append(measure_transaction(
+                rpc, trace_rpc, block, market, tx_events, history, references[tx_hash]))
     return {"chain_id": 1, "anchors": ANCHORS, "health_lookback": LOOKBACK,
             "log_sources": log_sources, "log_check_error": log_check_error,
             "summary": summarize(transactions), "markets": markets, "transactions": transactions}
