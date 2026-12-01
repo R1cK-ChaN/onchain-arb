@@ -111,6 +111,8 @@ def measure(ipc):
                 raise TimeoutError(f"local transaction was not mined: {tx_hash}")
             time.sleep(0.1)
             receipt = rpc("eth_getTransactionReceipt", tx_hash)
+        if receipt["transactionHash"].lower() != tx_hash.lower():
+            raise ValueError(f"local receipt hash does not match the requested transaction {tx_hash}")
         if int(receipt["status"], 16) != 1 or int(receipt["blockNumber"], 16) != height:
             raise ValueError(f"unexpected local receipt: {receipt['transactionHash']}")
         return receipt

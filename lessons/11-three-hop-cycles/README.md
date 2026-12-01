@@ -187,6 +187,12 @@ and corrected calculations select the 15th of 30 gross quotes and the 10th
 of 20 rate ranks after sorting. The candidate file available for this check
 holds 41 routes from the earlier block 26503367.
 
+For the control on the fork of block 26503367, the original script accepted
+a successful receipt at local block 26503374. The available files omit the
+hash returned by the send and the raw receipt, so we cannot check whether
+the receipt belonged to that transaction. The search at block 26527920
+used the reported 210,603 gas as its fixed three-pool allowance.
+
 The available files for block 26527920 contain no raw Multicall replies,
 JSON-RPC response IDs or HTTP headers. The fork confirmed the quotes for the 20
 selected routes. The saved results cannot show whether a reply had the wrong
@@ -205,8 +211,9 @@ python3 -m unittest discover -s "$L"
 ~/.foundry/bin/forge test --offline --root "$L" --match-test test_Offline
 ```
 
-The Python suite checks discovery failures, missing reserves, timestamp
-wraparound, per-hop rounding, the smooth profit identity and byte-for-byte
-reproduction of the SVG. It also runs the local Solidity fixtures for a
+The Python suite checks discovery failures, missing reserves, mismatched
+transaction hashes in local receipts, timestamp wraparound, per-hop rounding,
+the smooth profit identity and byte-for-byte reproduction of the SVG.
+It also runs the local Solidity fixtures for a
 reduced receipt, break-even, a second-hop revert, zero candidates and
 mismatched array lengths.
