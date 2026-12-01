@@ -1,7 +1,5 @@
-import tempfile
 import unittest
-from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock
 
 import pools
 
@@ -189,9 +187,8 @@ class StateReads(unittest.TestCase):
         with self.assertRaises(ValueError):
             pools.decode_aggregate3(encoded, 1)
 
-    def test_reads_by_canonical_hash_and_replays_positive_and_negative_checks(self):
+    def test_reads_by_canonical_hash_and_checks_positive_and_negative_results(self):
         block = {"number": 123, "hash": "0x" + word(777)}
-        other = {"number": 123, "hash": "0x" + word(888)}
         # One positive emitter at the Aerodrome factory, one unknown emitter.
         # Each getter tuple occupies 160 bytes, including its padded selector.
         getter_words = [32, 6, 192, 352, 512, 672, 832, 992]
@@ -227,14 +224,10 @@ class StateReads(unittest.TestCase):
             return ["0x" + word(32) + word(count) + "".join(offsets + items)]
 
         emitters = [PAIR_BC, address(999)]
-        with tempfile.TemporaryDirectory() as tmp, patch.object(pools.chain, "DATA", Path(tmp)):
-            with patch.object(pools.chain, "rpc_batch", side_effect=reply) as rpc:
-                observed = pools.get_pools(block, emitters)
-            self.assertEqual(observed, {PAIR_BC: POOLS[PAIR_BC]})
-            self.assertEqual(rpc.call_count, 2)
-            self.assertEqual(pools.get_pools(block, emitters, offline=True), observed)
-            with self.assertRaises(FileNotFoundError):
-                pools.get_pools(other, emitters, offline=True)
+        rpc = Mock(side_effect=reply)
+        observed = pools.get_pools(block, emitters, rpc)
+        self.assertEqual(observed, {PAIR_BC: POOLS[PAIR_BC]})
+        self.assertEqual(rpc.call_count, 2)
 
 
 if __name__ == "__main__":

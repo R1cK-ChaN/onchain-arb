@@ -1,16 +1,9 @@
 """Read complete Base receipts and cache the finalized range for offline replay."""
 
-import gzip
-import http.client
-import json
-import os
 import re
-import tempfile
-import time
-import urllib.error
-import urllib.request
-from email.utils import parsedate_to_datetime
 from pathlib import Path
+
+import evidence
 
 DATA = Path(__file__).resolve().parent / "data"
 RPC_URL = "https://mainnet.base.org"  # PF-63
@@ -18,75 +11,6 @@ CHAIN_ID = 8453
 BLOCK_BATCH = 4
 JOVIAN = 1_764_691_201  # Base mainnet activation, PF-64.
 DENIM = 1_793_901_600  # Base mainnet activation, PF-66.
-CACHE_VERSION = "receipts-v3"  # Check the bloom of every separate tail receipt.
-
-
-def rpc_batch(calls, url=RPC_URL):
-    """Issue one paced JSON-RPC batch. Match unordered replies by request ID."""
-    messages = [
-        {"id": i, "method": method, "params": params, "jsonrpc": "2.0"}
-        for i, (method, params) in enumerate(calls, 1)
-    ]
-    request = urllib.request.Request(
-        url, data=json.dumps(messages if len(messages) > 1 else messages[0]).encode(),
-        headers={"Content-Type": "application/json", "Accept-Encoding": "gzip",
-                 "User-Agent": "onchain-arb-lesson-30"},
-    )
-    for attempt in range(5):
-        time.sleep(0.3)
-        delay = 2 ** (attempt + 1)
-        try:
-            with urllib.request.urlopen(request, timeout=45) as stream:
-                body = stream.read()
-                if stream.headers.get("Content-Encoding", "").lower() == "gzip":
-                    body = gzip.decompress(body)
-            replies = json.loads(body)
-            if isinstance(replies, dict):
-                replies = [replies]
-            for reply in replies:
-                if "error" in reply:
-                    detail = str(reply["error"])
-                    if any(word in detail.lower() for word in ("rate limit", "too many requests", "429")):
-                        raise OSError(detail)
-                    raise RuntimeError(f"RPC error: {detail}")
-            by_id = {r["id"]: r["result"] for r in replies}
-            if len(replies) != len(calls) or by_id.keys() != set(range(1, len(calls) + 1)):
-                raise ValueError("incomplete JSON-RPC batch")
-            return [by_id[i] for i in range(1, len(calls) + 1)]
-        except urllib.error.HTTPError as error:
-            if error.code not in (408, 429, 500, 502, 503, 504):
-                raise
-            retry = error.headers.get("Retry-After", "")
-            if retry.isdecimal():
-                delay = max(delay, int(retry))
-            elif retry:
-                try:
-                    delay = max(delay, parsedate_to_datetime(retry).timestamp() - time.time())
-                except (ValueError, TypeError, OverflowError):
-                    pass
-            reason = f"HTTP {error.code}"
-        except (OSError, http.client.IncompleteRead, EOFError, json.JSONDecodeError) as error:
-            reason = str(error)
-        if attempt == 4:
-            raise RuntimeError(f"RPC retries exhausted: {reason}")
-        time.sleep(delay)
-
-
-def save_cache(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        name = Path(tmp.name)
-    try:
-        with gzip.open(name, "wt", encoding="utf-8", compresslevel=2) as handle:
-            json.dump(value, handle, separators=(",", ":"))
-        os.replace(name, path)
-    finally:
-        name.unlink(missing_ok=True)
-
-
-def read_cache(path):
-    with gzip.open(path, "rt", encoding="utf-8") as handle:
-        return json.load(handle)
 
 
 def header_identity(header, number=None):
@@ -119,9 +43,13 @@ def checked_receipt_bloom(receipt, number, index):
     return bloom
 
 
-def checked_block(number, header, receipts, reference):
+def checked_block(number, header, receipts, reference, *, base=True):
     """Validate all receipts and logs before retaining only fields used by the census."""
-    block = compact_header(header, number)
+    if base:
+        block = compact_header(header, number)
+    else:
+        seconds = int(header["timestamp"], 16)
+        block = dict(header_identity(header, number), timestamp=seconds, timestampMs=seconds * 1000)
     hashes = header["transactions"]
     if not isinstance(receipts, list) or len(receipts) != len(hashes) or len(set(hashes)) != len(hashes):
         raise ValueError(f"incomplete or duplicate transactions at {number}")
@@ -146,7 +74,7 @@ def checked_block(number, header, receipts, reference):
         if receipt_bloom:
             last_logging = receipt
         item = {key: receipt[key] for key in fields}
-        if int(receipt["type"], 16) != 0x7e:
+        if base and int(receipt["type"], 16) != 0x7e:
             has_da_scalar = receipt.get("daFootprintGasScalar") is not None
             if has_da_scalar != (block["timestamp"] >= JOVIAN):
                 raise ValueError(f"daFootprintGasScalar disagrees with block time at {number}, index {i}")
@@ -172,7 +100,7 @@ def checked_block(number, header, receipts, reference):
     return block
 
 
-def last_logging_receipts(headers):
+def last_logging_receipts(headers, rpc):
     """Walk back from each header's last transaction, batching one lookup per block."""
     pending = []
     for number, header in headers.items():
@@ -184,7 +112,7 @@ def last_logging_receipts(headers):
     while pending:
         calls = [("eth_getTransactionReceipt", [h["transactions"][i]]) for _, h, i in pending]
         previous = []
-        for (number, header, i), receipt in zip(pending, rpc_batch(calls), strict=True):
+        for (number, header, i), receipt in zip(pending, rpc(calls), strict=True):
             if (not isinstance(receipt, dict) or receipt.get("transactionHash") != header["transactions"][i]
                     or receipt.get("blockHash") != header["hash"] or receipt.get("blockNumber") != hex(number)
                     or receipt.get("transactionIndex") != hex(i)):
@@ -197,68 +125,52 @@ def last_logging_receipts(headers):
     return tails
 
 
-def download_blocks(numbers):
+def download_blocks(numbers, rpc):
     calls = []
     for number in numbers:
         calls.extend([("eth_getBlockByNumber", [hex(number), False]),
                       ("eth_getBlockReceipts", [hex(number)])])
-    results = rpc_batch(calls)
-    tails = last_logging_receipts(dict(zip(numbers, results[::2], strict=True)))
+    results = rpc(calls)
+    tails = last_logging_receipts(dict(zip(numbers, results[::2], strict=True)), rpc)
     return {n: checked_block(n, header, receipts, tails.get(n))
             for n, header, receipts in zip(numbers, results[::2], results[1::2])}
 
 
-def load_window(start, end, offline=False, expected_end_hash=None):
-    """Return the preceding header and the inclusive, finalized blocks in ascending order."""
+def load_window(start, end, offline=False, expected_end_hash=None, rpc=None):
+    """Replay the same finality, receipt and continuity checks on disk or online."""
     if not 1 <= start <= end:
         raise ValueError("expected a positive inclusive range with a preceding block")
-    cache = DATA / CACHE_VERSION
-    path = cache / f"window-{start}-{end}.json.gz"
-    if offline:
-        anchor = read_cache(path)
-    else:
-        chain_id, finalized, parent, last = rpc_batch([
-            ("eth_chainId", []), ("eth_getBlockByNumber", ["finalized", False]),
-            ("eth_getBlockByNumber", [hex(start - 1), False]),
-            ("eth_getBlockByNumber", [hex(end), False]),
-        ])
-        anchor = {"chainId": int(chain_id, 16), "finalized": header_identity(finalized),
-                  "parent": compact_header(parent, start - 1), "end": compact_header(last, end)}
-    parent, last, finalized = anchor["parent"], anchor["end"], anchor["finalized"]
-    if (anchor["chainId"] != CHAIN_ID or parent["number"] != start - 1 or last["number"] != end
-            or end > finalized["number"] or (end == finalized["number"] and last["hash"] != finalized["hash"])):
+    if rpc is None:
+        rpc = evidence.Rpc(DATA, RPC_URL, offline=offline).batch
+    chain_id, finalized, parent, last = rpc([
+        ("eth_chainId", []), ("eth_getBlockByNumber", ["finalized", False]),
+        ("eth_getBlockByNumber", [hex(start - 1), False]),
+        ("eth_getBlockByNumber", [hex(end), False]),
+    ])
+    parent, last = compact_header(parent, start - 1), compact_header(last, end)
+    finalized = header_identity(finalized)
+    if (int(chain_id, 16) != CHAIN_ID or end > finalized["number"]
+            or (end == finalized["number"] and last["hash"] != finalized["hash"])):
         raise ValueError("window does not match the requested finalized Base range")
     if expected_end_hash is not None and expected_end_hash != last["hash"]:
         raise ValueError("the end hash differs from the selected window")
 
-    # Walk back from the canonical end. Reuse any checked block with the expected hash.
     blocks = []
     wanted_hash = last["hash"]
     for high in range(end, start - 1, -BLOCK_BATCH):
         numbers = range(high, max(high - BLOCK_BATCH, start - 1), -1)
-        paths = {n: cache / "blocks" / f"{n}.json.gz" for n in numbers}
-        cached = {n: read_cache(p) for n, p in paths.items() if p.exists()}
-        missing = [n for n in numbers if n not in cached]
-        if missing and offline:
-            raise FileNotFoundError(f"missing cached block {missing[0]}")
-        fetched = download_blocks(missing) if missing else {}
-        for n in numbers:
-            if n in cached and cached[n]["hash"] != wanted_hash and not offline:
-                fetched.update(download_blocks([n]))
-            block = fetched[n] if n in fetched else cached[n]
-            if block["hash"] != wanted_hash or block["number"] != n:
-                raise ValueError(f"block {n} does not connect to the finalized end")
+        batch = download_blocks(numbers, rpc)
+        for number in numbers:
+            block = batch[number]
+            if block["hash"] != wanted_hash:
+                raise ValueError(f"block {number} does not connect to the finalized end")
             if blocks and block["timestampMs"] >= blocks[-1]["timestampMs"]:
-                raise ValueError(f"timestamps out of order at block {n}")
-            if n in fetched:
-                save_cache(paths[n], block)
+                raise ValueError(f"timestamps out of order at block {number}")
             blocks.append(block)
             wanted_hash = block["parentHash"]
     if any(blocks[0][key] != value for key, value in last.items()):
         raise ValueError("the end block differs from its pinned header")
     if parent["hash"] != wanted_hash or parent["timestampMs"] >= blocks[-1]["timestampMs"]:
         raise ValueError("the preceding header does not connect to this window")
-    if not offline:
-        save_cache(path, anchor)
     blocks.reverse()
     return parent, blocks

@@ -11,12 +11,15 @@ from statistics import median
 
 import chain
 import detect
+import evidence
 import pools
 
 
 SAMPLE_FIRST = 64_255_484
 SAMPLE_LAST = 64_255_783
 SAMPLE_HASH = "0x9fdb6d537dd60e45fe262e1f93806cba542ab01c41cf0999e3d22a0e1490b045"
+EARLIER_LAST = 64_234_672
+EARLIER_HASH = "0x079af2f29ea3ef3fdbf3c998ddec2bf8a8cc648265e5f441ab40fae4d154d708"
 WETH = "0x4200000000000000000000000000000000000006"  # PF-181
 USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
 TOKEN_UNITS = {WETH: ("WETH", 18), USDC: ("USDC", 6)}
@@ -127,27 +130,54 @@ def stamp(block):
     return {"number": block["number"], "hash": block["hash"], "utc": utc.isoformat(timespec="milliseconds")}
 
 
-def scan(first, last, offline=False):
-    end_hash = SAMPLE_HASH if last == SAMPLE_LAST else None
-    parent, blocks = chain.load_window(first, last, offline=offline, expected_end_hash=end_hash)
+def scan(first, last, offline=False, rpc_url=chain.RPC_URL):
+    rpc = evidence.Rpc(chain.DATA, rpc_url, offline=offline).batch
+    end_hash = {SAMPLE_LAST: SAMPLE_HASH, EARLIER_LAST: EARLIER_HASH}.get(last)
+    parent, blocks = chain.load_window(first, last, offline=offline, expected_end_hash=end_hash, rpc=rpc)
     matches = []
     outcomes = Counter()
     unverified_by_result = Counter()
+    leading_deposits = unofficial_v4 = losing_openings = 0
+    signature_groups = Counter()
     for block in blocks:
         receipts = block["receipts"]
+        if len(receipts) >= 2 and all(int(r["type"], 16) == 0x7e for r in receipts[:2]):
+            leading_deposits += 1
         emitters_by_receipt = [detect.candidate_pools(receipt) for receipt in receipts]
-        known = pools.get_pools(block, set().union(*emitters_by_receipt), offline=offline)
+        known = pools.get_pools(block, set().union(*emitters_by_receipt), rpc)
         results = detect.classify_block(receipts, known)
         for receipt, emitters, (reason, cycle) in zip(receipts, emitters_by_receipt, results, strict=True):
             outcomes[reason] += 1
             if any(address not in known for address in emitters):
                 unverified_by_result[reason] += 1
+            if reason == "no_gain":
+                # This classification also includes cycles that break even.
+                _, opening = detect.receipt_cycle(receipt, known)
+                if opening is not None and opening.profit < 0:
+                    losing_openings += 1
+            if reason == "unresolved_v4":
+                managers = [log["address"].lower() for log in pools.swap_logs(receipt["logs"])
+                            if log["topics"][0].lower() == pools.V4_SWAP]
+                if len(managers) == 1 and managers[0] != pools.V4_MANAGER:
+                    unofficial_v4 += 1
             if cycle is not None:
+                topics = {log["topics"][0].lower() for log in pools.swap_logs(receipt["logs"])}
+                if pools.V4_SWAP in topics:
+                    group = "v4"
+                elif topics <= {pools.V2_SWAP, pools.V3_SWAP}:
+                    group = "v2_v3_only"
+                else:
+                    group = "other_base"
+                signature_groups[group] += 1
                 matches.append(transaction(block, receipt, cycle))
     elapsed_ms = blocks[-1]["timestampMs"] - parent["timestampMs"]
     return {
         "parent": stamp(parent), "first_block": stamp(blocks[0]), "last_block": stamp(blocks[-1]),
         "blocks": len(blocks), "elapsed_ms": elapsed_ms, "receipts": sum(outcomes.values()),
+        "blocks_with_two_leading_deposits": leading_deposits,
+        "unresolved_with_only_unofficial_v4": unofficial_v4,
+        "losing_openings": losing_openings,
+        "matched_signature_groups": dict(sorted(signature_groups.items())),
         "receipts_by_result": dict(sorted(outcomes.items())),
         "candidates_with_unverified_pool_by_result": dict(sorted(unverified_by_result.items())),
         **summarize(matches, len(blocks), elapsed_ms), "transactions": matches,
@@ -160,9 +190,10 @@ def main():
                         default=(SAMPLE_FIRST, SAMPLE_LAST), help="inclusive finalized block numbers")
     parser.add_argument("--summary", action="store_true", help="omit individual transaction rows")
     parser.add_argument("--offline", action="store_true", help="replay a previously cached window")
+    parser.add_argument("--rpc-url", default=chain.RPC_URL, help="public Base RPC endpoint")
     args = parser.parse_args()
     try:
-        report = scan(*args.blocks, offline=args.offline)
+        report = scan(*args.blocks, offline=args.offline, rpc_url=args.rpc_url)
     except (ValueError, OSError, KeyError, RuntimeError) as error:
         parser.exit(1, f"census incomplete: {error}\n")
     if args.summary:

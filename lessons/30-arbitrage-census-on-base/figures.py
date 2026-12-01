@@ -37,9 +37,9 @@ def svg_header(title, description, height):
   <text x="12" y="26" font-size="19" font-weight="bold">{title}</text>"""
 
 
-def base_loops():
+def base_loops(routes=WETH_ROUTES):
     title = "Fee as a share of gross WETH gain"
-    shares = [Decimal(100 * fee) / gain for _, _, gain, fee in WETH_ROUTES]
+    shares = [Decimal(100 * fee) / gain for _, _, gain, fee in routes]
     share_labels = ", ".join(f"{share:.2f}%" for share in shares)
     description = (
         "Eight of the twelve matches in Base blocks 64,255,484 to 64,255,783 gained WETH. "
@@ -50,15 +50,15 @@ def base_loops():
   <text x="12" y="75">The other four matches gained USDC.</text>
   <text x="12" y="109" font-weight="bold">Block · position</text>
   <text x="145" y="109" font-weight="bold">Fee / gross WETH gain</text>"""]
-    for row, (block, position, _, _) in enumerate(WETH_ROUTES):
+    for row, (block, position, _, _) in enumerate(routes):
         share = shares[row]
         y = 124 + 24 * row
         parts.append(f'  <text x="12" y="{y + 11}">{block:,} · {position}</text>')
         parts.append(f'  <rect x="145" y="{y}" width="140" height="12" fill="currentColor" opacity=".12"/>')
         parts.append(f'  <rect x="145" y="{y}" width="{share * 140 / 100:.2f}" height="12" fill="#168579"/>')
         parts.append(f'  <text x="348" y="{y + 11}" text-anchor="end">{share:.2f}%</text>')
-    total_gain = sum(gain for _, _, gain, _ in WETH_ROUTES)
-    total_fee = sum(fee for _, _, _, fee in WETH_ROUTES)
+    total_gain = sum(gain for _, _, gain, _ in routes)
+    total_fee = sum(fee for _, _, _, fee in routes)
     combined = Decimal(100 * total_fee) / total_gain
     parts.append(f"""
   <path d="M12 325H348" stroke="currentColor" stroke-opacity=".45"/>
@@ -70,10 +70,10 @@ def base_loops():
     return "\n".join(parts) + "\n"
 
 
-def match_rates():
+def match_rates(windows=WINDOWS, rates=RATES):
     title = "Matches per minute and per block"
-    base_minute, eth_minute = RATES[0][1]
-    base_block, eth_block = RATES[1][1]
+    base_minute, eth_minute = rates[0][1]
+    base_block, eth_block = rates[1][1]
     description = (
         "On 30 Nov 2026, the Base window covered 300 blocks in one minute. "
         "The archived Ethereum window covered 50 blocks in ten minutes. "
@@ -81,21 +81,21 @@ def match_rates():
         f"Ethereum averaged {eth_minute} per minute and {eth_block} per block."
     )
     parts = [svg_header(title, description, 325), '  <text x="12" y="50">30 Nov 2026 · UTC</text>']
-    for row, (chain, window, count) in enumerate(WINDOWS):
+    for row, (chain, window, count) in enumerate(windows):
         y = 74 + row * 20
         parts.append(f'  <text x="12" y="{y}">{chain}</text>')
         parts.append(f'  <text x="92" y="{y}">{window} · {count} matches</text>')
 
     parts.append('  <text x="12" y="119">Ethereum uses the archived count at 272b8b7.</text>')
 
-    for panel, (unit, rates) in enumerate(RATES):
+    for panel, (unit, values) in enumerate(rates):
         y = 154 + 101 * panel
         parts.append(f'  <text x="12" y="{y}" font-weight="bold">{unit}</text>')
         parts.append(f'  <path d="M92 {y + 10}v47" stroke="currentColor"/>')
-        maximum = max(map(float, rates))
-        for row, ((chain, _, _), rate) in enumerate(zip(WINDOWS, rates)):
+        maximum = max(map(float, values))
+        for row, ((chain, _, _), rate) in enumerate(zip(windows, values)):
             top = y + 15 + row * 24
-            width = 190 * float(rate) / maximum
+            width = 190 * float(rate) / maximum if maximum else 0
             parts.append(f'  <text x="12" y="{top + 11}">{chain}</text>')
             parts.append(f'  <rect x="92" y="{top}" width="{width:.2f}" height="12" fill="#168579"/>')
             parts.append(f'  <text x="{99 + width:.2f}" y="{top + 11}">{rate}</text>')

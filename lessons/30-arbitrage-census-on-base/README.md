@@ -19,10 +19,14 @@ Omit `--summary` to get one JSON object with a `transactions` array.
 Each match has one entry with addresses, directed swap legs, raw amounts,
 block position and fees. Use `--blocks FIRST LAST`
 for another inclusive finalized range. The free Base endpoint needs no
-account. The first run caches checked blocks and pool reads in this lesson's
-ignored `data/` directory. Later online runs check the chain, finality and
-window boundaries before reusing the cache. An older cache needs one online
-run with the corrected receipt check before offline replay. [Base endpoint](../../docs/protocol-facts.md#pf-63)
+account. Each HTTP exchange is saved under `data/raw/`, keyed by
+provider and request. The request record includes the full RPC parameters,
+UTC time, HTTP status and `Retry-After` for each attempt. Decompressing a
+`*.body.gz` file once gives the exact response body, including any HTTP content
+encoding. A later online run checks finality again and resumes from saved
+pinned requests. Offline replay checks those bytes, then repeats the receipt
+and factory checks. The older `receipts-v3/` and `pools/` caches contain only
+processed results. [Base endpoint](../../docs/protocol-facts.md#pf-63)
 
 ## What it does
 
@@ -135,9 +139,9 @@ Both windows are from November 30, 2026. Ethereum's included blocks ran from
 from that parent gives 600 seconds for 50 blocks, just as the Base parent
 gives 60 seconds for 300 blocks. The spans from first included header to
 last were 588 seconds and 59.8 seconds respectively. The Ethereum figures
-come from the 12 rows published in lesson 21 at `272b8b7`. That window
-was never rescanned with the corrected tail check, so its count may omit
-matches. [Archived Ethereum rows](https://github.com/R1cK-ChaN/onchain-arb/blob/272b8b7f225ab57963e237c9da44d30bfd1b3662/lessons/21-atomic-arbitrage-census/transactions.md) · [Lesson 21's rescan](../21-atomic-arbitrage-census/README.md#reading-the-result) · [Ethereum preceding header](https://etherscan.io/block/26527424)
+come from the 12 rows published in lesson 21 at `272b8b7`. On 2026-12-01 UTC the full rescan checked the last log-bearing receipt
+in each block with logs. It found the same 12 transactions and no losing
+opening among the 13,897 receipts. [Archived Ethereum rows](https://github.com/R1cK-ChaN/onchain-arb/blob/272b8b7f225ab57963e237c9da44d30bfd1b3662/lessons/21-atomic-arbitrage-census/transactions.md) · [Lesson 21's rescan](../21-atomic-arbitrage-census/README.md#reading-the-result) · [Ethereum preceding header](https://etherscan.io/block/26527424)
 
 | Metric | Base 64,255,484–64,255,783 | Ethereum 26,527,425–26,527,474 (archived) |
 | --- | ---: | ---: |
@@ -166,12 +170,10 @@ difference did not affect either reported count.
 The earlier Base minute at blocks 64,234,373–64,234,672 reported four
 matches. Its only WETH loop spent 97.87% of its gain on fees. In the new
 minute the eight WETH loops together spent 53.42%, and the median share
-per loop was 86.16%. The earlier minute has not been rescanned with the
-corrected checks, so the difference cannot be attributed to those changes.
-The published Base transaction tables list only matches. Checking for a
-missing final log requires the original bulk and individual receipts.
-Checking whether an unrelated NFT transfer caused a V4 rejection requires
-that receipt's logs.
+per loop was 86.16%. The 2026-12-01 UTC rescan checked all 6,917 receipts in the earlier
+minute with the current Base rules. It reproduced the four matches and the
+97.87% fee share. We found no raw bulk replies from the original
+scan to compare byte for byte with the reread.
 The four USDC gains on Base and the one USDT gain in the Ethereum rows
 have no ETH price in this comparison.
 
@@ -189,17 +191,42 @@ have no ETH price in this comparison.
 - The same-block screen can miss a sandwich across blocks or addresses.
   A batch of separate users' swaps can also fit the loop rule. Bulk receipts
   and individual receipts came from the same provider. We did not rebuild the
-  receipt trie or rescan the Ethereum transactions.
+  receipt trie on either chain.
 
 ## Offline checks
 
-The tests use hand-made receipts. They need neither a network nor a cache.
-After an online scan, the second command replays the exact window and returns
-the individual matches.
+On 2026-12-01 UTC we started with an empty `data/` and reread both Base
+ranges from `mainnet.base.org`, including the pool calls at each candidate
+block hash. The older cache held compact blocks, pool results and two
+reports. All 21 fields of its main-window report agreed with the new scan.
+For Ethereum we checked the 12 archived rows individually, then ran the
+detector from `272b8b7` on every receipt in the original 50 blocks.
+PublicNode supplied the headers and receipts. After dRPC returned HTTP
+429 on historical state, MEV Blocker’s archive supplied the token reads.
+The three archived source files in `data/archived/272b8b7/` are checked
+against their SHA-256 digests. A first online run needs that Git revision
+locally or the archived files installed with the evidence.
+
+For these windows the runs made 1,502 HTTP attempts. We saved all 1,498
+response bodies, including eight HTTP 429 replies. Four attempts ended
+before an HTTP status arrived. The 88 comparison groups cover the receipt
+counts, individual transactions, fee and gain calculations, both comparison
+columns and both figures. All agreed with the publication. With networking
+disabled, replay produced the same report bytes as the online runs.
+
+From the repository root, run the hand-made tests or inspect a window.
 
 ```sh
-python3 -m unittest discover -s lessons/30-arbitrage-census-on-base -v
-python3 lessons/30-arbitrage-census-on-base/census.py --blocks 64255484 64255783 --offline
+L=lessons/30-arbitrage-census-on-base
+python3 -B -m unittest discover -s "$L" -v
+python3 -B "$L/census.py" --offline --blocks 64255484 64255783
+python3 -B "$L/census.py" --offline --blocks 64234373 64234672
+python3 -B "$L/historical.py" --offline
+python3 -B "$L/historical.py" --offline --full-window
 ```
 
-Regenerate both figures with `python3 lessons/30-arbitrage-census-on-base/figures.py`.
+With the evidence installed, `sh "$L/data/replay.sh"` runs all four replays
+and compares each output with its online counterpart using `cmp`.
+It also rebuilds `data/online/comparison.json`, including both SVGs rendered
+in memory. Each entry gives the published and replayed values and the report
+they came from. The last line of a successful replay is `REPLAY OK`.

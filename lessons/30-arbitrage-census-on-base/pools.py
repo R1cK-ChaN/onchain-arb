@@ -1,9 +1,7 @@
 """Verify Base pool identities and decode their swap legs (PF-68, PF-69)."""
 
 import re
-from dataclasses import astuple, dataclass
-
-import chain
+from dataclasses import dataclass
 
 
 UNISWAP_V2 = "0x8909dc15e40173ff4699343b6eb8132c65e18ec6"
@@ -330,32 +328,18 @@ def decode_aggregate3(result, count):
     return values
 
 
-def multicall(calls, block_hash):
+def multicall(calls, block_hash, rpc):
     """Return one value per getter, using the canonical state at the receipt's hash."""
     values = []
     for i in range(0, len(calls), 100):
         chunk = calls[i:i + 100]
         call = {"to": MULTICALL3, "data": encode_aggregate3(chunk)}
         state = {"blockHash": block_hash, "requireCanonical": True}
-        result, = chain.rpc_batch([("eth_call", [call, state])])
+        result, = rpc([("eth_call", [call, state])])
         values.extend(decode_aggregate3(result, len(chunk)))
     return values
 
 
-def get_pools(block, emitters, offline=False):
-    """Cache each emitter's factory check, including negative results, by block hash."""
-    emitters = {addr.lower() for addr in emitters}
-    if not emitters:
-        return {}
-    height, block_hash = block["number"], block["hash"]
-    path = chain.DATA / "pools" / f"{height}-{block_hash}.json.gz"
-    cached = chain.read_cache(path) if path.exists() else {}
-    missing = emitters - cached.keys()
-    if missing:
-        if offline:
-            raise FileNotFoundError(f"missing pool checks for {len(missing)} emitters at {height}")
-        verified = verified_pools(missing, lambda calls: multicall(calls, block_hash))
-        for addr in missing:
-            cached[addr] = astuple(verified[addr]) if addr in verified else None
-        chain.save_cache(path, cached)
-    return {addr: Pool(*cached[addr]) for addr in emitters if cached[addr] is not None}
+def get_pools(block, emitters, rpc):
+    """Recheck pool getters and membership from replies pinned to this block hash."""
+    return verified_pools(emitters, lambda calls: multicall(calls, block["hash"], rpc))

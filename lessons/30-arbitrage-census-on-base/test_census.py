@@ -3,7 +3,7 @@
 import re
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import census
 import pools
@@ -47,6 +47,23 @@ class ReportTests(unittest.TestCase):
         reasons = {"unresolved_v4": 1, "unsupported_swap": 1, "unknown_pool": 1}
         self.assertEqual(report["receipts_by_result"], {**reasons, "failed": 1, "fewer_than_two_swaps": 1})
         self.assertEqual(report["candidates_with_unverified_pool_by_result"], reasons)
+        self.assertEqual(report["unresolved_with_only_unofficial_v4"], 0)
+
+    def test_single_unofficial_manager_and_losing_openings_are_counted_separately(self):
+        loss, known = receipt(0, census.WETH, 100, -2)
+        even, _ = receipt(1, census.WETH, 100, 0)
+        first, last = loss["logs"]
+        fake = dict(first, topics=[pools.V4_SWAP])
+        rejected = dict(loss, logs=[fake, first, last])
+        parent = {"number": 1, "timestampMs": 1000, "hash": "parent"}
+        block = {"number": 2, "timestampMs": 1200, "hash": "child", "receipts": [loss, even, rejected]}
+        with patch.object(census.chain, "load_window", return_value=(parent, [block])), \
+             patch.object(pools, "get_pools", return_value=known):
+            report = census.scan(2, 2, offline=True)
+        self.assertEqual(report["unresolved_with_only_unofficial_v4"], 1)
+        self.assertEqual(report["losing_openings"], 1)
+        self.assertEqual(report["receipts_by_result"], {"no_gain": 2, "unresolved_v4": 1})
+        self.assertEqual(report["blocks_with_two_leading_deposits"], 0)
 
     def test_ethereum_comparison_uses_archived_window(self):
         archived_rows = (
@@ -72,8 +89,10 @@ class ReportTests(unittest.TestCase):
         with patch.object(census.chain, 'load_window', return_value=(parent, [block])), \
              patch.object(pools, 'get_pools', return_value=known) as read:
             report = census.scan(13, 13, offline=True)
-        read.assert_called_once_with(block, set(known), offline=True)
+        read.assert_called_once_with(block, set(known), ANY)
         self.assertEqual(report['receipts_by_result'], {'fewer_than_two_swaps': 2, 'arbitrage': 1})
+        self.assertEqual(report["blocks_with_two_leading_deposits"], 1)
+        self.assertEqual(report["matched_signature_groups"], {"other_base": 1})
         self.assertEqual(report['elapsed_ms'], 200)
         self.assertEqual(report['arbitrages_per_minute'], '300')
         self.assertEqual(report['arbitrages_per_block'], '1')

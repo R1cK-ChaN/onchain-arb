@@ -6,8 +6,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import call, patch
-from urllib.error import HTTPError
+from unittest.mock import Mock, call, patch
+import evidence
 
 import chain
 from detect import classify_block
@@ -90,16 +90,15 @@ class ReceiptTests(unittest.TestCase):
         h, receipts = with_receipts()
         h["logsBloom"] = "0x10"
         receipts[-1].update(logsBloom="0x0", logs=[])
-        with patch.object(chain, "rpc_batch", side_effect=[[h, receipts], [receipts[1]], [receipts[0]]]) as rpc:
-            self.assertEqual(len(chain.download_blocks([2])[2]["receipts"]), 2)
+        rpc = Mock(side_effect=[[h, receipts], [receipts[1]], [receipts[0]]])
+        self.assertEqual(len(chain.download_blocks([2], rpc)[2]["receipts"]), 2)
         self.assertEqual(rpc.call_args_list[1:], [
             call([("eth_getTransactionReceipt", [digest(101)])]),
             call([("eth_getTransactionReceipt", [digest(100)])]),
         ])
         wrong_empty = dict(receipts[-1], transactionHash=digest(999))
-        with patch.object(chain, "rpc_batch", side_effect=[[h, receipts], [wrong_empty]]):
-            with self.assertRaisesRegex(ValueError, "final log"):
-                chain.download_blocks([2])
+        with self.assertRaisesRegex(ValueError, "final log"):
+            chain.download_blocks([2], Mock(side_effect=[[h, receipts], [wrong_empty]]))
 
     def test_hidden_final_cycle_with_overlapping_blooms(self):
         h, full = with_receipts()
@@ -118,22 +117,20 @@ class ReceiptTests(unittest.TestCase):
                 return [h, bulk]
             return [full[h["transactions"].index(params[0])] for _, params in calls]
 
-        with patch.object(chain, "rpc_batch", side_effect=reply):
-            checked = chain.download_blocks([2])[2]
-            self.assertEqual([reason for reason, _ in classify_block(checked["receipts"], POOLS)],
-                             ["arbitrage", "arbitrage"])
-            bulk[-1].update(logs=[], logsBloom="0x0")
-            with self.assertRaisesRegex(ValueError, "final log"):
-                chain.download_blocks([2])
+        checked = chain.download_blocks([2], reply)[2]
+        self.assertEqual([reason for reason, _ in classify_block(checked["receipts"], POOLS)],
+                         ["arbitrage", "arbitrage"])
+        bulk[-1].update(logs=[], logsBloom="0x0")
+        with self.assertRaisesRegex(ValueError, "final log"):
+            chain.download_blocks([2], reply)
 
     def test_separate_empty_receipt_with_nonzero_bloom_cannot_move_tail(self):
         h, receipts = with_receipts()
         h["logsBloom"] = receipts[0]["logsBloom"]
         receipts[1].update(logs=[], logsBloom="0x0")
         inconsistent = dict(receipts[1], logsBloom="0x20")
-        with patch.object(chain, "rpc_batch", side_effect=[[h, receipts], [inconsistent], [receipts[0]]]):
-            with self.assertRaisesRegex(ValueError, "bloom"):
-                chain.download_blocks([2])
+        with self.assertRaisesRegex(ValueError, "bloom"):
+            chain.download_blocks([2], Mock(side_effect=[[h, receipts], [inconsistent], [receipts[0]]]))
 
     def test_jovian_ordinary_receipt_requires_da_scalar(self):
         h, receipts = with_receipts()
@@ -177,8 +174,18 @@ class WindowTests(unittest.TestCase):
                 replies.append([])
         return replies
 
+    @staticmethod
+    def serve(request):
+        messages = json.loads(request.data)
+        calls = [(m["method"], m["params"]) for m in messages]
+        values = WindowTests.reply(calls)
+        stream = io.BytesIO(json.dumps([{"jsonrpc": "2.0", "id": m["id"], "result": value}
+                                        for m, value in zip(messages, values, strict=True)]).encode())
+        stream.status, stream.headers = 200, {}
+        return stream
+
     def test_replay_uses_finalized_boundary_and_preceding_milliseconds(self):
-        with patch.object(chain, "rpc_batch", side_effect=self.reply) as rpc:
+        with patch.object(evidence, "open_request", side_effect=self.serve) as rpc, patch("evidence.time.sleep"):
             observed = chain.load_window(2, 4, expected_end_hash=digest(4))
             self.assertEqual(rpc.call_count, 2)
             parent, blocks = observed
@@ -186,11 +193,14 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(blocks[-1]["timestampMs"] - parent["timestampMs"], 600)
             self.assertEqual(chain.load_window(2, 4), observed)
             self.assertEqual(rpc.call_count, 3)  # One batch to reconfirm the boundaries.
-        with patch.object(chain, "rpc_batch", side_effect=AssertionError("network used")):
+        with patch.object(evidence, "open_request", side_effect=AssertionError("network used")):
             self.assertEqual(chain.load_window(2, 4, offline=True), observed)
             with self.assertRaisesRegex(ValueError, "end hash"):
                 chain.load_window(2, 4, offline=True, expected_end_hash=digest(9))
-            (self.root / chain.CACHE_VERSION / "blocks" / "3.json.gz").unlink()
+            for record in self.root.rglob("request.json"):
+                if json.loads(record.read_bytes())["identity"]["request"][0]["method"] != "eth_chainId":
+                    record.unlink()
+                    break
             with self.assertRaises(FileNotFoundError):
                 chain.load_window(2, 4, offline=True)
 
@@ -199,10 +209,10 @@ class WindowTests(unittest.TestCase):
                  [hex(8453), header(3), header(1), header(4)],
                  [hex(8453), dict(header(4), hash=digest(7)), header(1), header(4)]]
         for result in cases:
-            with patch.object(chain, "rpc_batch", return_value=result) as rpc:
-                with self.assertRaisesRegex(ValueError, "finalized"):
-                    chain.load_window(2, 4)
-                self.assertEqual(rpc.call_count, 1)
+            rpc = Mock(return_value=result)
+            with self.assertRaisesRegex(ValueError, "finalized"):
+                chain.load_window(2, 4, rpc=rpc)
+            self.assertEqual(rpc.call_count, 1)
         with self.assertRaises(FileNotFoundError):
             chain.load_window(2, 4, offline=True)
 
@@ -211,13 +221,11 @@ class WindowTests(unittest.TestCase):
         finalized = header(6)
         del finalized["timestampMs"]  # Only the finalized height and hash establish the boundary.
         anchor = [hex(8453), finalized, parent, child]
-        with patch.object(chain, "rpc_batch", side_effect=[anchor, [child, []]]):
-            previous, (block,) = chain.load_window(5, 5)
-            self.assertEqual(block["timestampMs"] - previous["timestampMs"], 200)
+        previous, (block,) = chain.load_window(5, 5, rpc=Mock(side_effect=[anchor, [child, []]]))
+        self.assertEqual(block["timestampMs"] - previous["timestampMs"], 200)
         del parent["timestampMs"]
-        with patch.object(chain, "rpc_batch", return_value=anchor):
-            with self.assertRaisesRegex(ValueError, "timestampMs"):
-                chain.load_window(5, 5)
+        with self.assertRaisesRegex(ValueError, "timestampMs"):
+            chain.load_window(5, 5, rpc=Mock(return_value=anchor))
 
     def test_pre_denim_header_has_whole_second_precision(self):
         old = dict(header(2), timestamp=hex(chain.DENIM - 1))
@@ -225,24 +233,22 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(chain.compact_header(old)["timestampMs"], (chain.DENIM - 1) * 1000)
 
     def test_legacy_window_and_blocks_require_a_fresh_read(self):
-        parent, end = [chain.compact_header(header(i)) for i in (1, 2)]
-        anchor = {"chainId": 8453, "finalized": end, "parent": parent, "end": end}
-        legacy = self.root / "receipts-v2"
-        chain.save_cache(legacy / "window-2-2.json.gz", anchor)
-        chain.save_cache(legacy / "blocks" / "2.json.gz", dict(end, receipts=["unchecked"]))
+        legacy = self.root / "receipts-v3"
+        legacy.mkdir()
+        (legacy / "window-2-2.json.gz").write_bytes(b"legacy summary")
         with self.assertRaises(FileNotFoundError):
             chain.load_window(2, 2, offline=True)
-        with patch.object(chain, "rpc_batch", side_effect=self.reply):
-            self.assertEqual(chain.load_window(2, 2)[1][0]["receipts"], [])
+        self.assertEqual(chain.load_window(2, 2, rpc=self.reply)[1][0]["receipts"], [])
 
-    def test_disconnected_cache_is_refetched_and_disconnect_in_live_data_fails(self):
-        with patch.object(chain, "rpc_batch", side_effect=self.reply):
-            parent, blocks = chain.load_window(2, 4)
-            bad = dict(blocks[1], hash=digest(20))
-            chain.save_cache(self.root / chain.CACHE_VERSION / "blocks" / "3.json.gz", bad)
-            with self.assertRaisesRegex(ValueError, "does not connect"):
-                chain.load_window(2, 4, offline=True)
-            self.assertEqual(chain.load_window(2, 4), (parent, blocks))
+    def test_disconnected_blocks_and_parent_stop_scan(self):
+        def wrong_chain(calls):
+            results = self.reply(calls)
+            if calls[0][0] != "eth_chainId":
+                results[0]["parentHash"] = digest(20)
+            return results
+
+        with self.assertRaisesRegex(ValueError, "does not connect"):
+            chain.load_window(2, 4, rpc=wrong_chain)
 
         def wrong_parent(calls):
             results = self.reply(calls)
@@ -250,38 +256,8 @@ class WindowTests(unittest.TestCase):
                 results[2]["hash"] = digest(50)
             return results
 
-        with patch.object(chain, "rpc_batch", side_effect=wrong_parent):
-            with self.assertRaisesRegex(ValueError, "preceding header"):
-                chain.load_window(2, 4)
-
-
-def response(body):
-    stream = io.BytesIO(json.dumps(body).encode())
-    stream.headers = {}
-    return stream
-
-
-class RpcTests(unittest.TestCase):
-    @patch("chain.time.sleep")
-    @patch("chain.urllib.request.urlopen")
-    def test_limit_retries_and_correct_batch_order(self, open_url, sleep):
-        open_url.side_effect = [
-            HTTPError(chain.RPC_URL, 429, "slow down", {"Retry-After": "9"}, None),
-            response({"id": 1, "error": {"message": "rate limit"}}),
-            response([{"id": 2, "result": "second"}, {"id": 1, "result": "first"}]),
-        ]
-        self.assertEqual(chain.rpc_batch([("eth_chainId", []), ("eth_chainId", [])]),
-                         ["first", "second"])
-        self.assertEqual(sleep.call_args_list, [call(0.3), call(9), call(0.3), call(4), call(0.3)])
-
-    @patch("chain.time.sleep")
-    @patch("chain.urllib.request.urlopen")
-    def test_partial_or_duplicate_batch_fails(self, open_url, sleep):
-        item = {"id": 1, "result": "0x0"}
-        for invalid in ([item], [item, item]):
-            open_url.return_value = response(invalid)
-            with self.assertRaisesRegex(ValueError, "incomplete"):
-                chain.rpc_batch([("eth_chainId", []), ("eth_chainId", [])])
+        with self.assertRaisesRegex(ValueError, "preceding header"):
+            chain.load_window(2, 4, rpc=wrong_parent)
 
 
 if __name__ == "__main__":
