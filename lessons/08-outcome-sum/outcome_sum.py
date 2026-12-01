@@ -17,19 +17,18 @@ from docs/protocol-facts.md.
 """
 
 import argparse
-import gzip
 import json
 import math
 import time
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
-from email.utils import parsedate_to_datetime
 from pathlib import Path
+
+from evidence import Evidence, write_atomic
 
 GAMMA_URL = "https://gamma-api.polymarket.com"
 CLOB_URL = "https://clob.polymarket.com"
+DATA = Path(__file__).resolve().parent / "data"
 
 # Prices, sizes, fee rates, pUSD amounts and USDC fees use integer millionths.
 MICRO = 10**6
@@ -177,52 +176,6 @@ def quantile(values, q):
     return ordered[max(rank, 1) - 1]
 
 
-def retry_delay(header, attempt):
-    delay = 2 ** (attempt + 1)
-    if header:
-        try:
-            seconds = int(header)
-        except ValueError:
-            try:
-                seconds = parsedate_to_datetime(header).timestamp() - time.time()
-            except (ValueError, TypeError, OverflowError):
-                seconds = 0
-        delay = max(delay, seconds)
-    return delay
-
-
-def fetch_json(url, payload=None, cache_file=None):
-    body = None if payload is None else json.dumps(payload).encode()
-    request = urllib.request.Request(
-        url,
-        data=body,
-        headers={
-            "Content-Type": "application/json",
-            "Accept-Encoding": "gzip",
-            "User-Agent": "lesson-script",
-        },
-    )
-    for attempt in range(4):
-        try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                raw = response.read()
-                if response.headers.get("Content-Encoding") == "gzip":
-                    raw = gzip.decompress(raw)
-                if cache_file is not None:
-                    with gzip.open(cache_file, "wb", compresslevel=1) as saved:
-                        saved.write(raw)
-                return json.loads(raw, parse_float=Decimal)
-        except (urllib.error.URLError, TimeoutError) as error:
-            retry_after = None
-            if isinstance(error, urllib.error.HTTPError):
-                if 400 <= error.code < 500 and error.code != 429:
-                    raise
-                retry_after = error.headers.get("Retry-After")
-            if attempt == 3:
-                raise RuntimeError(f"{url} failed: {error}") from None
-            time.sleep(retry_delay(retry_after, attempt))
-
-
 def fee_rate(market):
     """The market's taker fee rate in millionths, or None if it cannot be applied."""
     if market.get("feesEnabled") is False:
@@ -259,13 +212,8 @@ def yes_token(market):
     return ids[index] if ids[0] != ids[1] else None
 
 
-def pick_events(count, cache_dir=None):
-    """The `count` most traded negative-risk events. PF-17, PF-18."""
-    listed = fetch_json(
-        f"{GAMMA_URL}/events?active=true&closed=false"
-        f"&order=volume24hr&ascending=false&limit={EVENTS_LISTED}",
-        cache_file=cache_dir / "events.json.gz" if cache_dir is not None else None,
-    )
+def select_events(listed, count):
+    """The first eligible events from the volume-ranked listing. PF-17, PF-18."""
     events = []
     for event in listed:
         group = event.get("negRiskMarketID")
@@ -297,19 +245,20 @@ def pick_events(count, cache_dir=None):
     return events
 
 
-def read_books(tokens, cache_dir=None, poll=0):
+def read_books(tokens, store, poll):
     books = {}
+    windows = []
     for start in range(0, len(tokens), BOOKS_PER_REQUEST):
         chunk = [{"token_id": token} for token in tokens[start : start + BOOKS_PER_REQUEST]]
-        cache_file = (
-            cache_dir / f"books-{poll:04d}-{start:04d}.json.gz" if cache_dir is not None else None
-        )
-        for book in fetch_json(f"{CLOB_URL}/books", chunk, cache_file=cache_file):
+        label = f"books-{poll:04d}-{start:04d}"
+        url = f"{CLOB_URL}/books"
+        for book in store.json(label, url, chunk):
             books[book["asset_id"]] = book
-    return books
+        windows.append(store.window(label, url, chunk))
+    return books, [windows[0][0], windows[-1][1]]
 
 
-def observe(events, polls, interval, cache_dir=None):
+def observe(events, polls, interval, store):
     """Read every book `polls + 1` times; measure each event in the first `polls`.
 
     Every selected book needs a state hash for the event's sums to be known.
@@ -320,10 +269,8 @@ def observe(events, polls, interval, cache_dir=None):
         event["states"] = []
     windows = []
     for poll in range(polls + 1):
-        started = time.monotonic()
-        read_start = datetime.now(timezone.utc).isoformat()
-        books = read_books(tokens, cache_dir, poll)
-        windows.append((read_start, datetime.now(timezone.utc).isoformat()))
+        books, window = read_books(tokens, store, poll)
+        windows.append(window)
         for event in events:
             event_books = [books.get(outcome["token"]) for outcome in event["outcomes"]]
             fingerprint = tuple(
@@ -345,8 +292,9 @@ def observe(events, polls, interval, cache_dir=None):
                 state = measure_event(legs, event["complete"])
             state["fingerprint"] = fingerprint
             event["states"].append(state)
-        if poll < polls:
-            time.sleep(max(0.0, interval - (time.monotonic() - started)))
+        if poll < polls and not store.offline:
+            next_start = datetime.fromisoformat(window[0]).timestamp() + interval
+            time.sleep(max(0.0, next_start - time.time()))
     return windows
 
 
@@ -444,41 +392,86 @@ def report(events, interval):
         )
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--events", type=int, default=15, help="events to watch (default: 15)")
-    parser.add_argument("--polls", type=int, default=30, help="states to measure (default: 30)")
-    parser.add_argument(
-        "--interval", type=float, default=2.0, help="seconds between reads (default: 2)"
+def run_sample(directory, events_requested, polls, interval, offline):
+    """Use the same selection, measurement and timing evidence in both modes."""
+    if (
+        not 1 <= events_requested <= EVENTS_LISTED or polls < 1
+        or not math.isfinite(interval) or interval <= 0
+    ):
+        raise ValueError(f"expected 1..{EVENTS_LISTED} events, positive polls and interval")
+    params = {
+        "events_requested": events_requested,
+        "measured_polls": polls,
+        "target_interval_s": interval,
+    }
+    path = directory / "window.json"
+    if path.is_file():
+        metadata = json.loads(path.read_bytes())
+        if any(metadata.get(key) != value for key, value in params.items()):
+            raise ValueError(f"sample parameters differ from {path}")
+    else:
+        if offline:
+            raise FileNotFoundError(path)
+        directory.mkdir(parents=True, exist_ok=True)
+        if any(directory.iterdir()):
+            raise ValueError(f"expected an empty directory to start recording: {directory}")
+        write_atomic(path, (json.dumps(params, indent=2) + "\n").encode())
+        metadata = params
+
+    store = Evidence(directory, offline=offline)
+    url = (
+        f"{GAMMA_URL}/events?active=true&closed=false"
+        f"&order=volume24hr&ascending=false&limit={EVENTS_LISTED}"
     )
-    args = parser.parse_args()
-    if not 1 <= args.events <= EVENTS_LISTED:
-        parser.error(f"--events must be between 1 and {EVENTS_LISTED}")
-    if args.polls < 1 or not math.isfinite(args.interval) or args.interval <= 0:
-        parser.error("--polls and --interval must be positive")
-
-    listing_start = datetime.now(timezone.utc)
-    cache_dir = Path(__file__).resolve().parent / "data" / listing_start.strftime("%Y%m%dT%H%M%S%fZ")
-    cache_dir.mkdir(parents=True)
-    events = pick_events(args.events, cache_dir)
+    listed = store.json("events", url)
+    events = select_events(listed, events_requested)
     if not events:
-        raise SystemExit("No eligible negative-risk event in the listing.")
-
-    windows = observe(events, args.polls, args.interval, cache_dir)
-    metadata = {
-        "listing_start": listing_start.isoformat(),
-        "events_requested": args.events,
-        "target_interval_s": args.interval,
+        raise ValueError("No eligible negative-risk event in the listing.")
+    windows = observe(events, polls, interval, store)
+    recorded = {
+        **params,
+        "listing_start": store.window("events", url)[0],
         "book_read_windows": windows,
     }
-    (cache_dir / "window.json").write_text(json.dumps(metadata, indent=2) + "\n")
+    if offline or "book_read_windows" in metadata:
+        if metadata != recorded:
+            raise ValueError(f"recorded read windows differ from the requests in {directory}")
+    else:
+        write_atomic(path, (json.dumps(recorded, indent=2) + "\n").encode())
     outcomes = sum(len(event["outcomes"]) for event in events)
     print(
-        f"{len(events)} events with {outcomes} selected outcomes, {args.polls} measured polls"
+        f"{len(events)} events with {outcomes} selected outcomes, {polls} measured polls"
         f" plus one hash check, {windows[0][0]} .. {windows[-1][1]}"
     )
-    print(f"  cached responses and UTC read windows: data/{cache_dir.name}")
-    report(events, args.interval)
+    print(f"  cached responses and UTC read windows: data/{directory.name}")
+    report(events, interval)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--events", type=int, help="events to watch (default: 15)")
+    parser.add_argument("--polls", type=int, help="states to measure (default: 30)")
+    parser.add_argument("--interval", type=float, help="seconds between reads (default: 2)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--run-dir", type=Path, help="start or resume a recording under data/")
+    mode.add_argument("--offline", metavar="RUN_DIR", type=Path, help="replay a saved window")
+    args = parser.parse_args(argv)
+
+    directory = args.offline or args.run_dir
+    if directory is None:
+        directory = DATA / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    if not args.offline and DATA not in directory.resolve().parents:
+        parser.error("--run-dir must be a directory under this lesson's data/")
+    defaults = {"events_requested": 15, "measured_polls": 30, "target_interval_s": 2.0}
+    if args.offline or (directory / "window.json").exists():
+        defaults = json.loads((directory / "window.json").read_bytes())
+    run_sample(
+        directory,
+        args.events if args.events is not None else defaults["events_requested"],
+        args.polls if args.polls is not None else defaults["measured_polls"],
+        args.interval if args.interval is not None else defaults["target_interval_s"],
+        offline=args.offline is not None,
+    )
 
 
 if __name__ == "__main__":

@@ -2,26 +2,31 @@
 
 import gzip
 import io
+import json
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
+from evidence import Evidence
 from outcome_sum import (
+    CLOB_URL,
+    FEE_STEP,
+    GAMMA_URL,
     MICRO,
     fee_rate,
-    fetch_json,
     is_complete,
     is_tradable,
     longest_run,
     measure_event,
     observe,
-    pick_events,
     quantile,
     read_books,
     report,
+    run_sample,
+    select_events,
     taker_fee,
     to_micro,
     top_of_book,
@@ -55,8 +60,9 @@ def observed(*reads):
         "complete": True,
         "outcomes": [{"token": token, "rate": 0} for token in ("A", "B")],
     }
+    reads = [(books, ["start", "end"]) for books in reads]
     with patch("outcome_sum.read_books", side_effect=reads):
-        observe([event], polls=len(reads) - 1, interval=0)
+        observe([event], polls=len(reads) - 1, interval=0, store=Mock(offline=True))
     return event
 
 
@@ -117,10 +123,15 @@ class ObservationTest(unittest.TestCase):
 
     def test_501_tokens_take_two_batches(self):
         tokens = [str(number) for number in range(501)]
-        with patch("outcome_sum.fetch_json", return_value=[]) as fetch:
-            read_books(tokens)
-        self.assertEqual([len(call.args[1]) for call in fetch.call_args_list], [500, 1])
-        self.assertEqual(fetch.call_args_list[-1].args[1], [{"token_id": "500"}])
+        store = Mock()
+        store.json.return_value = []
+        store.window.side_effect = [("a", "b"), ("c", "d")]
+        self.assertEqual(read_books(tokens, store, poll=7), ({}, ["a", "d"]))
+        calls = store.json.call_args_list
+        self.assertEqual([len(call.args[2]) for call in calls], [500, 1])
+        self.assertEqual(
+            calls[-1].args, ("books-0007-0500", f"{CLOB_URL}/books", [{"token_id": "500"}])
+        )
 
     def test_a_run_requires_a_bid_sum_strictly_above_one(self):
         def books(second_bid):
@@ -133,6 +144,59 @@ class ObservationTest(unittest.TestCase):
         event = observed(*polls)
         row = next(line for line in report_text(event).splitlines() if "Fixture" in line)
         self.assertEqual(row.split()[-3:-1], ["3", "1"])
+
+
+class SampleReplayTest(unittest.TestCase):
+    def test_missing_manifest_never_falls_back_to_a_live_read(self):
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch("evidence.open_request", side_effect=AssertionError("network")),
+            self.assertRaises(FileNotFoundError),
+        ):
+            run_sample(Path(temporary), 1, 1, 2, offline=True)
+
+    def test_replays_the_entire_report_from_recorded_requests(self):
+        def response(data):
+            result = io.BytesIO(json.dumps(data).encode())
+            result.headers = {}
+            result.status = 200
+            return result
+
+        markets = [
+            market(version="v1", clobTokenIds=[yes, no], feesEnabled=False,
+                   negRisk=True, negRiskMarketID="group")
+            for yes, no in (("11", "12"), ("21", "22"))
+        ]
+        listed = [{"title": "Fixture", "negRisk": True, "negRiskMarketID": "group",
+                   "negRiskAugmented": False, "markets": markets}]
+        books = [
+            {"asset_id": token, "hash": token, "bids": [{"price": "0.6", "size": "5"}], "asks": []}
+            for token in ("11", "21")
+        ]
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            replies = [response(listed), response(books), response(books)]
+            with (
+                patch("evidence.open_request", side_effect=replies) as read,
+                patch("outcome_sum.time.sleep"),
+                redirect_stdout(io.StringIO()) as online,
+            ):
+                run_sample(directory, 1, 1, 2, offline=False)
+            self.assertEqual(read.call_count, 3)
+            with (
+                patch("evidence.open_request", side_effect=AssertionError("network")),
+                patch("outcome_sum.time.sleep", side_effect=AssertionError("sleep")),
+                redirect_stdout(io.StringIO()) as replay,
+            ):
+                run_sample(directory, 1, 1, 2, offline=True)
+            self.assertEqual(online.getvalue(), replay.getvalue())
+            self.assertIn("all hashes matched at the next read    1 of 1", replay.getvalue())
+            path = directory / "window.json"
+            metadata = json.loads(path.read_bytes())
+            metadata["book_read_windows"].reverse()
+            path.write_text(json.dumps(metadata))
+            with self.assertRaisesRegex(ValueError, "recorded read windows"):
+                run_sample(directory, 1, 1, 2, offline=True)
 
 
 class TopOfBookTest(unittest.TestCase):
@@ -197,10 +261,25 @@ class SellSideTest(unittest.TestCase):
         self.assertEqual(result["sell_net"], to_micro("0.375"))
 
     def test_per_leg_fee_rounding_can_change_the_sign_at_five_sets(self):
+        prices = ("0.006", "0.047", "0.948")
         for size, expected in (("100", -40), ("5", 20)):
             with self.subTest(size=size):
-                legs = [leg(bid=bid, rate="0.01", size=size) for bid in ("0.006", "0.047", "0.948")]
+                legs = [leg(bid=bid, rate="0.01", size=size) for bid in prices]
                 self.assertEqual(measure_event(legs, complete=True)["sell_net"], expected)
+
+        legs = [leg(bid=bid, rate="0.01", size="5") for bid in prices]
+        result = measure_event(legs, complete=True)
+        gross = result["sell_net"] + result["sell_fees"]
+        self.assertEqual(gross, to_micro("0.00500"))
+        self.assertEqual(result["sell_fees"], to_micro("0.00498"))
+        nearest_fees = 0
+        for outcome in legs:
+            price, shares = outcome["bid"]
+            numerator = shares * outcome["rate"] * price * (MICRO - price)
+            denominator = MICRO**3 * FEE_STEP
+            nearest_fees += ((numerator + denominator // 2) // denominator) * FEE_STEP
+        self.assertEqual(nearest_fees, to_micro("0.00500"))
+        self.assertEqual(gross - nearest_fees, 0)
 
     def test_three_skewed_bids_can_cost_less_in_fees_than_two_even_bids(self):
         cases = [(("0.50", "0.50"), "2.50"), (("0.98", "0.01", "0.01"), "0.1970")]
@@ -253,16 +332,11 @@ class SelectionTest(unittest.TestCase):
             "title": "Fixture", "negRisk": True, "negRiskMarketID": "group",
             "negRiskAugmented": False, "markets": markets,
         }
-        with patch("outcome_sum.fetch_json", return_value=[event]):
-            return pick_events(1)
+        return select_events([event], 1)
 
     def test_duplicate_yes_cannot_turn_one_60_pusd_bid_into_a_surplus(self):
         selected = self.select(self.first, dict(self.first))
-        book = {"hash": "h", "timestamp": "1", "bids": [{"price": "0.60", "size": "100"}], "asks": []}
-        with patch("outcome_sum.read_books", return_value={"11": book}):
-            observe(selected, polls=1, interval=0)
-        sums = [(s["bid_sum"], s["sell_net"]) for event in selected for s in event["states"]]
-        self.assertEqual(sums, [])
+        self.assertEqual(selected, [])
 
     def test_yes_id_follows_label_and_version(self):
         second = dict(self.second, version="v2", outcomes='["No", "Yes"]')
@@ -361,13 +435,18 @@ class HelpersTest(unittest.TestCase):
 
     def test_rate_is_parsed_from_the_exact_cached_response(self):
         raw = b'{"feesEnabled":true,"feeSchedule":{"exponent":1,"rate":0.049999999999999999999999999999999999}}'
-        response = io.BytesIO(gzip.compress(raw))
+        encoded = gzip.compress(raw)
+        response = io.BytesIO(encoded)
         response.headers = {"Content-Encoding": "gzip"}
+        response.status = 200
         with tempfile.TemporaryDirectory() as directory:
-            target = Path(directory) / "events.json.gz"
-            with patch("urllib.request.urlopen", return_value=response):
-                metadata = fetch_json("https://example.invalid/events", cache_file=target)
-            self.assertEqual(gzip.decompress(target.read_bytes()), raw)
+            url = f"{GAMMA_URL}/events"
+            with patch("evidence.open_request", return_value=response):
+                metadata = Evidence(directory).json("events", url)
+            saved = Path(directory) / "raw/gamma-api.polymarket.com/events/attempt-001.body.gz"
+            self.assertEqual(gzip.decompress(saved.read_bytes()), encoded)
+            with patch("evidence.open_request", side_effect=AssertionError("network")):
+                self.assertEqual(Evidence(directory, offline=True).json("events", url), metadata)
         self.assertIsNone(fee_rate(metadata))
 
     def test_millionths_are_exact_beyond_default_decimal_precision(self):
@@ -376,7 +455,7 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(to_micro("0.050000000000000000000000000000000000"), 50_000)
 
     def test_429_honors_retry_after(self):
-        url = "https://example.invalid/books"
+        url = f"{CLOB_URL}/books"
         for header, delay in (
             ("120", 120),
             ("Thu, 01 Jan 1970 00:02:00 GMT", 120),
@@ -387,12 +466,14 @@ class HelpersTest(unittest.TestCase):
                 limited = HTTPError(url, 429, "rate limited", {"Retry-After": header}, None)
                 response = io.BytesIO(b"[]")
                 response.headers = {}
+                response.status = 200
                 with (
-                    patch("urllib.request.urlopen", side_effect=[limited, response]),
+                    tempfile.TemporaryDirectory() as directory,
+                    patch("evidence.open_request", side_effect=[limited, response]),
                     patch("time.time", return_value=0),
                     patch("time.sleep") as wait,
                 ):
-                    self.assertEqual(fetch_json(url, []), [])
+                    self.assertEqual(Evidence(directory).json("books", url, []), [])
                 wait.assert_called_once_with(delay)
 
     def test_taker_fee_matches_the_published_table(self):

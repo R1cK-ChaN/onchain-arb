@@ -11,9 +11,21 @@ whether selling at each best bid would cover the split cost and taker fees.
 python3 lessons/08-outcome-sum/outcome_sum.py --events 15 --polls 30 --interval 2
 ```
 
-These are the defaults. Each run reads a fresh window. It saves the Gamma
-listing, each batch of books and the UTC start and end of each poll under
-the lesson's `data/` directory. It uses public data and places no orders.
+These are the defaults. Each run starts a new window under `data/`. To
+resume an interrupted run, pass its directory with `--run-dir`. The poll
+times show any gap. Each request records its host, query or JSON body,
+UTC start and end, and each attempt's HTTP status and `Retry-After`.
+The raw response body is saved byte for byte, with gzip compression and
+a SHA-256 digest. All requests are public reads.
+
+To collect the historical records used in the 2026-12-01 check, run these
+commands from the repository root. An interrupted run reuses saved replies.
+
+```bash
+L=lessons/08-outcome-sum
+python3 -B "$L/historical.py"
+python3 -B "$L/polygon.py"
+```
 
 ## What it does
 
@@ -123,14 +135,35 @@ the YES shares on the converted legs.
 
 ## What this lesson cannot tell
 
-The raw books and Gamma listing for 2026-11-30, 12:05:44–12:06:45 UTC,
-were unavailable for replay. In all 30 NBA polls above 1, every bid used
-covered 100 sets, ruling out a zero-size bid in those sale calculations.
-The summary omits the sizes of the other bids and all asks, as well as the
-trading flags for individual markets. It cannot show whether a zero-size
-level affected another quote or a missing flag affected market selection
-or completeness. The script did not record 429 response headers, so we
-could not check whether honoring a date in `Retry-After` would have shifted a read.
+On 2026-12-01 UTC we found no copy of the Gamma listing or raw books for
+2026-11-30, 12:05:44–12:06:45 UTC, including at the recording path above.
+The ranking, trading flags, quotes, sizes and book hashes at those reads
+cannot be recovered. The price sums, percentiles, depth, hash matches,
+fee-adjusted results and figure therefore remain unverified for that window.
+The report says every bid used in the 30 positive NBA polls covered 100
+sets. The summary omits other bid sizes, asks and individual trading flags,
+so the effect of a zero-size level or a missing flag elsewhere is unknown.
+The two earlier windows in “Reading the result” also lack raw books. The
+original request attempts and any `Retry-After` headers are unknown.
+
+Only **NBA: 2027 Champion** is named in the 12:05 window. On 2026-12-01 UTC
+we identified Gamma event 478277 through its exact title and Boston market
+2243297 (PF-249). One Polygon RPC provider, Tenderly, returned the header
+for block 98223267 at 12:06:22 UTC. Multicall3 reads pinned to its hash
+confirmed the adapter addresses, 36 questions, 36 matching YES IDs and
+0 bps for NBA. The 36 include questions outside the 30 selected outcomes.
+The other 14 event IDs are unknown, so their fees and token IDs remain
+unchecked. For the 09:41 window, the earlier report named NBA and
+**PGL Major Singapore 2026: Winner**. Both returned 0 bps at block 98217516.
+
+For the 12:05 window we queried all 36 NBA YES IDs. The price history
+returned one point for each of 30 IDs, and the trade feed returned no fills
+in those seconds (PF-94). Gamma listed 30 tradable NBA outcomes at a rate
+of 0.05 on 2026-12-01. It cannot date those trading flags or rates to the
+original reads. The historical responses also cover the two identified
+events in the 09:41 window. The headers, contract replies, market metadata,
+resolutions, price history and trade pages are saved under `data/polygon/`
+and `data/historical/`.
 
 The books do not show whether every leg would fill together at the displayed
 price and size. The calculation omits gas, order-size rules, deeper levels
@@ -140,8 +173,27 @@ resolved event was not checked.
 
 ## Offline checks
 
+Run these commands from the repository root with the evidence under `data/`.
+
 ```bash
-python3 -m unittest discover -s lessons/08-outcome-sum
+L=lessons/08-outcome-sum
+python3 -B -m unittest discover -s "$L"
+python3 -B "$L/outcome_sum.py" --offline "$L/data/fresh-20261201"
+python3 -B "$L/historical.py" --offline
+python3 -B "$L/polygon.py" --offline
+sh "$L/data/replay.sh"
 ```
 
-Regenerate the figure with `python3 lessons/08-outcome-sum/figures.py`.
+The last command rebuilds all three reports from the saved replies and
+compares each with its online output using `cmp`. All three matched byte
+for byte on 2026-12-01 UTC. The figure test regenerates the published SVG
+from its recorded summary values.
+
+A separate sample on **2026-12-01, 10:55:24–10:56:25 UTC** used the original
+sampling parameters. A fresh ranking supplied 15 events and 349 outcomes
+for 30 measured polls at a two-second target, plus the final hash check.
+All 450 event polls had hashes, and 65 matched the next read. Bids summed above 1 in 93 polls.
+Of those, 33 had depth for 100 sets and 3 covered modeled fees. None of
+those 3 matched every hash at the next read. Four events passed the buy
+filter, with no ask sum below 1 in 120 polls. The one Gamma request and
+31 CLOB requests are in `data/fresh-20261201/`.
