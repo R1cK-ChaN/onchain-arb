@@ -13,6 +13,7 @@ from events import (
     BURN, COLLECT, INITIALIZE, LAYOUT, MINT, SWAP, completed_cycle, decode_log,
     external_swaps, find_candidates, position_account, position_states, swept_collections,
 )
+from recording import atomic_write
 from replay import compare_episode
 
 FIRST, LAST, TOP = 20_000_000, 20_002_047, 5
@@ -247,19 +248,23 @@ def scan(rpc, first, last, top):
                 summary=summarize(rows), episodes=rows)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--first", type=int, default=FIRST)
     parser.add_argument("--last", type=int, default=LAST)
     parser.add_argument("--top", type=int, default=TOP)
-    parser.add_argument("--offline", action="store_true", help="use only the local RPC cache")
-    args = parser.parse_args()
-    rpc = Rpc(args.offline)
-    result = scan(rpc, args.first, args.last, args.top)
-    path = DATA / f"report-{args.first}-{args.last}-top{args.top}.json"
-    path.write_text(json.dumps(result, indent=2) + "\n")
+    parser.add_argument("--offline", action="store_true", help="rebuild the report from this window's saved RPC replies")
+    args = parser.parse_args(argv)
+    directory = DATA / f"rerun-{args.first}-{args.last}-top{args.top}"
+    rpc = Rpc(args.offline, directory=directory)
+    try:
+        result = scan(rpc, args.first, args.last, args.top)
+    finally:
+        print(f"{rpc.requests} network requests this invocation", file=sys.stderr)
+    path = directory / ("report-offline.json" if args.offline else "report.json")
+    atomic_write(path, (json.dumps(result, indent=2) + "\n").encode())
     print(json.dumps(result["summary"], indent=2))
-    print(f"{path.name} ({rpc.requests} network requests)")
+    print(path.relative_to(DATA.parent))
 
 
 if __name__ == "__main__":

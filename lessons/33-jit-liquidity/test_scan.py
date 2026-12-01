@@ -8,10 +8,11 @@ import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
-from chain import CacheMiss, FACTORY, WETH, Rpc, decode_batch, pool_ranking, word
+from chain import CHECK_URL, URL, FACTORY, MissingEvidence, WETH, Rpc, decode_batch, pool_ranking, word
 from costs import Frame
 from events import BURN, COLLECT, MINT, SWAP, decode_log, find_candidates
 from scan import analyze_block, distribution, main, mark, marked_result, shared_accounts, summarize
+from test_costs import BLOCK, TX, block, receipt
 from test_events import POOL, raw
 
 
@@ -22,11 +23,87 @@ def address(n):
 class SampleTest(unittest.TestCase):
     def test_offline_cli_defaults_to_published_window(self):
         with (tempfile.TemporaryDirectory() as tmp, patch("scan.DATA", Path(tmp)),
-              patch("sys.argv", ["scan.py", "--offline"]), patch("sys.stdout", new_callable=io.StringIO),
+              patch("sys.stdout", new_callable=io.StringIO), patch("sys.stderr", new_callable=io.StringIO),
               patch("scan.Rpc") as rpc, patch("scan.scan", return_value={"summary": {}}) as run):
-            main()
-            rpc.assert_called_once_with(True)
+            directory = Path(tmp) / "rerun-20000000-20002047-top5"
+            directory.mkdir()
+            main(["--offline"])
+            rpc.assert_called_once_with(True, directory=directory)
             run.assert_called_once_with(rpc.return_value, 20_000_000, 20_002_047, 5)
+            self.assertTrue((directory / "report-offline.json").is_file())
+
+    def test_cli_replays_both_providers_and_checks_the_final_receipt(self):
+        # The same sender minted, swapped and burned. The receipts exclude this candidate.
+        ticks = [1, -120, 60]
+        mint = raw(MINT, 0, ticks, [2, 100, 20, 200])
+        swap = raw(SWAP, 1, [2, 3], [-11, 41, 1 << 96, 1000, 0])
+        burn = raw(BURN, 2, ticks, [100, 10, 230])
+        logs = [dict(row, blockHash=BLOCK, transactionIndex="0x0", transactionHash=TX)
+                for row in (mint, swap, burn)]
+        header = dict(block(), number="0x2a", timestamp="0x1234", gasUsed="0x20", logsBloom="0x1")
+        bulk = dict(receipt(), blockNumber="0x2a", transactionIndex="0x0", logsBloom="0x1", logs=logs)
+
+        def respond(req, **options):
+            query = json.loads(req.data)
+            method, params = query["method"], query["params"]
+            if method == "eth_getBlockByNumber":
+                result = header
+            elif method == "eth_getLogs":
+                result = logs[1:2] if params[0]["topics"] == [SWAP] else logs[::2]
+            elif method == "eth_call":
+                self.assertEqual(params[1], {"blockHash": BLOCK, "requireCanonical": True})
+                # Each of the three pool fields and the factory address occupies one ABI word.
+                fields = (1, 2, 500) if "0dfe1681" in params[0]["data"] else (int(POOL, 16),)
+                words = [32, len(fields)] + [32 * len(fields) + 128 * i for i in range(len(fields))]
+                for value in fields:
+                    words.extend([1, 64, 32, value])
+                result = "0x" + b"".join(map(word, words)).hex()
+            elif method == "eth_getBlockReceipts":
+                self.assertEqual(params, [BLOCK])
+                result = [bulk]
+            elif method == "eth_getTransactionReceipt":
+                self.assertEqual((req.full_url, params), (CHECK_URL, [TX]))
+                result = dict(bulk, logs=logs[:-1]) if truncated else bulk
+            elif method == "eth_getBalance":
+                self.assertIn(params[1], [{"blockHash": h, "requireCanonical": True}
+                                          for h in (header["parentHash"], BLOCK)])
+                result = "0x0"
+            else:
+                self.fail(method)
+            body = io.BytesIO(json.dumps({"jsonrpc": "2.0", "id": query["id"], "result": result}).encode())
+            body.status, body.headers = 200, {}
+            return body
+
+        args = ["--first", "42", "--last", "42", "--top", "1"]
+        for truncated in (False, True):
+            with (self.subTest(truncated=truncated), tempfile.TemporaryDirectory() as tmp,
+                  patch("scan.DATA", Path(tmp)), patch("chain.time.sleep"),
+                  patch("sys.stdout", new_callable=io.StringIO), patch("sys.stderr", new_callable=io.StringIO)):
+                directory = Path(tmp) / "rerun-42-42-top1"
+                original = Path(tmp) / "report-42-42-top1.json"
+                original.write_bytes(b"original recording")
+                with patch("chain.urllib.request.urlopen", side_effect=respond) as network:
+                    if truncated:
+                        with self.assertRaisesRegex(ValueError, "final log list disagrees"):
+                            main(args)
+                    else:
+                        main(args)
+                    log_hosts = [call.args[0].full_url for call in network.call_args_list
+                                 if json.loads(call.args[0].data)["method"] == "eth_getLogs"]
+                    self.assertCountEqual(log_hosts, [URL, CHECK_URL] * 2)
+                with patch("chain.urllib.request.urlopen") as network:
+                    if truncated:
+                        with self.assertRaisesRegex(ValueError, "final log list disagrees"):
+                            main([*args, "--offline"])
+                        self.assertFalse((directory / "report-offline.json").exists())
+                    else:
+                        result = (directory / "report.json").read_bytes()
+                        self.assertEqual(json.loads(result)["candidate_pairs_before_sender_check"], 1)
+                        (directory / "report.json").unlink()
+                        main([*args, "--offline"])
+                        self.assertEqual((directory / "report-offline.json").read_bytes(), result)
+                    network.assert_not_called()
+                self.assertEqual(original.read_bytes(), b"original recording")
 
     def test_separate_fee_update_charges_full_receipt_and_recipient_payment(self):
         ticks = [1, -120, 60]
@@ -135,7 +212,8 @@ class SampleTest(unittest.TestCase):
 
     def test_rate_limit_waits_then_replays_without_network(self):
         busy = urllib.error.HTTPError("https://example.invalid", 429, "", {"Retry-After": "3"}, io.BytesIO(b""))
-        ok = io.BytesIO(json.dumps({"id": 1, "result": ["evidence"]}).encode())
+        ok = io.BytesIO(json.dumps({"jsonrpc": "2.0", "id": 1, "result": ["evidence"]}).encode())
+        ok.status, ok.headers = 200, {}
         with tempfile.TemporaryDirectory() as tmp, patch("chain.time.sleep") as sleep:
             rpc = Rpc(directory=Path(tmp))
             with patch("chain.urllib.request.urlopen", side_effect=[busy, ok]) as send:
@@ -144,7 +222,7 @@ class SampleTest(unittest.TestCase):
                 self.assertEqual(send.call_count, 2)
             offline = Rpc(offline=True, directory=Path(tmp))
             self.assertEqual(offline.call("eth_getLogs", [{}]), ["evidence"])
-            with self.assertRaises(CacheMiss):
+            with self.assertRaises(MissingEvidence):
                 offline.call("eth_getLogs", [{"fromBlock": "0xa"}])
             self.assertEqual(offline.requests, 0)
 

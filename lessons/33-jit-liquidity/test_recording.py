@@ -1,6 +1,7 @@
 """Replay only the evidence kept by the original single-provider recording."""
 
 import gzip
+import hashlib
 import io
 import json
 import unittest
@@ -28,12 +29,23 @@ class NumberedRecording(Rpc):
 
     def call(self, method, params, *, anchor=None, **options):
         if options.get("independent"):
-            return super().call(method, params, anchor=anchor, **options)
+            raise CacheMiss("the original recording has no independent provider")
         if method in ("eth_call", "eth_getBalance"):
             params = [*params[:-1], self.heights[params[-1]["blockHash"]]]
         elif method == "eth_getBlockReceipts":
             params = [self.heights[params[0]]]
-        result = super().call(method, params, **options)
+        query = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+        key = hashlib.sha256(json.dumps(query, sort_keys=True).encode()).hexdigest()
+        path = self.directory / f"{method}-{key}.json.gz"
+        if not path.exists():
+            failure = path.with_suffix(".error.json")
+            if failure.exists():
+                raise RuntimeError(json.loads(failure.read_text()))
+            raise CacheMiss(f"missing original request {path.name}")
+        with gzip.open(path, "rt") as src:
+            result = json.load(src)
+        if options.get("decode"):
+            return options["decode"](result)
         if method == "eth_getBlockByNumber":
             self.heights[result["hash"]] = result["number"]
             self.heights[result["parentHash"]] = hex(int(result["number"], 16) - 1)

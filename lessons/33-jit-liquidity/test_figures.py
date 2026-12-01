@@ -24,17 +24,26 @@ class FiguresTest(unittest.TestCase):
                     self.assertRegex(alt, rf"(?<!\d){negative}\D+{positive}(?!\d)")
 
     def test_outcomes_match_positions_in_cached_report(self):
-        report = Path(__file__).resolve().parent / "data" / "report-20000000-20002047-top5.json"
-        if not report.is_file():
+        data = Path(__file__).resolve().parent / "data"
+        reports = [p for p in (data / "report-20000000-20002047-top5.json",
+                               data / "rerun-20000000-20002047-top5" / "report.json") if p.is_file()]
+        if not reports:
             self.skipTest("the published window's report is not cached")
-        rows = json.loads(report.read_text())["episodes"]
-        for has_swap, (label, negative, positive) in zip((True, False), OUTCOMES, strict=True):
-            remainders = [row["marked"]["remainder_wei"] for row in rows
-                          if bool(row["lp_tx_same_pool_swap_logs"]) == has_swap
-                          and row["marked"]["remainder_wei"] is not None]
-            with self.subTest(group=label):
-                self.assertEqual(negative, sum(n < 0 for n in remainders))
-                self.assertEqual(positive, sum(n > 0 for n in remainders))
+        for report in reports:
+            result = json.loads(report.read_text())
+            rows = result["episodes"]
+            for has_swap, (label, negative, positive) in zip((True, False), OUTCOMES, strict=True):
+                remainders = [row["marked"]["remainder_wei"] for row in rows
+                              if bool(row["lp_tx_same_pool_swap_logs"]) == has_swap
+                              and row["marked"]["remainder_wei"] is not None]
+                with self.subTest(report=report.name, group=label):
+                    self.assertEqual(negative, sum(n < 0 for n in remainders))
+                    self.assertEqual(positive, sum(n > 0 for n in remainders))
+            with self.subTest(report=report.name, group="shared receipts"):
+                groups = result["summary"]["shared_transaction_groups"]
+                self.assertEqual([len(group["mint_logs"]) for group in groups], [2, 2, 2])
+                self.assertEqual(sum(group["remainder_wei"] < 0 for group in groups), 1)
+                self.assertEqual(sum(group["remainder_wei"] > 0 for group in groups), 2)
 
     def test_script_reproduces_saved_figures(self):
         lesson = Path(__file__).resolve().parent

@@ -1,17 +1,16 @@
 """Read-only, cached mainnet RPC and Multicall3 (PF-22)."""
 
-import gzip
-import hashlib
 import http.client
 import json
-import os
 import re
-import tempfile
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+
+from recording import MissingEvidence, RequestRecord
 
 DATA = Path(__file__).resolve().parent / "data"
 URL = "https://eth.drpc.org"
@@ -105,91 +104,128 @@ class BlockState:
         return self.rpc.multicall(self.hashes[height], calls)
 
 
+class Unavailable(RuntimeError):
+    """A recorded transport or RPC failure, including a possible retry."""
+
+    def __init__(self, message, retry=False):
+        super().__init__(message)
+        self.retry = retry
+
+
+def rate_limited(detail):
+    return any(s in str(detail).lower() for s in ("rate limit", "too many requests", "429"))
+
+
+def checked_result(query, attempt, raw, decode):
+    method = query["method"]
+    if attempt.get("transport_error") is not None:
+        raise Unavailable(f"{method}: {attempt['transport_error']}", retry=True)
+    status = attempt["status"]
+    if status != 200:
+        detail = raw[:2048].decode(errors="replace")
+        retry = status in (429, 502, 503, 504) or rate_limited(detail)
+        raise Unavailable(f"{method}: HTTP {status} {detail}", retry)
+    try:
+        obj = json.loads(raw)
+    except ValueError as exc:
+        raise Unavailable(f"{method}: invalid JSON: {exc}", retry=True) from exc
+    reply_id = obj.get("id") if isinstance(obj, dict) else None
+    if type(reply_id) is not int or reply_id != query["id"]:
+        raise ValueError(f"{method} expected response ID {query['id']}, got {reply_id!r}")
+    if obj.get("jsonrpc") != "2.0" or ("result" in obj) == ("error" in obj):
+        raise ValueError(f"{method}: invalid JSON-RPC envelope")
+    if "error" in obj:
+        error = obj["error"]
+        retry = isinstance(error, dict) and error.get("code") in (429, -32005)
+        raise Unavailable(f"{method}: {error}", retry or rate_limited(error))
+    result = obj["result"]
+    if result is None:
+        raise Unavailable(f"{method}: returned null")
+    return decode(result) if decode else result
+
+
+def fetch_attempt(request):
+    attempt = dict(utc=datetime.now(timezone.utc).isoformat(), status=None, retry_after=None, headers=[])
+    raw = None
+    try:
+        try:
+            response = urllib.request.urlopen(request, timeout=45)
+        except urllib.error.HTTPError as exc:
+            response = exc
+        with response:
+            attempt["status"] = response.status
+            attempt["headers"] = list(response.headers.items())
+            attempt["retry_after"] = response.headers.get("Retry-After")
+            raw = response.read()
+    except (OSError, http.client.HTTPException, EOFError) as exc:
+        attempt["transport_error"] = str(exc)
+        if isinstance(exc, http.client.IncompleteRead):
+            raw = exc.partial
+    return attempt, raw
+
+
 class Rpc:
     def __init__(self, offline=False, directory=DATA):
         self.offline = offline
-        self.directory = directory / "rpc" / "v2"
-        if not offline:
-            self.directory.mkdir(parents=True, exist_ok=True)
+        self.directory = directory / "evidence"
         self.requests = 0
+        self.unavailable = set()
 
     def call(self, method, params, *, refresh=False, independent=False, anchor=None, decode=None):
         query = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
-        payload = json.dumps(query, sort_keys=True).encode()
-        key = hashlib.sha256(payload).hexdigest()
-        source = "mevblocker-" if independent else ""
-        if anchor is not None:
-            source += canonical(anchor)["blockHash"] + "-"
-        path = self.directory / f"{source}{method}-{key}.json.gz"
-        failure = path.with_suffix(".error.json")
-        if (self.offline and method in ("trace_transaction", "debug_traceTransaction")
-                and not path.exists() and not failure.exists()):
-            path = self.directory.parent / path.name
-        if method == "eth_getBlockByNumber" and not self.offline:
-            refresh = True
-        if path.exists() and not refresh:
+        url = CHECK_URL if independent else URL
+        record = RequestRecord(self.directory, url, query, canonical(anchor)["blockHash"] if anchor else None)
+        if self.offline or (not refresh and record.attempts):
             try:
-                with gzip.open(path, "rt") as src:
-                    result = json.load(src)
-                return decode(result) if decode else result
-            except (ValueError, OSError, EOFError):
+                attempt, raw = record.last_reply()
+                outcome = attempt["outcome"]
+                reuse_failure = outcome == "unavailable" and (self.offline or record.path in self.unavailable)
+                if outcome == "ok" or reuse_failure:
+                    try:
+                        value = checked_result(query, attempt, raw, decode)
+                    except Unavailable as exc:
+                        if reuse_failure:
+                            raise
+                        raise MissingEvidence(f"successful record contains a failed reply: {record.path}") from exc
+                    if reuse_failure:
+                        raise MissingEvidence(f"failure record contains a successful reply: {record.path}")
+                    return value
                 if self.offline:
-                    raise
-        if self.offline:
-            if failure.exists():
-                raise RuntimeError(json.loads(failure.read_text()))
-            raise CacheMiss(f"missing cached {path.name}")
-
-        def unavailable(reason):
-            message = f"{method}: {reason}"
-            failure.write_text(json.dumps(message))
-            return RuntimeError(message)
-        req = urllib.request.Request(CHECK_URL if independent else URL, data=payload, headers={
+                    raise MissingEvidence(f"no accepted reply for {record.path}")
+            except (MissingEvidence, ValueError, KeyError, TypeError) as exc:
+                if self.offline:
+                    raise MissingEvidence(f"cannot replay {record.path}: {exc}") from exc
+        req = urllib.request.Request(url, data=json.dumps(query, sort_keys=True).encode(), headers={
             "Content-Type": "application/json", "User-Agent": "onchain-arb-lesson-33",
         })
-        for attempt in range(5):
+        for retry in range(5):
             time.sleep(0.3)
             self.requests += 1
+            attempt, raw = fetch_attempt(req)
             try:
-                with urllib.request.urlopen(req, timeout=45) as reply:
-                    obj = json.load(reply)
-            except urllib.error.HTTPError as exc:
-                detail = exc.read(2048).decode(errors="replace")
-                limited = any(x in detail.lower() for x in ("rate limit", "too many requests", "429"))
-                if (exc.code not in (429, 502, 503, 504) and not limited) or attempt == 4:
-                    raise unavailable(f"HTTP {exc.code} {detail}") from exc
-                time.sleep(retry_delay(exc.headers.get("Retry-After"), attempt))
-                continue
-            except (OSError, http.client.IncompleteRead, EOFError, json.JSONDecodeError) as exc:
-                if attempt == 4:
-                    raise unavailable(str(exc)) from exc
-                time.sleep(2 ** (attempt + 1))
-                continue
-            reply_id = obj.get("id") if isinstance(obj, dict) else None
-            if type(reply_id) is not int or reply_id != query["id"]:
-                raise RuntimeError(f"{method} expected response ID {query['id']}, got {reply_id!r}")
-            error = obj.get("error")
-            if error:
-                limited = isinstance(error, dict) and error.get("code") in (429, -32005)
-                if attempt < 4 and (limited or any(x in str(error).lower()
-                                                   for x in ("rate limit", "too many requests", "429"))):
-                    time.sleep(2 ** (attempt + 1))
-                    continue
-                raise unavailable(error)
-            result = obj["result"]
-            if result is None:
-                raise unavailable("returned null")
-            value = decode(result) if decode else result
-            with tempfile.NamedTemporaryFile(dir=self.directory, delete=False) as tmp:
-                tmp.write(gzip.compress(json.dumps(result).encode()))
-            os.replace(tmp.name, path)
-            return value
+                value = checked_result(query, attempt, raw, decode)
+            except Unavailable as exc:
+                again = exc.retry and retry < 4
+                attempt["outcome"] = "retry" if again else "unavailable"
+                record.save(attempt, raw)
+                if not again:
+                    self.unavailable.add(record.path)
+                    raise
+                time.sleep(retry_delay(attempt["retry_after"], retry))
+            except (ValueError, KeyError, TypeError) as exc:
+                attempt.update(outcome="invalid", validation_error=str(exc))
+                record.save(attempt, raw)
+                raise MissingEvidence(f"invalid reply for {record.path}: {exc}") from exc
+            else:
+                attempt["outcome"] = "ok"
+                record.save(attempt, raw)
+                return value
 
     def multicall(self, block, calls):
         if not calls:
             return []
         if isinstance(block, int):
-            header = self.call("eth_getBlockByNumber", [hex(block), False])
+            header = self.call("eth_getBlockByNumber", [hex(block), False], refresh=True)
             if int(header["number"], 16) != block:
                 raise ValueError("unexpected block number for Multicall")
             block = header["hash"]

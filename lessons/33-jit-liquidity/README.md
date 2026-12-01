@@ -10,7 +10,7 @@ From the repository root, with Python 3.10 or later:
 python3 lessons/33-jit-liquidity/scan.py
 ```
 
-The defaults are `--first 20000000 --last 20002047 --top 5`. Both endpoint blocks are included. The scanner checks finality and compares 100-block log queries from the free dRPC and MEV Blocker endpoints. It batches contract reads with Multicall3 at a canonical block hash (PF-22, PF-200) and backs off on rate limits. It caches the responses under `data/rpc/v2/` and writes a per-position JSON report under `data/`. A cold run needs historical pool state and transaction traces.
+The defaults are `--first 20000000 --last 20002047 --top 5`. Both endpoint blocks are included. The scanner checks finality and compares 100-block log queries from the free dRPC and MEV Blocker endpoints. It batches contract reads with Multicall3 at a canonical block hash (PF-22, PF-200) and backs off on rate limits. The default run saves its evidence and per-position `report.json` in `data/rerun-20000000-20002047-top5/`. Run the same command after an interruption to continue from saved replies. A cold run needs historical pool state and transaction traces.
 
 ## What it does
 
@@ -21,6 +21,10 @@ The defaults are `--first 20000000 --last 20002047 --top 5`. Both endpoint block
 5. Rebuild the pool from its parent state and earlier logs. Replay each traced swap with its direction, signed amount and price limit. Check input, output, ending price, tick and active liquidity against the Swap event. Measure the deposit's share at entry and at each verified paid step. After a partial burn of a single deposit, use its remaining liquidity. Removing the deposit would leave that burn unfunded, so the scanner reports only the observed share for those swaps. Where the comparison is possible, remove the mint and replay the same call. Carry the alternate state forward while the calls are verified and fill the same fixed input or output. If a fill changes, later swaps start at their observed pre-swap prices. Label those comparisons conditional and exclude them from the better, worse and equal counts. See PF-56 through PF-58, PF-75 and PF-273.
 
 For each candidate block, the scanner checks log order, receipt and block blooms, cumulative execution gas and total blob gas. Starting at the last transaction in the header, it requests receipts by hash from the second provider through the last receipt with logs. It checks each trace's root sender and target against the receipt, along with any transaction or block hash in the trace. The two recipient balance reads use the parent and child hashes from the same header. See PF-179, PF-200, PF-236 and PF-435.
+
+On 2026-12-01 UTC, a fresh scan reproduced the published results for blocks 20,000,000–20,002,047. Both providers returned the same events for all 42 log queries. Across the 97 candidate blocks, all 1,302 Swap logs from all emitters matched the bulk receipts. Receipts fetched by transaction hash from MEV Blocker confirmed the end of each block's log sequence. State and balance requests used block hashes.
+
+The recording keeps the compressed response bodies, including JSON-RPC IDs, and each request's provider, query, UTC time, HTTP status, headers and retry history. Offline replay reproduced the online report byte for byte. Only the height and hash of the finalized block at scan time differed from the old report. The regenerated ledger and figure matched the published files byte for byte.
 
 ## Observed
 
@@ -68,9 +72,7 @@ Adding the 96 individual remainders and the three paired remainders gives the sa
 
 ## What this lesson cannot tell
 
-The original recording for blocks 20,000,000–20,002,047 has 42 range replies from one provider. Within the 97 candidate blocks, the Swap lists match the bulk receipts across all emitters. A missing event elsewhere could have kept a block out of the sample. The archive also lacks separate receipts by hash for the final log check. A missing suffix can leave the log indices and blooms consistent (PF-179).
-
-The original pool and balance requests selected state by height. Their returned values can be replayed, but their block hashes cannot be independently recovered from those values. The cache kept RPC results without the reply IDs, HTTP headers or retry history.
+Historical pool state, factory reads, balances and transaction traces came from one provider, dRPC.
 
 The count covers five pools in blocks 20,000,000–20,002,047. Different senders can have the same controller, so the count cannot establish how many independent providers traded around other people. Failed bundles leave no swap in the window. Other trades, separate payments and off-chain hedges can change a provider's profit. Selling the inventory at the price used to value it was not tested. [Uniswap's JIT liquidity study](https://blog.uniswap.org/jit-liquidity).
 
@@ -95,7 +97,14 @@ python3 -B -m unittest -v test_recording
 python3 -B ledger.py data/report-20000000-20002047-top5.json | cmp - observations.md
 ```
 
-With a cache from a new scan, `python3 -B scan.py --offline` also requires both providers' range lists, the separate receipts for the final log check and the hash-selected pool state.
+To replay the new recording, run these commands from the lesson directory. The scanner reads the recorded replies, repeats the online checks and writes a second report. The first comparison checks every byte of the two reports. The second regenerates the published ledger.
+
+```bash
+run=data/rerun-20000000-20002047-top5
+python3 -B scan.py --offline --first 20000000 --last 20002047 --top 5
+cmp "$run/report.json" "$run/report-offline.json"
+python3 -B ledger.py "$run/report-offline.json" | cmp - observations.md
+```
 
 The JSON records the block times, pool counts and each swap comparison. From the same directory, sum the window account in wei and cross-check it against the individual and paired remainders.
 
@@ -104,7 +113,7 @@ python3 -B - <<'PYTHON'
 import json
 from pathlib import Path
 
-report = json.loads(Path("data/report-20000000-20002047-top5.json").read_text())
+report = json.loads(Path("data/rerun-20000000-20002047-top5/report.json").read_text())
 rows = report["episodes"]
 receipts = {tx["hash"]: tx for row in rows for tx in row["costs"]["txs"]}
 gross = sum(row["marked"]["gross"] for row in rows)
