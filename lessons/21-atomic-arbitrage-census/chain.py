@@ -124,12 +124,9 @@ def check_final_log(height, hashes, receipts):
             if not reference or any(reference.get(k) != receipt[k] for k in identity):
                 raise ValueError(f"wrong separate receipt for the final log check at {height}, index {i}")
             logs = reference.get("logs")
-            if not isinstance(logs, list) or len(logs) != len(receipt["logs"]):
-                raise ValueError(f"final log count disagrees at {height}, index {i}")
+            if not isinstance(logs, list) or logs != receipt["logs"]:
+                raise ValueError(f"final log list disagrees at {height}, index {i}")
             if logs:
-                last = receipt["logs"][-1]
-                if any(logs[-1].get(k) != last[k] for k in (*identity, "logIndex")):
-                    raise ValueError(f"final log does not match the separate receipt at {height}")
                 return
         # Only read a batch if the block ends in transactions with no logs.
         end = start
@@ -190,8 +187,8 @@ def compact_block(height, header, receipts):
 
 
 def get_block(height, offline=False):
-    # Earlier snapshots did not independently locate the block's final log.
-    path = DATA / "blocks-v3" / f"block-{height}.json.gz"
+    # Earlier snapshots did not compare the full log list in the final log-bearing receipt.
+    path = DATA / "blocks-v4" / f"block-{height}.json.gz"
     if offline:
         if not path.exists():
             raise FileNotFoundError(f"no checked receipt cache for block {height}; run online first")

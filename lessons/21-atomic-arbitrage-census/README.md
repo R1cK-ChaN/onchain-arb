@@ -33,8 +33,9 @@ contain no HTTP headers, so we cannot tell whether either endpoint sent a date.
 
 The lesson caches the checked receipts and pool reads in its ignored `data/`
 directory. An online run checks each cached block against the current header
-at that height and fetches fresh receipts if the hash has changed. Older
-receipt caches need one online run to verify the end of each block's logs.
+at that height and fetches fresh receipts if the hash has changed. Run once
+online to replace an older receipt cache with one that passed the full log
+comparison for the last receipt with logs in each block.
 `--offline` replays the saved chain without consulting either provider.
 
 ## What it does
@@ -44,8 +45,9 @@ receipt caches need one online run to verify the end of each block's logs.
    with its bloom to see whether they agree on the presence of logs, then
    compare the combined bloom with the header. For a block with logs, start
    at the end of the header's transaction list and read receipts by transaction
-   hash until one has logs. Its transaction and final log index must match
-   the end of the bulk logs (PF-179). Stop on a mismatch. Check parent hashes
+   hash until one has logs (PF-179). For that transaction, the two receipts
+   must have the same logs in the same order, including the event data and
+   each log's `removed` flag. Stop on a mismatch. Check parent hashes
    across the range and the expected end hash for the published sample or `--recent`.
 2. Collect the two supported swap signatures. In successful receipts with at
    least two such logs, read each emitting pool's token addresses through
@@ -164,10 +166,12 @@ a change over time from a difference in what the two methods count.
   blocks. An intervening swap shows order and direction. It cannot establish
   intent, identify a private bundle or show what the middle trader would
   have received at a different position.
-- The separate receipt reads check where the log sequence ends. The event
-  amounts come from the bulk response. Both methods use the same provider,
-  and a shared error can pass. The script does not rebuild the receipt trie
-  to verify the block's receipts root.
+- Only the last receipt with logs in each block gets this second check of
+  its log contents. Both reads use the same provider, so a shared error can
+  pass. The script does not rebuild the receipt trie to verify the block's
+  receipts root. The saved table for blocks 26,527,839–26,527,888 gives each
+  match's position and gain. Without the original receipt pairs, we cannot
+  tell whether their logs disagreed during that scan.
 
 ## Offline checks
 

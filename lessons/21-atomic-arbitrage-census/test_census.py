@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import census
 import chain
-from detect import V2_TOPIC
+from detect import V2_TOPIC, receipt_cycle
 
 
 def synthetic_block():
@@ -126,6 +126,31 @@ class CensusTest(unittest.TestCase):
                  self.assertRaisesRegex(ValueError, "final log"):
                 chain.compact_block(10, header, receipts)
 
+    def test_final_receipt_checks_swap_output_and_removal_flag(self):
+        header, receipts, pairs = synthetic_block()
+        bulk = receipts[-1]
+        first, last = bulk["logs"]
+        data = "0x" + "".join(f"{amount:064x}" for amount in (0, 200, 100, 0))
+        break_even = dict(bulk, logs=[first, dict(last, data=data)])
+        removed = dict(bulk, logs=[first, dict(last, removed=True)])
+        self.assertEqual(receipt_cycle(bulk, pairs)[0], "arbitrage")
+        self.assertEqual(receipt_cycle(break_even, pairs)[0], "no_gain")
+        for field, separate in (("data", break_even), ("removed", removed)):
+            with self.subTest(field=field), \
+                 patch.object(chain, "rpc_batch", return_value=[separate]), \
+                 self.assertRaisesRegex(ValueError, "final log"):
+                chain.compact_block(10, header, receipts)
+
+    def test_final_receipt_checks_an_earlier_non_swap_log(self):
+        header, receipts, _ = synthetic_block()
+        bulk = receipts[-1]
+        first, last = bulk["logs"]
+        first["topics"] = []
+        separate = dict(bulk, logs=[dict(first, address=last["address"]), last])
+        with patch.object(chain, "rpc_batch", return_value=[separate]), \
+             self.assertRaisesRegex(ValueError, "final log"):
+            chain.compact_block(10, header, receipts)
+
     def test_all_logs_missing_rejected_and_truly_empty_block_accepted(self):
         header, receipts, _ = synthetic_block()
         receipts[1]["logs"].clear()
@@ -203,6 +228,7 @@ class CacheReorgTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(chain, "DATA", Path(directory)):
             chain.save_cache(Path(directory) / "block-11.json.gz", {"hash": "unchecked"})
             chain.save_cache(Path(directory) / "blocks-v2" / "block-11.json.gz", {"hash": "old-check"})
+            chain.save_cache(Path(directory) / "blocks-v3" / "block-11.json.gz", {"hash": "index-only"})
             with self.assertRaises(FileNotFoundError):
                 chain.get_block(11, offline=True)
 
