@@ -16,11 +16,11 @@ python3 lessons/21-atomic-arbitrage-census/census.py --summary
 The default is the observed window below. The CLI prints one JSON object.
 Omit `--summary` to include its `transactions` array. Each match has one
 entry listing its pools, token addresses, integer amounts, sender, target,
-execution fee and place in its block. The following commands replay a cached
+execution fee and place in its block. These commands collect the published
 range and sample a new finalized window.
 
 ```sh
-python3 lessons/21-atomic-arbitrage-census/census.py --blocks 26527839 26527888 --offline
+python3 lessons/21-atomic-arbitrage-census/census.py --blocks 26527839 26527888
 python3 lessons/21-atomic-arbitrage-census/census.py --recent 50 --summary
 ```
 
@@ -28,15 +28,20 @@ PublicNode supplies headers and receipts. The public dRPC endpoint supplies
 pool reads. Both are free and require no account. After HTTP 429, the script
 retries the same request. It extends its usual wait if `Retry-After` asks for
 more time, in seconds or as an HTTP date. If retries run out, the scan stops
-before reporting any counts. The saved results for blocks 26,527,839–26,527,888
-contain no HTTP headers, so we cannot tell whether either endpoint sent a date.
+before reporting any counts.
 
-The lesson caches the checked receipts and pool reads in its ignored `data/`
-directory. An online run checks each cached block against the current header
-at that height and fetches fresh receipts if the hash has changed. Run once
-online to replace an older receipt cache with one that passed the full log
-comparison for the last receipt with logs in each block.
-`--offline` replays the saved chain without consulting either provider.
+The ignored `data/blocks-raw/` directory holds each full block header, its
+transaction hashes, the full block receipts and each batch of receipts read
+by transaction hash. `data/multicall/` holds the pool addresses, call data,
+block hash and raw return bytes for each batch. `data/http-attempts.jsonl`
+records the request, HTTP status, `Retry-After` value and attempt number.
+An interrupted scan can resume. It rechecks the header at each cached height
+and reuses the saved replies for that hash.
+
+On 2026-12-01 UTC, a fresh read of blocks 26,527,839–26,527,888 took 189
+HTTP requests. A second online run reused the receipts and pool replies and
+reread 50 headers. All 239 requests returned HTTP 200 on the first attempt.
+Neither endpoint sent `Retry-After` during these runs.
 
 ## What it does
 
@@ -45,8 +50,9 @@ comparison for the last receipt with logs in each block.
    with its bloom to see whether they agree on the presence of logs, then
    compare the combined bloom with the header. For a block with logs, start
    at the end of the header's transaction list and read receipts by transaction
-   hash until one has logs (PF-179). For that transaction, the two receipts
-   must have the same logs in the same order, including the event data and
+   hash until one has logs (PF-179). Compare every receipt returned by
+   these batches with its copy in the full block receipts. The two must
+   have the same logs in the same order, including the event data and
    each log's `removed` flag. Stop on a mismatch. Check parent hashes
    across the range and the expected end hash for the published sample or `--recent`.
 2. Collect the two supported swap signatures. In successful receipts with at
@@ -166,20 +172,29 @@ a change over time from a difference in what the two methods count.
   blocks. An intervening swap shows order and direction. It cannot establish
   intent, identify a private bundle or show what the middle trader would
   have received at a different position.
-- Only the last receipt with logs in each block gets this second check of
-  its log contents. Both reads use the same provider, so a shared error can
-  pass. The script does not rebuild the receipt trie to verify the block's
-  receipts root. The saved table for blocks 26,527,839–26,527,888 gives each
-  match's position and gain. Without the original receipt pairs, we cannot
-  tell whether their logs disagreed during that scan.
+- The second read covers receipts at the end of each block. Both receipt
+  calls use the same provider, so a shared error can pass. The script does
+  not rebuild the receipt trie to verify the block's receipts root.
 
 ## Offline checks
 
-Regenerate the figure with `python3 lessons/21-atomic-arbitrage-census/figures.py`.
+After collecting the range once, replay it from the raw replies. The replay
+checks the receipt pairs and blooms again and decodes the saved pool replies.
 
 ```sh
+python3 lessons/21-atomic-arbitrage-census/census.py --blocks 26527839 26527888 --offline
+python3 lessons/21-atomic-arbitrage-census/figures.py
 python3 -m unittest discover -s lessons/21-atomic-arbitrage-census
 ```
+
+In the 2026-12-01 UTC replay, all 13,068 receipt blooms agreed with their
+log lists on the presence of logs. All 50 combined blooms matched their
+block headers. The last-receipt check ran in all 50 blocks. The 426 pairs
+had identical log lists.
+The online and offline JSON matched byte for byte. They reproduced the
+published counts, amounts and positions, all 10 transaction rows and both
+worked examples. The figure's three counts agreed and its regenerated SVG
+matched the published bytes.
 
 The hand-made receipts cover two- and three-pool cycles, a plain swap, an
 open multi-hop trade, a losing cycle and a sandwich unwind. They also

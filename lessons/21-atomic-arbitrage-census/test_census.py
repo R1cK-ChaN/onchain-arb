@@ -1,6 +1,9 @@
 """Check coverage, pinning and report units without contacting an endpoint."""
 
 from copy import deepcopy
+from contextlib import redirect_stdout
+import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -48,6 +51,39 @@ def individual_receipts(receipts):
 
 
 class CensusTest(unittest.TestCase):
+    def test_cli_replays_the_complete_report_without_network(self):
+        header, receipts, _ = synthetic_block()
+        # Four successful ABI returns: the two pools each hold WETH and token 7.
+        tokens = (int(census.WETH, 16), 7) * 2
+        words = [32, 4, 128, 256, 384, 512]
+        for token in tokens:
+            words.extend([1, 64, 32, token])
+        results = {
+            "eth_getBlockByNumber": header,
+            "eth_getBlockReceipts": receipts,
+            "eth_getTransactionReceipt": receipts[-1],
+            "eth_call": "0x" + "".join(f"{word:064x}" for word in words),
+        }
+
+        def rpc(calls, *args):
+            return [results[method] for method, _ in calls]
+
+        args = ["census.py", "--blocks", "10", "10"]
+        with tempfile.TemporaryDirectory() as directory, patch.object(chain, "DATA", Path(directory)):
+            with patch.object(chain, "rpc_batch", side_effect=rpc), patch("sys.argv", args), \
+                    redirect_stdout(io.StringIO()) as online:
+                census.main()
+            with patch.object(chain, "rpc_batch", side_effect=AssertionError("network access")), \
+                    patch("sys.argv", [*args, "--offline"]), redirect_stdout(io.StringIO()) as offline:
+                census.main()
+        self.assertEqual(offline.getvalue(), online.getvalue())
+        report = json.loads(offline.getvalue())
+        self.assertEqual(report["receipts"], 2)
+        self.assertEqual(report["final_log_check_blocks"], 1)
+        self.assertEqual(report["final_receipt_pairs_checked"], 1)
+        match, = report["transactions"]
+        self.assertEqual((match["hash"], match["gross_raw"]), ("round-trip", 5))
+
     def test_scan_counts_every_receipt_and_charges_only_the_matched_transaction(self):
         header, receipts, pairs = synthetic_block()
         with patch.object(chain, "rpc_batch", return_value=[receipts[1]]) as rpc:
@@ -229,8 +265,110 @@ class CacheReorgTest(unittest.TestCase):
             chain.save_cache(Path(directory) / "block-11.json.gz", {"hash": "unchecked"})
             chain.save_cache(Path(directory) / "blocks-v2" / "block-11.json.gz", {"hash": "old-check"})
             chain.save_cache(Path(directory) / "blocks-v3" / "block-11.json.gz", {"hash": "index-only"})
+            chain.save_cache(Path(directory) / "blocks-v4" / "block-11.json.gz", {"hash": "filtered"})
             with self.assertRaises(FileNotFoundError):
                 chain.get_block(11, offline=True)
+
+
+class BlockEvidenceTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        directory = Path(temporary.name)
+        cache = patch.object(chain, "DATA", directory)
+        cache.start()
+        self.addCleanup(cache.stop)
+        self.evidence = directory / "blocks-raw" / "10"
+        self.header, self.receipts, _ = synthetic_block()
+        # One trailing empty receipt forces a second batch that also returns
+        # the receipt before the last log-bearing transaction.
+        self.header["transactions"].append("tail")
+        self.receipts.append(dict(self.receipts[0], transactionHash="tail", transactionIndex="0x2"))
+        self.header["extraData"] = "0x1234"
+        self.receipts[1]["logs"][0].update(topics=[], removed=False)
+        self.bulk = list(reversed(self.receipts))
+
+    def test_raw_block_and_each_reference_batch_survive_interruption(self):
+        with patch.object(chain, "rpc_batch", side_effect=[
+            [self.header, self.bulk], [self.receipts[2]], OSError("interrupted")
+        ]), self.assertRaisesRegex(OSError, "interrupted"):
+            chain.get_block(10)
+        self.assertEqual(chain.read_cache(self.evidence / "block.json.gz"),
+                         {"header": self.header, "receipts": self.bulk})
+        self.assertEqual(chain.read_cache(self.evidence / "by-hash-2.json.gz"),
+                         {"blockHash": "block-a", "transactions": ["tail"],
+                          "receipts": [self.receipts[2]]})
+        with patch.object(chain, "rpc_batch", side_effect=AssertionError("offline network access")), \
+             self.assertRaisesRegex(FileNotFoundError, "separate receipts"):
+            chain.get_block(10, offline=True)
+        with patch.object(chain, "rpc_batch", side_effect=[
+            [self.header], [self.receipts[1], self.receipts[0]]
+        ]) as rpc:
+            block = chain.get_block(10)
+        self.assertEqual([call.args[0] for call in rpc.call_args_list], [
+            [("eth_getBlockByNumber", ["0xa", False])],
+            [("eth_getTransactionReceipt", ["round-trip"]), ("eth_getTransactionReceipt", ["plain"])],
+        ])
+        self.assertEqual(chain.read_cache(self.evidence / "by-hash-1.json.gz"),
+                         {"blockHash": "block-a", "transactions": ["round-trip", "plain"],
+                          "receipts": [self.receipts[1], self.receipts[0]]})
+        self.assertEqual(block["final_receipt_pairs_checked"], 3)
+        with patch.object(chain, "rpc_batch", side_effect=AssertionError("offline network access")):
+            self.assertEqual(chain.get_block(10, offline=True), block)
+            path = self.evidence / "by-hash-1.json.gz"
+            saved = chain.read_cache(path)
+            saved["receipts"][-1]["logs"] = [self.receipts[1]["logs"][0]]
+            chain.save_cache(path, saved)
+            with self.assertRaisesRegex(ValueError, "final log list disagrees"):
+                chain.get_block(10, offline=True)
+
+    def test_failed_pair_is_retained_and_full_non_swap_data_is_compared_offline(self):
+        separate = deepcopy(self.receipts[1])
+        separate["logs"][0]["data"] = "0xbeef"
+        with patch.object(chain, "rpc_batch", side_effect=[
+            [self.header, self.bulk], [self.receipts[2]], [separate, self.receipts[0]]
+        ]), self.assertRaisesRegex(ValueError, "final log list disagrees"):
+            chain.get_block(10)
+        self.assertEqual(chain.read_cache(self.evidence / "by-hash-1.json.gz")["receipts"][0], separate)
+        with patch.object(chain, "rpc_batch", side_effect=AssertionError("offline network access")), \
+             self.assertRaisesRegex(ValueError, "final log list disagrees"):
+            chain.get_block(10, offline=True)
+
+    def test_offline_rechecks_receipt_and_block_blooms(self):
+        with patch.object(chain, "rpc_batch", side_effect=[
+            [self.header, self.bulk], [self.receipts[2]], [self.receipts[1], self.receipts[0]]
+        ]):
+            chain.get_block(10)
+        for corrupt_header in (False, True):
+            header, receipts = deepcopy((self.header, self.bulk))
+            if corrupt_header:
+                header["logsBloom"] = "0x2"
+            else:
+                receipts[1]["logsBloom"] = "0x0"
+            chain.save_cache(self.evidence / "block.json.gz", {"header": header, "receipts": receipts})
+            with self.subTest(corrupt_header=corrupt_header), \
+                 patch.object(chain, "rpc_batch", side_effect=AssertionError("offline network access")), \
+                 self.assertRaisesRegex(ValueError, "bloom"):
+                chain.get_block(10, offline=True)
+
+    def test_replacement_block_gets_its_own_receipt_pairs(self):
+        with patch.object(chain, "rpc_batch", side_effect=[
+            [self.header, self.bulk], [self.receipts[2]], [self.receipts[1], self.receipts[0]]
+        ]):
+            chain.get_block(10)
+        self.header["hash"] = "replacement"
+        for receipt in self.receipts:
+            receipt["blockHash"] = "replacement"
+            for log in receipt["logs"]:
+                log["blockHash"] = "replacement"
+        with patch.object(chain, "rpc_batch", side_effect=[
+            [self.header], [self.bulk], [self.receipts[2]], [self.receipts[1], self.receipts[0]]
+        ]) as rpc:
+            refreshed = chain.get_block(10)
+        self.assertEqual(rpc.call_count, 4)
+        self.assertEqual(refreshed["hash"], "replacement")
+        with patch.object(chain, "rpc_batch", side_effect=AssertionError("offline network access")):
+            self.assertEqual(chain.get_block(10, offline=True), refreshed)
 
 
 if __name__ == "__main__":

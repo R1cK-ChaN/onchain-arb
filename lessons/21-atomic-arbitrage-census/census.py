@@ -100,6 +100,7 @@ def scan(first, last, offline=False, end_hash=None):
     outcomes = Counter()
     matches = []
     previous = None
+    checked_blocks = checked_pairs = 0
     for height in range(first, last + 1):
         block = chain.get_block(height, offline=offline)
         if block["number"] != height or (previous and previous != block["parentHash"]):
@@ -107,6 +108,9 @@ def scan(first, last, offline=False, end_hash=None):
         if height == last and end_hash and block["hash"] != end_hash:
             raise ValueError(f"block {height} does not have the pinned end hash")
         previous = block["hash"]
+        pair_count = block["final_receipt_pairs_checked"]
+        checked_blocks += pair_count > 0
+        checked_pairs += pair_count
         if height == first:
             start = block_stamp(block)
         receipts = block["receipts"]
@@ -125,6 +129,8 @@ def scan(first, last, offline=False, end_hash=None):
         "last_block": block_stamp(block),
         "blocks": last - first + 1,
         "receipts": sum(outcomes.values()),
+        "final_log_check_blocks": checked_blocks,
+        "final_receipt_pairs_checked": checked_pairs,
         "receipts_by_result": dict(sorted(outcomes.items())),
         **summarize(matches),
         "transactions": matches,
