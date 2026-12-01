@@ -6,33 +6,51 @@ when the recipient or the amount changes.
 
 ## Run it
 
-Run from the repository root with Python 3 and Foundry. These commands
-reproduce the sample below. To reuse a lesson 9 candidates file, skip the
-census and pass its path to `prepare.py`. Lesson 9 omits the gas allowance
-from this file. Pass the same `--gas-units` used for selection. If the
-allowance is unknown, omit the option. The report will skip the gas comparison.
+Run from the repository root with Python 3, Foundry and Solidity 0.8.30.
+Block 26527825 is the sample in the tables. The two earlier blocks supply
+the comparisons in the text. Each run uses the census input selection from
+the published run at that height.
 
 ```bash
 lesson=lessons/14-why-tokens-refuse
-gas_units=177185
-RPC_URL=https://eth.drpc.org python3 lessons/09-long-tail-census/census.py \
-  --block 26527825 --gas-units "$gas_units" --top 0 --save "$lesson/data/candidates.json"
-python3 "$lesson/prepare.py" "$lesson/data/candidates.json" --gas-units "$gas_units"
-~/.foundry/bin/forge test --root "$lesson" -j 1 -vv > "$lesson/data/fork.log"
-python3 "$lesson/report.py"
+set -e
+prefetch=()
+for block in 26527825 26527315 26499575; do
+  out="$lesson/data/online/$block"
+  mkdir -p "$out"
+  python3 -B "$lesson/prepare.py" --block "$block" --gas-units 177185 \
+    --provider eth.drpc.org --output-dir "$out" > "$out/prepare.txt"
+  python3 -B "$lesson/fork_run.py" --block "$block" --sample "$out/sample.json" \
+    --provider eth.drpc.org "${prefetch[@]}" > "$out/fork.pending"
+  mv "$out/fork.pending" "$out/fork.log"
+  python3 -B "$lesson/report.py" "$out/fork.log" > "$out/report.md"
+  prefetch=(--prefetch-from 26527825)
+done
+out="$lesson/data/online/26527825"
+python3 -B "$lesson/figures.py" --log "$out/fork.log" --output "$out/payouts-and-gains.svg"
+python3 -B "$lesson/evidence.py" --offline > "$lesson/data/online/requests.json"
+python3 -B "$lesson/compare.py" --root "$lesson/data/online" > "$lesson/data/online/comparison.tsv"
 ```
 
-The census and the factory lookups use Multicall3 (PF-22). `prepare.py`
-reuses lesson 9's batch reader and its retry delay. It caches the two pool
-addresses for each token in `data/sample.json`. Forge fetches the storage
-it needs for the pinned fork through the free `archive` endpoint in
-`foundry.toml`. The tests run serially with a rate limit and retry backoff.
-Forge caches fork storage by block. The candidates, sample and raw
-measurements stay in the ignored `data/` directory. Once the log exists,
-`report.py` needs no endpoint.
+The census and factory queries share the block hash and use Multicall3
+(PF-22). With an existing lesson 9 candidates file, pass its path in place
+of `--block` and the gas units used to select it. If those units are unknown,
+omit `--gas-units` to skip the gas comparison.
 
-The census used the free dRPC endpoint at finalized Ethereum block 26527825
-on November 30, 2026. All swaps below took place inside `forge test`.
+The original census used dRPC on November 30, 2026. The rerun uses its free
+endpoint. After HTTP 429 the reader backs off and resumes from saved replies.
+MEV Blocker's archive timed out during the fork test. PublicNode served the
+same header but returned HTTP 403 for historical storage. Forge runs both
+tests locally. Swaps and transfers are calls inside the tests, so there are
+no transaction send hashes or receipts.
+
+`data/rpc-evidence.sqlite3` stores the raw HTTP response bodies with gzip
+compression. Each attempt records the provider, RPC method and parameters,
+UTC time, attempt number, HTTP status and any `Retry-After` value.
+An interrupted run can reuse its completed requests. For each height,
+`data/fork/` holds the Forge test JSON with logs and gas, and a manifest
+of the fork reads and block hash. The census files and decoded fork log go
+in `data/online/<block>/`. Git ignores all these files.
 
 ## What it does
 
@@ -278,29 +296,44 @@ results in the tables use actual receipts and WETH repayments at each size.
   were tested. Actual gas, ordering, other callers and later blocks were
   not checked.
 - At block 26527825, the fork checked the tokens in all 58 pools and
-  reproduced the saved quote for each of the 29 candidates. The published
-  results omit the raw factory replies needed to check the address padding.
+  reproduced the saved quote for each of the 29 candidates. No raw factory
+  reply from the original run was available here. The rerun checks each
+  returned address word for zero padding and saves the reply.
 
 ## Offline checks
 
-Regenerate the figure with `python3 lessons/14-why-tokens-refuse/figures.py`.
+On 2026-12-01 UTC we started with an empty evidence directory. We read
+blocks 26527825, 26527315 and 26499575 again and ran both Forge tests at
+each block. From 10:55 to 11:29 UTC the recorder logged 2,364 public HTTP
+attempts, including retries and provider checks. It saved 2,358 raw replies.
+Six attempts timed out without a response body. All 567 entries in
+`data/online/comparison.tsv` matched, including every published table cell,
+the two earlier comparisons and the figure. The file-only replay matched
+the online files byte for byte with networking disabled. Running the EVM
+again from the saved reads also matched the gas and logs of all six tests.
+
+With the evidence installed under `data/`, run the replay script from the repository root.
 
 ```bash
 lesson=lessons/14-why-tokens-refuse
+sh "$lesson/data/replay.sh"
+```
+
+The script checks the HTTP bodies and request history against the online
+digest. It rebuilds the census and pool addresses from the replies and
+checks the fork reads against their manifest. It decodes the saved
+Forge results, then compares the rebuilt outputs with the saved online
+files using `cmp`. This replay needs Python 3, no node or network.
+To inspect the published and measured values side by side, run
+`python3 "$lesson/compare.py" --offline`. Each row names its source file.
+
+```bash
 python3 -m unittest discover -s "$lesson"
 ~/.foundry/bin/forge fmt --root "$lesson" --check
 ~/.foundry/bin/forge test --root "$lesson" --offline --match-contract SearchTest -vv
 ```
 
-The Solidity checks need the pinned compiler (0.8.30) already installed.
-The local Solidity tests cover integer funding, payout boundaries, both
-units of `dust`, receipt selection across sizes, old pool balances, clock
-changes and rollback. The Python tests check how the report counts untried
-and unreadable payouts and displays small balance decreases. They also check
-the census gas allowance, the pool balance after a peer transfer attempt,
-and byte-for-byte reproduction of the figure.
-With `data/fork.log` from the published block, also run:
-
-```bash
-python3 "$lesson/report.py" --check
-```
+The Solidity checks need compiler 0.8.30 already installed. They cover
+integer funding, payout boundaries, both units of `dust`, receipt selection,
+old pool balances, clock changes and rollback. Python tests check the raw
+reply cache, offline replay, reporting and byte-for-byte figure generation.

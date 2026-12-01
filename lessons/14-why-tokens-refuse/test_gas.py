@@ -24,6 +24,7 @@ class CensusGasTest(unittest.TestCase):
         chosen = candidates(rows, block)
         self.assertEqual(chosen["tokens"], [f"0x{10:040x}"])
         rpc = Mock()
+        rpc.header.return_value = {"hash": f"0x{block:064x}"}
         rpc.eth_calls.return_value = ["0x" + "00" * 12 + "cd" * 20, "0x" + "00" * 12 + "ef" * 20]
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "sample.json"
@@ -43,9 +44,10 @@ class CensusGasTest(unittest.TestCase):
         self.assertIn("Census gas units were not recorded", result)
         self.assertNotIn("cleared the census gas allowance", result)
 
-    def test_prepared_cache_reuses_addresses_but_updates_gas_units(self):
+    def test_rebuilt_sample_uses_only_the_selected_gas_units(self):
         candidates = {"block": 17, "tokens": ["0x" + "ab" * 20], "inputs": ["1"], "predicted": ["5"]}
         rpc = Mock()
+        rpc.header.return_value = {"hash": f"0x{17:064x}"}
         rpc.eth_calls.return_value = ["0x" + "00" * 12 + "cd" * 20, "0x" + "00" * 12 + "ef" * 20]
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "sample.json"
@@ -54,4 +56,4 @@ class CensusGasTest(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text())["gasUnits"], 350_000)
             prepare(candidates, path, rpc)
             self.assertNotIn("gasUnits", json.loads(path.read_text()))
-            rpc.eth_calls.assert_called_once()
+            self.assertEqual(rpc.eth_calls.call_count, 3)

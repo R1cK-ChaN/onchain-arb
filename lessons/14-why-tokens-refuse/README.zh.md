@@ -6,21 +6,34 @@
 
 ## 运行方法
 
-在仓库根目录用 Python 3 和 Foundry 运行以下命令，即可复现下文的样本。如果已有第 9 课的候选池对文件，可以跳过普查，把文件路径传给 `prepare.py`。第 9 课没有在文件里保存筛选时使用的 gas 用量。运行 `prepare.py` 时，给 `--gas-units` 传入当时的值。如果用量未知，省略该选项，报告就会跳过 gas 费用比较。
+在仓库根目录运行以下命令，需要 Python 3、Foundry 和 Solidity 0.8.30。表格使用区块 26527825 的样本，正文另外引用了两个较早区块的结果。每个区块都按当时普查所用的方法选择投入量。
 
 ```bash
 lesson=lessons/14-why-tokens-refuse
-gas_units=177185
-RPC_URL=https://eth.drpc.org python3 lessons/09-long-tail-census/census.py \
-  --block 26527825 --gas-units "$gas_units" --top 0 --save "$lesson/data/candidates.json"
-python3 "$lesson/prepare.py" "$lesson/data/candidates.json" --gas-units "$gas_units"
-~/.foundry/bin/forge test --root "$lesson" -j 1 -vv > "$lesson/data/fork.log"
-python3 "$lesson/report.py"
+set -e
+prefetch=()
+for block in 26527825 26527315 26499575; do
+  out="$lesson/data/online/$block"
+  mkdir -p "$out"
+  python3 -B "$lesson/prepare.py" --block "$block" --gas-units 177185 \
+    --provider eth.drpc.org --output-dir "$out" > "$out/prepare.txt"
+  python3 -B "$lesson/fork_run.py" --block "$block" --sample "$out/sample.json" \
+    --provider eth.drpc.org "${prefetch[@]}" > "$out/fork.pending"
+  mv "$out/fork.pending" "$out/fork.log"
+  python3 -B "$lesson/report.py" "$out/fork.log" > "$out/report.md"
+  prefetch=(--prefetch-from 26527825)
+done
+out="$lesson/data/online/26527825"
+python3 -B "$lesson/figures.py" --log "$out/fork.log" --output "$out/payouts-and-gains.svg"
+python3 -B "$lesson/evidence.py" --offline > "$lesson/data/online/requests.json"
+python3 -B "$lesson/compare.py" --root "$lesson/data/online" > "$lesson/data/online/comparison.tsv"
 ```
 
-普查和工厂合约查询都使用 Multicall3（PF-22）。`prepare.py` 沿用第 9 课的批量读取代码和重试等待时间，把每种代币的两个池子地址缓存到 `data/sample.json`。Forge 通过 `foundry.toml` 中的免费 `archive` 节点读取本地 fork 在指定区块所需的合约存储。测试串行运行，限制请求频率，重试时会延长等待时间。Forge 按区块缓存读到的存储。候选池对、样本和原始测量数据都放在 Git 忽略的 `data/` 目录中。有了日志，`report.py` 就能离线运行。
+普查和工厂合约查询固定使用同一个区块哈希，通过 Multicall3 批量读取（PF-22）。如果已有第 9 课的候选池对文件，可以把 `--block` 和区块号换成文件路径，保留筛选候选时所用的 gas 用量。用量未知时可以省略 `--gas-units`，报告会跳过 gas 费用比较。
 
-2026 年 11 月 30 日，普查通过免费的 dRPC 节点读取了以太坊已最终确定的区块 26527825。下文的所有兑换都在 `forge test` 中执行。
+2026 年 11 月 30 日的原始普查使用 dRPC。这次复跑也使用它的免费节点。遇到 HTTP 429 后，脚本延长等待时间，再从已保存的响应继续。MEV Blocker 的归档节点在分叉测试中超时。PublicNode 返回了相同的区块头，但读取历史存储时返回 HTTP 403。两项 Forge 测试都在本地执行，兑换和转账都是测试内的合约调用，没有单独发送的交易，也没有交易发送哈希或回执。
+
+`data/rpc-evidence.sqlite3` 用 gzip 压缩保存收到的 HTTP 原始响应体。每次尝试都记录服务商、RPC 方法和参数、UTC 时间、尝试序号、HTTP 状态码，以及服务商返回的 `Retry-After`。运行中断后，已成功的请求可以直接复用。`data/fork/` 按区块保存 Forge 测试的 JSON 输出（包括日志和 gas 用量），另存读取清单和区块哈希。普查文件和解码后的 fork 日志放在 `data/online/<block>/` 中。Git 会忽略这些文件。
 
 ## 测试步骤
 
@@ -179,21 +192,25 @@ r × (997/1000)² × (token reserve at C / WETH reserve at C)
 - `pair-transfer` 表示池对合约返回了 `TRANSFER_FAILED`（PF-23）。池对合约隐藏了代币合约自身的错误。`token-refused` 表示钱包直接调用代币合约时回滚，或返回了失败结果。往返交易日志中的 `dust` 出现在买入步骤时，表示按报价能买到的代币不足一个最小单位，取整后为零。出现在卖出步骤时，表示 WETH 报价取整后为 0 wei。在区块 26527825 的日志中，买入时出现了 46 次 `dust`，卖出时出现了 60 次。这些结果能定位失败的步骤，无法据此判断代币是否暂停转账、是否有钱包限制或黑名单，也无法推断作者的意图。
 - 表中的最大值，是观测到能让这个买方收到代币的最大**请求量**。单笔转账上限和买方持仓上限可能产生相同的边界。仅凭相邻的两个请求量一个成功、一个失败，就把该边界当成全局上限，前提是更大的请求都会失败。相邻两个测试点之间，可能还有个别未测数量能到账。换一个接收方，或换一个已有余额的钱包，结果也可能不同。同样，往返测试得出的最佳投入量只限于实际测过的数量。
 - 在本地只推进区块和时间的那一步，中间没有真实交易。测试只涵盖区块 26527825 中预计扣除 gas 后仍能获利的 29 个候选池对、两家交易所和一个买入方向。实际 gas 用量、交易排序、其他调用者和后续区块都没有检查。
-- 在区块 26527825，本地 fork 核对了 58 个池子各自的两种代币，并复现了 29 个候选池对的报价。已发表的结果没有保留工厂查询的原始响应，无法判断当时返回的地址是否都以零填充。
+- 在区块 26527825，本地 fork 核对了 58 个池子各自的两种代币，并复现了 29 个候选池对的报价。这次核查没有找到原始运行的工厂查询响应。这次复跑会检查每个返回地址的填充字节是否全为零，并保存响应以供离线复核。
 
 ## 离线检查
 
-运行 `python3 lessons/14-why-tokens-refuse/figures.py` 可重新生成图表。
+2026-12-01 UTC，我们从空的证据目录开始，重新读取区块 26527825、26527315 和 26499575，并在每个区块运行两项 Forge 测试。10:55 至 11:29 UTC 共发起 2,364 次公共 HTTP 请求，包含重试和节点检查。保存了 2,358 份原始响应，另有 6 次超时，没有收到响应体。`data/online/comparison.tsv` 中的 567 项全部吻合，涵盖已发表表格的每个数据单元、两个较早区块的对照和图表。禁用网络后，仅用文件回放，输出与在线结果逐字节相同。用保存的状态重新执行 EVM，六项测试的 gas 用量和日志也全部一致。
+
+将证据放在 `data/` 后，在仓库根目录运行回放脚本。
 
 ```bash
 lesson=lessons/14-why-tokens-refuse
+sh "$lesson/data/replay.sh"
+```
+
+脚本先根据在线运行保存的摘要，核验 HTTP 响应和请求记录，再从 RPC 响应重建普查结果和池子地址，按清单核对 fork 读取的数据，再解码保存的 Forge 测试结果。它用 `cmp` 将重建的文件与在线运行保存的文件逐字节比较。回放只需 Python 3，无需节点或网络。运行 `python3 "$lesson/compare.py" --offline` 可逐项查看发表值、复跑值及对应的证据文件。
+
+```bash
 python3 -m unittest discover -s "$lesson"
 ~/.foundry/bin/forge fmt --root "$lesson" --check
 ~/.foundry/bin/forge test --root "$lesson" --offline --match-contract SearchTest -vv
 ```
 
-运行 Solidity 检查前，需要已安装指定版本的编译器（0.8.30）。本地 Solidity 测试涵盖按整数计算付款数量、付款边界、买卖两步各自的 `dust` 单位、不同请求量下如何选择转账结果、池子原有余额、时钟变化及状态回滚。Python 测试检查报告如何统计未尝试或余额不可读的付款、如何显示微小的余额降幅，还核对普查估算的 gas 费用、尝试向另一个地址转账后另一个池子的余额，以及能否逐字节复现仓库中的图表。如果已有上述观测区块的 `data/fork.log`，还可以运行以下命令。
-
-```bash
-python3 "$lesson/report.py" --check
-```
+Solidity 检查需要预先安装 0.8.30 编译器，涵盖按整数计算付款数量、付款边界、买卖两步各自的 `dust` 单位、不同请求量下如何选择转账结果、池子原有余额、时钟变化及状态回滚。Python 测试检查原始响应缓存、离线回放、报告，以及能否逐字节重建图表。

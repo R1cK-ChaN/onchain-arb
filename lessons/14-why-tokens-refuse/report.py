@@ -364,10 +364,12 @@ def render(header, control, cases):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("log", nargs="?", type=Path, default=DATA / "fork.log")
+    parser.add_argument("log", nargs="?", type=Path)
+    parser.add_argument("--offline", action="store_true", help="read the saved run from the published block")
     parser.add_argument("--check", action="store_true", help="compare the generated tables with the published README")
     args = parser.parse_args()
-    with args.log.open() as stream:
+    log = args.log or (DATA / "online/26527825/fork.log" if args.offline else DATA / "fork.log")
+    with log.open() as stream:
         text = render(*parse(stream))
     if args.check:
         if text not in (DATA.parent / "README.md").read_text():

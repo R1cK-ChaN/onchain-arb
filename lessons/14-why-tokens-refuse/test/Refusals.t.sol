@@ -100,9 +100,9 @@ contract RefusalsTest is SizeSearch {
     event log_named_bytes(string key, bytes value);
 
     function setUp() public {
-        sample = vm.readFile(string.concat(vm.projectRoot(), "/data/sample.json"));
+        sample = vm.readFile(vm.envOr("LESSON14_SAMPLE", string.concat(vm.projectRoot(), "/data/sample.json")));
         uint256 height = vm.parseJsonUint(sample, ".block");
-        vm.createSelectFork("archive", height);
+        vm.createSelectFork(vm.envOr("LESSON14_RPC", string("archive")), height);
         require(block.chainid == 1 && block.number == height, "wrong fork");
         require(BUYER.code.length == 0 && PEER.code.length == 0, "expected ordinary addresses");
     }

@@ -124,20 +124,21 @@ class PrepareTest(unittest.TestCase):
     def setUp(self):
         self.sample = {"block": 17, "tokens": ["0x" + "ab" * 20], "inputs": ["1"], "predicted": ["5"]}
         self.rpc = Mock()
+        self.rpc.header.side_effect = lambda height: {"hash": f"0x{height:064x}"}
         self.rpc.eth_calls.return_value = ["0x" + "00" * 12 + "cd" * 20, "0x" + "00" * 12 + "ef" * 20]
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.path = Path(temporary.name) / "sample.json"
 
-    def test_one_pinned_batch_and_exact_input_cache_key(self):
+    def test_each_run_checks_the_raw_factory_batch_at_the_pinned_hash(self):
         prepare(self.sample, self.path, self.rpc)
         queries, block = self.rpc.eth_calls.call_args.args
-        self.assertEqual((len(queries), block), (2, 17))
+        self.assertEqual((len(queries), block), (2, f"0x{17:064x}"))
         self.assertEqual(json.loads(self.path.read_text())["sushi"], ["0x" + "cd" * 20])
         prepare(self.sample, self.path, self.rpc)
-        self.rpc.eth_calls.assert_called_once()
+        self.assertEqual(self.rpc.eth_calls.call_count, 2)
         prepare(dict(self.sample, block=18), self.path, self.rpc)
-        self.assertEqual(self.rpc.eth_calls.call_args.args[1], 18)
+        self.assertEqual(self.rpc.eth_calls.call_args.args[1], f"0x{18:064x}")
 
     def test_failed_refresh_keeps_previous_complete_sample(self):
         prepare(self.sample, self.path, self.rpc)

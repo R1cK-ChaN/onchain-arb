@@ -1,3 +1,4 @@
+import argparse
 from pathlib import Path
 
 
@@ -14,8 +15,27 @@ GAINS = (("At the census input", 0), ("At a smaller input", 5))
 CLEARED_ALLOWANCE = 0
 
 
-def payout_and_gains():
-    total = sum(count for _, count in PAYOUTS)
+def measured_counts(header, cases):
+    block, _, base_fee, total, gas_units = header
+    if gas_units is None:
+        raise ValueError("the figure needs the census gas allowance")
+    paid = [tuple(payout.largest > 0 for payout in case.payouts) for case in cases
+            if all(p.outcome not in ("untried", "unreadable") for p in case.payouts)]
+    if len(paid) != total:
+        raise ValueError("the figure needs a payout result for each pool")
+    groups = ((True, True), (True, False), (False, True), (False, False))
+    payouts = tuple((name, paid.count(group)) for (name, _), group in zip(PAYOUTS, groups))
+    at_input = smaller = cleared = 0
+    for case in cases:
+        wins = [trip for trip in case.trips if trip.status == "ok" and trip.net > 0]
+        at_input += any(trip.size == case.input for trip in wins)
+        smaller += any(trip.size < case.input for trip in wins)
+        cleared += any(trip.net > base_fee * gas_units for trip in wins)
+    return block, payouts, ((GAINS[0][0], at_input), (GAINS[1][0], smaller)), cleared
+
+
+def payout_and_gains(block=BLOCK, payouts=PAYOUTS, gains=GAINS, cleared=CLEARED_ALLOWANCE):
+    total = sum(count for _, count in payouts)
     title = "Pool payouts and round-trip gains"
     left = 151
     unit = 12
@@ -26,11 +46,11 @@ def payout_and_gains():
   Gains count tokens for which a tested round trip returned more WETH than it cost before gas.</desc>
   <style>:root {{ color-scheme: light dark; color: CanvasText; background-color: Canvas; }}</style>
   <text x="12" y="26" font-size="20" font-weight="bold">{title}</text>
-  <text x="12" y="50">{total} candidate tokens · Local fork of block {BLOCK}</text>"""]
+  <text x="12" y="50">{total} candidate tokens · Local fork of block {block}</text>"""]
 
     for heading, top, counts, color in (
-        ("Pools that paid the buyer", 82, PAYOUTS, "#168579"),
-        ("Tokens with a WETH gain before gas", 226, GAINS, "#6e7f91"),
+        ("Pools that paid the buyer", 82, payouts, "#168579"),
+        ("Tokens with a WETH gain before gas", 226, gains, "#6e7f91"),
     ):
         parts.append(f'  <text x="12" y="{top}" font-weight="bold">{heading}</text>')
         bottom = top + 25 * len(counts) + 8
@@ -52,12 +72,32 @@ def payout_and_gains():
         parts.append(f'  <path d="M{x} {baseline}v5" stroke="currentColor"/>')
         parts.append(f'  <text x="{x}" y="305" text-anchor="middle">{tick}</text>')
     parts.append(f'  <text x="{left + unit * 7}" y="324" text-anchor="middle">Number of tokens</text>')
-    parts.append(f'  <text x="12" y="350">{CLEARED_ALLOWANCE} of the {GAINS[1][1]} cleared the census gas allowance.</text>')
+    parts.append(f'  <text x="12" y="350">{cleared} of the {gains[1][1]} cleared the census gas allowance.</text>')
     parts.append("</svg>")
     return "\n".join(parts) + "\n"
 
 
+def main():
+    lesson = Path(__file__).resolve().parent
+    parser = argparse.ArgumentParser(description="Render the published or measured figure.")
+    parser.add_argument("--log", type=Path, help="measure the counts from this complete Forge log")
+    parser.add_argument("--offline", action="store_true", help="use the saved run from the published block")
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    directory = lesson / "data" / "online" / str(BLOCK)
+    if args.log or args.offline:
+        from report import parse
+
+        with (args.log or directory / "fork.log").open() as stream:
+            header, _, cases = parse(stream)
+        svg = payout_and_gains(*measured_counts(header, cases))
+        target = args.output or directory / "payouts-and-gains.svg"
+    else:
+        svg = payout_and_gains()
+        target = args.output or lesson / "figures" / "payouts-and-gains.svg"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(svg.encode("utf-8"))
+
+
 if __name__ == "__main__":
-    directory = Path(__file__).resolve().parent / "figures"
-    directory.mkdir(exist_ok=True)
-    (directory / "payouts-and-gains.svg").write_bytes(payout_and_gains().encode("utf-8"))
+    main()

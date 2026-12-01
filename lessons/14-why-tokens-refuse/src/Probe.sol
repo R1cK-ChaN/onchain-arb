@@ -17,6 +17,7 @@ interface Pair {
 }
 
 interface Vm {
+    function envOr(string calldata name, string calldata fallbackValue) external view returns (string memory);
     function createSelectFork(string calldata url, uint256 height) external returns (uint256);
     function deal(address account, uint256 amount) external;
     function prank(address sender, address origin) external;
