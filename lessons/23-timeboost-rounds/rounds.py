@@ -303,7 +303,10 @@ def utc(timestamp):
 
 
 def log_identity(row):
-    return (row["blockHash"], row["transactionHash"], int(row["logIndex"], 16),
+    if row.get("removed"):
+        raise ValueError("removed auction log")
+    return (int(row["blockNumber"], 16), row["blockHash"], int(row["transactionIndex"], 16),
+            row["transactionHash"], int(row["logIndex"], 16),
             row["address"].lower(), tuple(row["topics"]), row["data"])
 
 

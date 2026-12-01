@@ -22,8 +22,9 @@ python3 lessons/23-timeboost-rounds/rounds.py --window 2026-03-01 --rounds
 
 The official Arbitrum One RPC serves the logs. Tenderly's public Arbitrum
 gateway serves the historical contract state. Both accepted reads without
-an account or key. `--check-logs` compares the block hash, transaction hash,
-log index, emitting address, topics and data from both endpoints.
+an account or key. With `--check-logs`, the reader stops if either endpoint
+marks a log as removed. It compares the block number and hash, transaction
+index and hash, log index, emitting address, topics and data.
 Each successful batch is cached in this lesson's ignored `data/` directory.
 The reader pauses between batches and backs off on HTTP 429.
 
@@ -49,6 +50,15 @@ The reader pauses between batches and backs off on HTTP 429.
 
 The contract address, event signatures, indexed fields and sources are in the
 [Arbitrum protocol facts](../../docs/protocol-facts.md#arbitrum).
+
+For the published windows below, the original cross-check matched block and
+transaction hashes, log indices, addresses, topics and data. The only
+difference recorded was in `blockTimestamp`. The reader counted wins and
+payments from the primary RPC and rejected logs marked as removed there.
+Both RPCs returned zero logs in November. The raw logs for January, March
+and September are unavailable here, so the saved results cannot show whether
+block numbers and transaction indices matched or whether the second RPC
+marked any log as removed.
 
 ## Observed
 
@@ -149,7 +159,6 @@ The getter covers only the two most recent settlements at the ending block.
 If both RPCs omit an older round's settlement and its initial controller
 assignment, the reader can still miss that win.
 
-Event identities and payloads matched across both endpoints for all four published windows.
 The saved results contain no RPC response IDs or HTTP headers, so they cannot
 show whether a reply had the wrong ID or a 429 specified a retry date. A retry
 reads the same pinned blocks, so its timing does not change the counts or

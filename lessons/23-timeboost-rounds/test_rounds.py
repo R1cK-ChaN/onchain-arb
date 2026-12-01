@@ -27,7 +27,7 @@ def log(topic, indexed, data, index, block=900, tx=1000):
     return {
         "address": rounds.AUCTION, "blockNumber": hex(block), "blockHash": "0x" + encode(block),
         "logIndex": hex(index),
-        "transactionHash": "0x" + encode(tx),
+        "transactionHash": "0x" + encode(tx), "transactionIndex": "0x1",
         "topics": [topic] + ["0x" + encode(value) for value in indexed],
         "data": "0x" + "".join(encode(value) for value in data),
     }
@@ -115,6 +115,23 @@ class ReportTest(unittest.TestCase):
         for change in ({"logIndex": "0x5"}, {"data": rows[0]["data"]}):
             with self.subTest(field=next(iter(change))), self.assertRaisesRegex(ValueError, "RPCs disagree"):
                 self.report(rows, 807239, [rows[0], dict(rows[1], **change)])
+
+    def test_removed_settlement_stops_report_before_rpc_agreement(self):
+        rows = award(807239, offset=self.offset)
+        removed = [rows[0], dict(rows[1], removed=True)]
+        for primary, other in ((rows, removed), (removed, rows), (removed, removed)):
+            with self.subTest(primary_removed=primary is removed, other_removed=other is removed):
+                with patch("builtins.print") as output:
+                    with self.assertRaisesRegex(ValueError, "removed"):
+                        self.report(primary, 807239, other)
+                    output.assert_not_called()
+
+    def test_rpc_disagreement_on_event_position_fails(self):
+        rows = award(807239, offset=self.offset)
+        for field in ("transactionIndex", "blockNumber"):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "RPCs disagree"):
+                other = dict(rows[1], **{field: hex(int(rows[1][field], 16) + 1)})
+                self.report(rows, 807239, [rows[0], other])
 
 
 class AuctionTest(unittest.TestCase):
