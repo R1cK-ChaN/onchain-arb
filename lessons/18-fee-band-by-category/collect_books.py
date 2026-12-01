@@ -1,17 +1,12 @@
 """Read public Gamma event metadata and the matching YES books (PF-14, PF-18)."""
 
-import gzip
-import http.client
 import json
 import sys
 import time
-import urllib.error
-import urllib.request
 from collections import deque
 from decimal import Decimal, InvalidOperation
-from email.utils import parsedate_to_datetime
-from pathlib import Path
-from tempfile import NamedTemporaryFile
+
+from book_evidence import Unavailable
 
 EVENTS_URL = "https://gamma-api.polymarket.com/events"
 BOOKS_URL = "https://clob.polymarket.com/books"
@@ -36,47 +31,6 @@ def to_micro(value):
     if remainder:
         raise ValueError(f"Not an exact number of millionths: {value!r}")
     return units
-
-
-def fetch_json(url, payload=None):
-    body = None if payload is None else json.dumps(payload).encode()
-    request = urllib.request.Request(
-        url,
-        data=body,
-        headers={
-            "Content-Type": "application/json",
-            "Accept-Encoding": "gzip",
-            "User-Agent": "onchain-arb-lesson-18",
-        },
-    )
-    for attempt in range(4):
-        delay = 2 ** (attempt + 1)
-        try:
-            with urllib.request.urlopen(request, timeout=35) as response:
-                raw = response.read()
-                if response.headers.get("Content-Encoding") == "gzip":
-                    raw = gzip.decompress(raw)
-                return json.loads(raw, parse_float=str)
-        except urllib.error.HTTPError as exc:
-            if exc.code != 429 and not 500 <= exc.code < 600:
-                raise
-            retry_after = exc.headers.get("Retry-After")
-            if retry_after:
-                try:
-                    seconds = int(retry_after)
-                except ValueError:
-                    try:
-                        seconds = parsedate_to_datetime(retry_after).timestamp() - time.time()
-                    except (TypeError, ValueError, OverflowError):
-                        seconds = 0
-                delay = max(delay, seconds)
-            error = exc
-        except (urllib.error.URLError, TimeoutError, http.client.HTTPException) as exc:
-            error = exc
-        if attempt == 3:
-            raise RuntimeError(f"{url} failed after four attempts: {error}") from error
-        print(f"Read failed ({error}). Retrying in {delay:g}s.", file=sys.stderr)
-        time.sleep(delay)
 
 
 def is_tradable(market):
@@ -181,33 +135,25 @@ def event_spec(event, discovery_ms):
     }
 
 
-def listed_page(offset, data_dir):
-    # Raw Gamma pages pin the metadata used for eligibility. Reuse for five minutes.
-    path = Path(data_dir) / f"gamma-{PAGE_SIZE}-{offset}.json.gz"
-    if path.exists() and time.time() - path.stat().st_mtime < 300:
-        with gzip.open(path, "rt") as cached:
-            return json.load(cached)
-    page = fetch_json(
-        f"{EVENTS_URL}?active=true&closed=false&order=volume24hr"
-        f"&ascending=false&limit={PAGE_SIZE}&offset={offset}"
+def listed_page(offset, evidence):
+    page = evidence.request_json(
+        f"discovery-{offset:04d}", f"{EVENTS_URL}?active=true&closed=false&order=volume24hr"
+        f"&ascending=false&limit={PAGE_SIZE}&offset={offset}", retry_failed=True,
     )
     if not isinstance(page, list):
         raise ValueError("Gamma did not return a list of events")
-    record = {"discovery_ms": now_ms(), "events": page}
-    with NamedTemporaryFile(dir=data_dir, delete=False) as tmp:
-        tmp.write(gzip.compress(json.dumps(record, separators=(",", ":")).encode(), compresslevel=1))
-    Path(tmp.name).replace(path)
-    return record
+    return {"discovery_ms": evidence.last_read_ms, "events": page}
 
 
-def discover(count, data_dir):
+def discover(count, evidence, on_page=None):
     """Take the most traded eligible events in each class, sharing slots cyclically."""
-    Path(data_dir).mkdir(parents=True, exist_ok=True)
     groups = {rate: deque() for rate in RATES}
     seen = set()
     quotas = [count // len(RATES) + (i < count % len(RATES)) for i in range(len(RATES))]
     for page_index in range(MAX_PAGES):
-        page = listed_page(page_index * PAGE_SIZE, data_dir)
+        page = listed_page(page_index * PAGE_SIZE, evidence)
+        if on_page is not None:
+            on_page(page)
         for event in page["events"]:
             spec = event_spec(event, page["discovery_ms"])
             if spec is not None and spec["id"] not in seen:
@@ -216,7 +162,8 @@ def discover(count, data_dir):
         have_quota = all(len(group) >= quota for group, quota in zip(groups.values(), quotas))
         if have_quota or len(page["events"]) < PAGE_SIZE:
             break
-        time.sleep(PAUSE)
+        if not evidence.offline:
+            time.sleep(PAUSE)
     chosen = []
     while len(chosen) < count and any(groups.values()):
         for group in groups.values():
@@ -256,18 +203,19 @@ def has_book_hash(book):
     return isinstance(value, str) and bool(value.strip())
 
 
-def read_poll(events, index):
-    poll = {"type": "poll", "seq": index, "started_ms": now_ms(), "books": {}}
+def read_poll(events, index, evidence, attempt, timing=None):
+    poll = {"type": "poll", "seq": index, "started_ms": timing["started_ms"] if timing else now_ms(), "books": {}}
     for batch_index, batch in enumerate(event_batches(events)):
-        if batch_index:
+        if batch_index and not evidence.offline:
             time.sleep(PAUSE)
         try:
-            reply = fetch_json(BOOKS_URL, [{"token_id": token} for token in batch])
-        except (RuntimeError, urllib.error.HTTPError) as exc:
+            reply = evidence.request_json(f"poll-{index:04d}-{attempt}-batch-{batch_index:03d}",
+                                          BOOKS_URL, [{"token_id": token} for token in batch])
+        except Unavailable as exc:
             print(f"Poll {index} stopped at batch {batch_index + 1}: {exc}", file=sys.stderr)
             poll["error"] = str(exc)
             break
-        read_ms = now_ms()
+        read_ms = evidence.last_read_ms
         if not isinstance(reply, list):
             raise ValueError("CLOB did not return a list of books")
         requested = set(batch)
@@ -285,5 +233,5 @@ def read_poll(events, index):
                 "timestamp_ms": int(book["timestamp"]),
                 "read_ms": read_ms,
             }
-    poll["ended_ms"] = now_ms()
+    poll["ended_ms"] = timing["ended_ms"] if timing else now_ms()
     return poll

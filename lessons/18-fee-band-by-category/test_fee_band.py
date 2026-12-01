@@ -9,8 +9,9 @@ from contextlib import redirect_stderr, redirect_stdout
 from fractions import Fraction
 from pathlib import Path
 from urllib.error import HTTPError
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import book_evidence
 import collect_books
 import fee_band
 from band_stats import analyze, format_report, measure_side, percentiles
@@ -140,7 +141,7 @@ class DiscoveryTest(unittest.TestCase):
                 patch.object(collect_books, "PAGE_SIZE", 5), \
                 patch.object(collect_books, "listed_page", side_effect=pages), \
                 patch.object(collect_books.time, "sleep"):
-            picked = collect_books.discover(6, directory)
+            picked = collect_books.discover(6, book_evidence.Evidence(directory))
         self.assertEqual([spec["id"] for spec in picked], ["1", "4", "7", "2", "5", "8"])
 
     def test_short_class_redistributes_its_slot_in_volume_order(self):
@@ -152,7 +153,7 @@ class DiscoveryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(
             collect_books, "listed_page", return_value={"discovery_ms": 1, "events": candidates}
         ):
-            picked = collect_books.discover(6, directory)
+            picked = collect_books.discover(6, book_evidence.Evidence(directory))
         self.assertEqual([spec["id"] for spec in picked], ["1", "2", "5", "3", "6", "4"])
 
 
@@ -175,8 +176,10 @@ class BooksTest(unittest.TestCase):
                      "bids": [{"price": "0.60", "size": "100"}], "asks": []}
                     for token in spec["tokens"]
                 ]
-                with patch.object(collect_books, "fetch_json", return_value=reply):
-                    poll = collect_books.read_poll([spec], 0)
+                evidence = Mock(last_read_ms=collect_books.now_ms())
+                evidence.request_json.return_value = reply
+                with patch.object(collect_books, "now_ms", return_value=evidence.last_read_ms):
+                    poll = collect_books.read_poll([spec], 0, evidence, 1)
                 fee_band.check_poll(poll, set(spec["tokens"]), -1, 0)
                 result = analyze({"events": [spec], "interval_ms": 1000}, [poll])
                 self.assertEqual(result.by_rate[10_000, "bid"].gaps, [])
@@ -188,8 +191,9 @@ class BooksTest(unittest.TestCase):
             with self.subTest(bids=bid_levels, asks=ask_levels):
                 reply = [{"asset_id": "11", "hash": "x", "timestamp": "1",
                           "bids": bid_levels, "asks": ask_levels}]
-                with patch.object(collect_books, "fetch_json", return_value=reply):
-                    poll = collect_books.read_poll([{"tokens": ["11"]}], 0)
+                evidence = Mock(last_read_ms=collect_books.now_ms())
+                evidence.request_json.return_value = reply
+                poll = collect_books.read_poll([{"tokens": ["11"]}], 0, evidence, 1)
                 book = poll["books"]["11"]
                 self.assertEqual((book["bid"], book["ask"]),
                                  ([450_000, 2_500_000], [460_000, 8_000_000]))
@@ -202,8 +206,10 @@ class BooksTest(unittest.TestCase):
              "bids": [{"price": "0.1", "size": "4"}, {"price": "0.2", "size": "1.25"}],
              "asks": [{"price": "0.6", "size": "4"}, {"price": "0.3", "size": "2.5"}]},
         ]
-        with patch.object(collect_books, "fetch_json", return_value=raw_books):
-            poll = collect_books.read_poll([event], 0)
+        evidence = Mock(last_read_ms=collect_books.now_ms())
+        evidence.request_json.return_value = raw_books
+        with patch.object(collect_books, "now_ms", return_value=evidence.last_read_ms):
+            poll = collect_books.read_poll([event], 0, evidence, 1)
         self.assertEqual(set(poll["books"]), {"11", "13"})
         first = poll["books"]["11"]
         self.assertEqual((first["bid"], first["ask"]), ([200_000, 1_250_000], [300_000, 2_500_000]))
@@ -217,9 +223,11 @@ class BooksTest(unittest.TestCase):
         limited = HTTPError(url, 429, "Too Many Requests", {"Retry-After": "7"}, None)
         response = io.BytesIO(b"[]")
         response.headers = {}
-        with patch.object(collect_books.urllib.request, "urlopen", side_effect=[limited, response]), \
+        response.status = 200
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(book_evidence, "open_request", side_effect=[limited, response]), \
                 patch.object(collect_books.time, "sleep") as wait, redirect_stderr(io.StringIO()):
-            self.assertEqual(collect_books.fetch_json(url, [{"token_id": "11"}]), [])
+            self.assertEqual(book_evidence.Evidence(directory).request_json("test", url, [{"token_id": "11"}]), [])
         self.assertGreaterEqual(wait.call_args.args[0], 7)
 
 
@@ -357,7 +365,7 @@ class RecordingTest(unittest.TestCase):
                     nonlocal now
                     now += seconds
 
-                def read(events, seq):
+                def read(events, seq, evidence, attempt):
                     starts.append(now)
                     return {"type": "poll", "seq": seq, "started_ms": now * 1000,
                             "ended_ms": now * 1000, "books": {}}
@@ -365,13 +373,15 @@ class RecordingTest(unittest.TestCase):
                 with patch.object(collect_books, "read_poll", side_effect=read), \
                         patch.object(fee_band.time, "monotonic", side_effect=lambda: now), \
                         patch.object(fee_band.time, "sleep", side_effect=sleep), redirect_stderr(io.StringIO()):
-                    fee_band.capture(Path(directory) / "test.jsonl", header["events"], duration, 60)
+                    run = {"duration": duration, "interval": 60, "attempt": 0, "polls": []}
+                    fee_band.capture(Path(directory) / "test.jsonl", header["events"],
+                                     book_evidence.Evidence(directory), run)
                 self.assertEqual(starts, expected)
 
     def test_replay_from_cli_needs_no_endpoint(self):
         header, polls = recording()
         output = io.StringIO()
-        with patch.object(collect_books, "fetch_json", side_effect=AssertionError("network access")), \
+        with patch.object(book_evidence, "open_request", side_effect=AssertionError("network access")), \
                 patch.object(sys, "argv", ["fee_band.py", "--replay", str(FIXTURE)]), \
                 redirect_stdout(output):
             fee_band.main()

@@ -12,7 +12,8 @@ From the repository root, with Python 3 and its standard library:
 
 ```bash
 python3 lessons/18-fee-band-by-category/fee_band.py --record run.jsonl
-python3 lessons/18-fee-band-by-category/fee_band.py --replay run.jsonl
+python3 lessons/18-fee-band-by-category/roster_check.py run.jsonl
+python3 lessons/18-fee-band-by-category/fee_band.py --offline run.jsonl
 ```
 
 The first command aims for 102 events. After the first poll finishes, it
@@ -24,8 +25,18 @@ one. `--events`, `--interval` and `--duration` change those settings
 With no arguments the script picks a timestamped filename.
 The observation below used `--events 102 --interval 30 --duration 120`.
 
-Replay reads only the file. The first JSON line fixes the event list, YES
-tokens, fee classes, eligibility for the ask comparison and discovery times.
+Each recording has a sibling directory, such as `data/run.jsonl.evidence/`.
+It holds the original Gamma and CLOB reply bodies, compressed without changing
+their contents. Each request has a provider, method, query or body, UTC time,
+attempt number, HTTP status, any Retry-After value and a response digest.
+The run journal keeps the local poll times. Use `--resume run.jsonl` after
+an interruption. The collector keeps finished polls and skips elapsed slots.
+The roster check reads the selected events from Gamma again after the last poll.
+
+`--offline` rebuilds the roster and best levels from the saved replies.
+`--replay` also accepts older, processed JSONL files. The first JSON line
+fixes the event list, YES tokens, fee classes, eligibility for the ask
+comparison and discovery times.
 Each subsequent line is a poll with the best levels, book hashes, book
 timestamps and local read times. Each finished poll is saved immediately.
 
@@ -162,8 +173,9 @@ prices the total one-set fee was 0.00171 USDC at rate 0.05, compared with
 The earlier 10:04–10:14 UTC window on the same date reported 18 ask
 crossings, all at rate 0.01, and no bids near the edge. In this window
 both paid classes had ask crossings and one event's bids approached the
-edge. The two windows sampled different times and rosters. The historical
-book recording and Gamma replies were unavailable for a fresh replay.
+edge. The two windows sampled different times and rosters. On 2026-12-01
+UTC the earlier run's terminal output confirmed 11 Bank and 7 Fed ask
+crossings at 0.01 and no near-edge bids among 820 defined ratios.
 
 ## What this lesson cannot tell
 
@@ -183,10 +195,23 @@ Eligibility and rates come from the pinned discovery pages. The cohort
 favours higher-volume events within each available fee class. It cannot
 establish that a fee change would move the same event's prices.
 
-The book recording and Gamma pages for the 11:51–11:53 UTC window on
-2026-11-30 were unavailable for this audit. A nonempty list in place of
-an enabled market's fee schedule would have stopped discovery when the
-collector read it. Selecting a zero-size level as the best bid or ask would
+On 2026-12-01 UTC we found the original terminal output for both November 30
+windows. The two book recordings and their Gamma pages were missing. We
+matched both tables and the figure labels to the later output. It also
+preserved the first asks on each leg of the two crossing events, enough to
+recalculate their first one-set and five-set results. The logged per-poll
+depths and times gave the published medians and spans. The original digest
+appears in the log. The recording itself was unavailable to hash.
+
+The saved Gamma check output also gives 1,497 distinct events and
+17/337/349 qualifying events by rate. Both selectors matched the ordered
+roster, and the follow-up matched all 102 events. Repeating those checks
+from the original fields would need the missing Gamma pages. Neither
+historical window's book versions, depth or best prices can be queried
+again from the book endpoint (PF-14).
+A nonempty list in place of an enabled market's fee schedule would have
+stopped discovery when the collector read it. Selecting a zero-size level
+as the best bid or ask would
 have stopped a poll. Discovery and all five polls finished. No bid gap
 exceeded its fee, which rules out a counted two-leg basket with both bids
 at 0.60 pUSD. The published tables do not show fee exponent types, token
@@ -205,3 +230,63 @@ python3 lessons/18-fee-band-by-category/fee_band.py --replay lessons/18-fee-band
 The fixture contains invented books. It includes a gap exactly equal to the
 fee, a fee-free crossing, a missing book and an ask with less than one set
 of depth.
+
+With the evidence installed under this lesson's `data/`, run this from the
+repository root:
+
+```bash
+sh lessons/18-fee-band-by-category/data/replay.sh
+```
+
+To inspect the component reports, run:
+
+```bash
+L=lessons/18-fee-band-by-category
+for run in short long; do
+    python3 "$L/fee_band.py" --offline "$run-20261201.jsonl"
+    python3 "$L/roster_check.py" "$run-20261201.jsonl" --offline
+done
+python3 "$L/historical.py" --offline
+```
+
+The script rebuilds both December 1 JSONL files and reports from raw replies,
+rechecks each roster and the historical metadata, and compares the results
+byte for byte with the online files. It also checks the published numbers
+against the November 30 terminal excerpts. The individual comparisons and
+source line numbers are in `data/published/comparison.md`. The live
+rechecks used Polymarket's public Gamma, CLOB and Data API services.
+
+On 2026-12-01 UTC we matched five named events to Gamma by title and date.
+The Bank still had five legs at 0.01, the match three at 0.05, and the Fed
+five at 0.01. Each leg still had a five-share minimum. PGL event 1314910
+had 18 tradable outcomes at the reread, down from 22 at discovery and 21
+at the end of the earlier window. The other events on the original rosters
+could not be identified. We saved all 61 condition records and checked the
+available [resolution fields](../../docs/protocol-facts.md#pf-95).
+The Data API marked 24 resolved and supplied no payout vector or block
+for those 24. Gamma showed 115–139 as the winning tweet count.
+
+For the identifiable events in each November 30 window, we also retrieved
+the YES chart histories. Counting each YES token once per timestamp gave
+310 prices in the 10:04 window and 57 in the 11:51 window. A chart point
+does not contain both best prices, quote sizes or a book hash.
+[Chart fields (PF-94)](../../docs/protocol-facts.md#pf-94).
+
+**Separate samples on 2026-12-01 UTC.** Each run started with empty
+evidence, selected 102 events (16/43/43 at rates 0/0.01/0.05) and received
+all 1,974 YES books in every poll. The two windows overlap. After each run,
+Gamma returned matching groups, tradable YES tokens, rates, completeness
+and order minima for all 102 events.
+
+| Book window (UTC) | Interval / duration | Polls | Priced bids / asks | Bid / ask crossings |
+|---|---:|---:|---:|---:|
+| 10:43:06.059–10:45:14.938 | 30 s / 120 s | 5 | 510 / 320 | 1 / 0 |
+| 10:43:26.282–10:53:35.077 | 60 s / 600 s | 11 | 1,122 / 704 | 0 / 7 |
+
+The short sample's single crossing was a fee-free bid. The long sample had
+six ask crossings at 0.01 and one at 0.05. The two runs used 40 and 64
+public requests, including their roster checks. The historical fields, chart
+series and API schema used another 15. All 119 returned HTTP 200 on the
+first attempt. Offline replay reproduced the seven online outputs byte for
+byte: two recordings, two fee-band reports, two roster checks and one
+historical report.
