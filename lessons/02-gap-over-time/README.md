@@ -12,26 +12,30 @@ python3 lessons/02-gap-over-time/replay.py
 python3 lessons/02-gap-over-time/replay.py --to-block 26527761
 ```
 
-The first command ends at the latest finalized block. The second reproduces
-the window below. The script caches pinned results under `data/rpc/`.
+The first command ends at the latest finalized block. The second selects
+the published window. The script caches pinned results by provider under `data/rpc/`.
 For fresh reads it checks the reply ID and retries HTTP and JSON-RPC rate
 limits. On HTTP 429 it honors `Retry-After` in seconds or as a date.
 On 2026-11-30, free PublicNode served the logs,
 headers and receipts for this window. Free dRPC served the parent block's
-reserves. These are the default endpoints.
-Set `RPC_URL` to use another endpoint for all reads, or `STATE_RPC_URL` to
-override just the parent state. An uncached run needs endpoints that still
-serve the chosen blocks.
+reserves. These are the default endpoints. Set `RPC_URL` for logs, headers
+and receipts. If set, it also supplies the parent state unless `STATE_RPC_URL`
+overrides it. The replay now checks the logs against a second provider,
+by default dRPC, in requests of at most 100 blocks. Set `CHECK_RPC_URL` to
+choose an independent provider on a different host. An uncached run needs
+both log providers to serve the chosen range.
 
 ## What it does
 
 1. Reads reserves for the two pairs in PF-103 at the parent of the first
-   block in one Multicall3 request (PF-3, PF-22). Fetches both pools' `Sync`
-   events together and applies them in block and log order (PF-5). A write
-   counts as a change if either reserve differs from its previous value in
-   that pool.
+   block in one Multicall3 request (PF-3, PF-22). Reads both pools' `Sync`
+   events together from each provider (PF-5). It sorts both lists by block
+   and log index and stops if any event differs. A write omitted by both
+   providers escapes this check. A write counts as a change if either
+   reserve differs from its previous value in that pool.
 2. Measures the SushiSwap price relative to Uniswap V2. Each block end
-   counts once, including blocks without a log. The percentiles use the
+   counts once, including blocks without a log. A zero reserve in either
+   pool at entry or after any write stops the replay. The percentiles use the
    absolute gap. The fee-band test uses the exact signed ratio (PF-133).
 3. After each change, tries a USDC → WETH → USDC round trip in the cheaper
    direction. It rounds down at each swap (PF-4). The curve without rounding
@@ -39,10 +43,12 @@ serve the chosen blocks.
    smaller inputs cannot beat the best integer profit found.
 4. An **excursion** lasts while that profit is positive before gas. The
    replay records the widest gap. At the profit peak it records the signed
-   gap, block number, transaction index and log index. A peak inherited from the
-   parent is marked at window entry. An excursion can still be open at the end.
-5. Checks the block hashes on the opening and closing receipts and their
-   fee headers against the corresponding Sync logs. It adds execution fees
+   gap, block number, transaction index and log index. If an excursion was
+   already open at entry, its opening log and opening reserves are unknown.
+   A peak at entry uses the parent reserves. An excursion can still be open at the end.
+5. Checks each opening and closing receipt's transaction hash against its
+   `Sync` log before using the sender or fee. It also checks the block hashes
+   on the receipt and fee header against the log. It adds execution fees
    and any blob fees (PF-6), then converts the total to USDC at the Uniswap V2
    reserves just after the event. For the hypothetical trade it prices
    200,000 units of execution gas at the peak block's base fee and the
@@ -85,15 +91,16 @@ was +193.7 bps. By the end of that block it was +61.9 bps.
 
 ## Reading the result
 
-- Three excursions closed in their opening block. Two had the same sender
-  at both ends. At 26521185 the transactions were adjacent. At 26519687 one
-  transaction came between them. At 26520278, with different senders, 30
-  came between them. These counts describe the order the block included.
+- Three excursions closed in their opening block. For two of them, the
+  returned receipts listed the same sender at both ends. At 26521185 the
+  transactions were adjacent. At 26519687 one transaction came between
+  them. At 26520278 there were 30 intervening transactions, and the receipts
+  listed different senders. These counts describe the order the block included.
   States between logs of a single transaction offer no separate transaction
   slot (PF-134).
 - Each of the six closing transactions changed one tracked pool. Across the
-  whole window, 12 transactions changed both. All 12 opening and closing
-  receipts were type 2 and carried no blob fee. Each receipt gives the gas
+  whole window, 12 transactions changed both. All 12 receipts returned for
+  openings and closings reported type 2 and no blob fee. Each receipt gives the gas
   fee for the whole transaction. The sender's target price is unknown.
 - In the earlier window, 26490264..26499263, the 90th percentile was
   14.0 bps across all 9,000 block ends. The original count began at the
@@ -114,11 +121,18 @@ generally keeps their prices close or which senders could have obtained a
 particular position. It does not execute the hypothetical trades, measure
 their gas use or observe private builder payments (PF-6).
 
-For blocks 26518762..26527761, the saved tables and figure omit the raw
-RPC replies and retry history. They cannot show whether the logs, receipts
-and fee headers had matching block hashes, whether a reply carried another
-request's ID, or whether the endpoint rate-limited a read. The block-end
-gap figure uses only the parent reserves and Sync logs.
+For blocks 26518762..26527761, all six excursions in the table have an
+opening log. A zero denominator would have stopped the original run. A zero
+numerator would have given a gap of −10,000 bps. The maximum absolute gap
+of 80.8 bps rules that out at the recorded block ends. A later `Sync` in
+the same block could have overwritten such a reserve. The published run
+used one log provider. Its totals cannot show whether it missed an intermediate write.
+
+The saved tables and figure for that window omit the raw RPC replies and
+retry history. They do not show whether each receipt named the requested
+transaction, whether the block hashes in the logs, receipts and fee headers
+matched, or whether a request got the wrong reply ID or hit a rate limit.
+The block-end gap figure uses only the parent reserves and `Sync` logs.
 
 ## Offline checks
 

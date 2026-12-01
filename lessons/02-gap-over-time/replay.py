@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """Lesson 2: replay the gap between two pools from their Sync logs.
 
-Pulls every `Sync` event of the Uniswap V2 and SushiSwap WETH/USDC pools over
-a recent window, rebuilds both reserve series in on-chain order, and reports
+Reads `Sync` logs for the Uniswap V2 and SushiSwap WETH/USDC pools from two
+providers, rebuilds both reserve series in on-chain order, and reports
 
 - how far apart the two prices sit at the end of each block, and
 - every excursion: a stretch during which a round trip between the two pools
-  was profitable before gas, with the transaction that opened it and the
-  transaction that closed it.
+  was profitable before gas, with any observed opening and closing transactions.
 
 Read-only: `eth_call`, `eth_getLogs`, `eth_getTransactionReceipt`, `eth_getBlockByNumber`.
 Protocol facts are cited by id from docs/protocol-facts.md.
@@ -26,6 +25,7 @@ from fractions import Fraction
 from itertools import chain, count
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from urllib.parse import urlsplit
 
 DEFAULT_RPC_URL = "https://ethereum-rpc.publicnode.com"
 DEFAULT_STATE_RPC_URL = "https://eth.drpc.org"
@@ -180,6 +180,8 @@ def best_round_trip(buy, sell):
 def gap_bps(state):
     """SushiSwap price relative to Uniswap V2 price, in basis points."""
     uni, sushi = state[UNI], state[SUSHI]
+    if 0 in uni or 0 in sushi:
+        raise ValueError("Cannot compare pool prices with a zero reserve")
     return (Fraction(sushi[0] * uni[1], sushi[1] * uni[0]) - 1) * 10_000
 
 
@@ -231,8 +233,8 @@ def parent_reserves(rpc, block):
     return reserves
 
 
-def fetch_events(rpc, first_block, last_block, chunk):
-    """All Sync events of both pools, in on-chain order."""
+def read_events(rpc, first_block, last_block, chunk):
+    """Read one provider's Sync events for both pools in on-chain order."""
     events = []
     names = {address: name for name, address in POOLS.items()}
     for low in range(first_block, last_block + 1, chunk):
@@ -248,19 +250,33 @@ def fetch_events(rpc, first_block, last_block, chunk):
         )
         for log in logs:
             data = log["data"][2:]
+            if (log.get("removed") or [topic.lower() for topic in log["topics"]] != [SYNC_TOPIC]
+                    or len(data) != 128):
+                raise ValueError("Expected an included Sync log with two reserve words")
             events.append(
                 {
                     "block": int(log["blockNumber"], 16),
-                    "block_hash": (log.get("blockHash") or "").lower(),
+                    "block_hash": log["blockHash"].lower(),
                     "log_index": int(log["logIndex"], 16),
                     "tx_index": int(log["transactionIndex"], 16),
-                    "tx": log["transactionHash"],
+                    "tx": log["transactionHash"].lower(),
                     "pool": names[log["address"].lower()],
                     "usdc": int(data[0:64], 16),
                     "weth": int(data[64:128], 16),
                 }
             )
     events.sort(key=lambda e: (e["block"], e["log_index"]))
+    return events
+
+
+def fetch_events(rpc, check_rpc, first_block, last_block, chunk):
+    """Require both providers to agree on every ordered Sync before replay."""
+    if urlsplit(rpc.url).hostname == urlsplit(check_rpc.url).hostname:
+        raise ValueError("RPC_URL and CHECK_RPC_URL must use different log providers")
+    events = read_events(rpc, first_block, last_block, chunk)
+    checked = read_events(check_rpc, first_block, last_block, min(chunk, 100))
+    if events != checked:
+        raise RuntimeError(f"Providers disagree on Sync logs for blocks {first_block}..{last_block}")
     return events
 
 
@@ -285,7 +301,7 @@ def replay(events, parent_state, first_block):
             if current is None:
                 current = {
                     "open": event,
-                    "uni_at_open": state[UNI],
+                    "uni_at_open": state[UNI] if event is not None else None,
                     "close": None,
                     "peak_gap": gap,
                     "profit": 0,
@@ -342,6 +358,9 @@ def check_event_block(event, block_hash):
 def describe_transaction(rpc, event, uni_reserves):
     """Who sent the transaction and what it paid. PF-6 for the fee split."""
     receipt = rpc.call("eth_getTransactionReceipt", [event["tx"]])
+    receipt_hash = receipt.get("transactionHash") if isinstance(receipt, dict) else None
+    if not isinstance(receipt_hash, str) or receipt_hash.lower() != event["tx"].lower():
+        raise RuntimeError(f"receipt transaction hash does not match {event['tx']}")
     check_event_block(event, receipt["blockHash"])
     block = rpc.call("eth_getBlockByNumber", [hex(event["block"]), False])
     check_event_block(event, block["hash"])
@@ -400,7 +419,7 @@ def main():
     parser.add_argument("--blocks", type=int, default=9000, help="window length (default: 9000)")
     parser.add_argument("--to-block", type=int, help="last block of the window (default: finalized)")
     parser.add_argument(
-        "--chunk", type=int, default=3000, help="blocks per eth_getLogs request (default: 3000)"
+        "--chunk", type=int, default=3000, help="blocks per primary eth_getLogs request (default: 3000)"
     )
     parser.add_argument(
         "--gas-units",
@@ -415,6 +434,7 @@ def main():
     rpc_url = os.environ.get("RPC_URL")
     rpc = Rpc(rpc_url or DEFAULT_RPC_URL)
     state_rpc = Rpc(os.environ.get("STATE_RPC_URL") or rpc_url or DEFAULT_STATE_RPC_URL)
+    check_rpc = Rpc(os.environ.get("CHECK_RPC_URL") or DEFAULT_STATE_RPC_URL)
     last_block = args.to_block
     if last_block is None:
         last_block = int(rpc.call("eth_getBlockByNumber", ["finalized", False])["number"], 16)
@@ -423,7 +443,7 @@ def main():
         parser.error("the window needs a parent block")
 
     initial = parent_reserves(state_rpc, first_block - 1)
-    events = fetch_events(rpc, first_block, last_block, args.chunk)
+    events = fetch_events(rpc, check_rpc, first_block, last_block, args.chunk)
     block_gaps, excursions = replay(events, initial, first_block)
 
     previous = initial.copy()

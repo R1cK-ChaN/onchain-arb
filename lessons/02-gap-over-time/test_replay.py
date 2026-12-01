@@ -29,6 +29,26 @@ def parent_state(sushi_price=2000):
 
 
 class ReplayTest(unittest.TestCase):
+    def test_zero_reserve_stops_replay(self):
+        parent = {UNI: (1, 1), SUSHI: (1, 1)}
+        for pool in (UNI, SUSHI):
+            for reserves in ((1, 0), (0, 1)):
+                with self.subTest(pool=pool, reserves=reserves, at="entry"):
+                    with self.assertRaisesRegex(ValueError, "zero reserve"):
+                        replay([], {**parent, pool: reserves}, 11)
+                write = {**event(11, 0, pool, 1), "usdc": reserves[0], "weth": reserves[1]}
+                restore = {**write, "log_index": 1, "usdc": 1, "weth": 1}
+                with self.subTest(pool=pool, reserves=reserves, at="Sync"):
+                    with self.assertRaisesRegex(ValueError, "zero reserve"):
+                        replay([write, restore], parent, 11)
+
+    def test_inherited_excursion_has_no_opening_reserves(self):
+        parent = {UNI: (1000, 2000), SUSHI: (1000, 1000)}
+        _, (excursion,) = replay([], parent, 11)
+        self.assertIsNone(excursion["open"])
+        self.assertIsNone(excursion["uni_at_open"])
+        self.assertEqual(excursion["uni_at_peak"], parent[UNI])
+
     def test_first_249_quiet_blocks_count_toward_the_distribution(self):
         first, last = 26490264, 26499263
         events = [event(first + 249, 0, SUSHI, 2002)]
@@ -99,6 +119,7 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(len(excursions), 1)
         excursion = excursions[0]
         self.assertEqual(excursion["open"]["tx"], events[2]["tx"])
+        self.assertEqual(excursion["uni_at_open"], parent_state()[UNI])
         self.assertEqual(excursion["close"]["tx"], events[4]["tx"])
         self.assertAlmostEqual(excursion["peak_gap"], 250.0, places=6)
         self.assertGreater(excursion["profit"], 0)

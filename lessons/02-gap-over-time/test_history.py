@@ -37,6 +37,7 @@ def report(events, parent, base_fees, receipt_prices):
         if method == "eth_getTransactionReceipt":
             gas, price = receipt_prices[params[0]]
             return {
+                "transactionHash": params[0],
                 "blockHash": next(row["block_hash"] for row in events if row["tx"] == params[0]),
                 "from": "sender",
                 "to": "target",
@@ -60,23 +61,37 @@ def report(events, parent, base_fees, receipt_prices):
 
 
 class HistoryTest(unittest.TestCase):
+    def test_same_block_receipt_must_match_requested_transaction(self):
+        requested, other = (f"0x{number:064x}" for number in (1, 2))
+        block_hash = f"0x{11:064x}"
+        swap = {"tx": requested, "block": 11, "block_hash": block_hash}
+        receipt = {
+            "transactionHash": other, "blockHash": block_hash, "from": "other sender",
+            "to": "target", "gasUsed": hex(21_000), "effectiveGasPrice": hex(7), "logs": [],
+        }
+        rpc = Mock()
+        rpc.call.side_effect = [receipt, {"hash": block_hash, "baseFeePerGas": hex(3)}]
+        with self.assertRaisesRegex(RuntimeError, "transaction hash"):
+            replay.describe_transaction(rpc, swap, (1, 1))
+        rpc.call.assert_called_once_with("eth_getTransactionReceipt", [requested])
+
     def test_fee_reads_must_match_the_sync_block_hash(self):
         block_a, block_b = "0x" + "aa" * 32, "0x" + "bb" * 32
         log = {
             "blockNumber": hex(123), "blockHash": block_a, "transactionHash": "0xabc",
             "transactionIndex": "0x1", "logIndex": "0x2", "address": replay.POOLS[replay.UNI],
-            "data": f"0x{2_000 * 10**6:064x}{10**18:064x}",
+            "topics": [replay.SYNC_TOPIC], "data": f"0x{2_000 * 10**6:064x}{10**18:064x}",
         }
 
         def describe(receipt_hash, header_hash, base_gwei):
             rpc = Mock()
             rpc.call.side_effect = [
                 [log],
-                {"blockHash": receipt_hash, "effectiveGasPrice": hex(2 * 10**9),
+                {"transactionHash": "0xABC", "blockHash": receipt_hash, "effectiveGasPrice": hex(2 * 10**9),
                  "gasUsed": hex(21_000), "from": "sender", "to": "target", "logs": []},
                 {"number": hex(123), "hash": header_hash, "baseFeePerGas": hex(base_gwei * 10**9)},
             ]
-            closing, = replay.fetch_events(rpc, 123, 123, 1)
+            closing, = replay.read_events(rpc, 123, 123, 1)
             return replay.describe_transaction(rpc, closing, (closing["usdc"], closing["weth"]))
 
         for receipt_hash, header_hash in ((block_a, block_b), (block_b, block_a), (block_b, block_b)):
@@ -96,6 +111,7 @@ class HistoryTest(unittest.TestCase):
 
     def test_receipt_fee_includes_blob_gas(self):
         receipt = {
+            "transactionHash": "blob",
             "type": "0x3",
             "blockHash": "0xabc",
             "from": "sender",
