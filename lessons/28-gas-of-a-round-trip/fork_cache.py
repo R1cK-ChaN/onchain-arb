@@ -1,5 +1,6 @@
 """Serve Foundry the read-only inputs for this lesson's pinned fork."""
 
+from collections import Counter
 from contextlib import closing, contextmanager, suppress
 from datetime import timezone
 from email.utils import parsedate_to_datetime
@@ -56,11 +57,14 @@ def retry_delay(header, attempt):
     return max(delay, seconds)
 
 
-def fetch(method, params):
+def fetch(method, params, counts=None):
+    if counts is None:
+        counts = Counter()
     request_id = 1
     payload = json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}).encode()
     request = Request(PUBLIC_RPC, payload, {"Content-Type": "application/json", "User-Agent": "onchain-arb/lesson-28"})
     for attempt in range(5):
+        counts["upstream"] += 1
         try:
             with urlopen(request, timeout=30) as response:
                 reply = json.load(response)
@@ -81,17 +85,19 @@ def fetch(method, params):
         result = reply["result"]
         if result is None:
             raise ValueError(f"upstream has no data for {method} at {BLOCK}")
-        if method == "eth_getBlockByNumber" and result.get("hash") != BLOCK_HASH:
-            raise ValueError(f"upstream did not return block {BLOCK} with the pinned hash")
+        if method == "eth_getBlockByNumber":
+            if result.get("hash") != BLOCK_HASH or result.get("number") != hex(BLOCK):
+                raise ValueError(f"upstream did not return block {BLOCK} with the pinned hash")
         return result
 
 
 @contextmanager
-def fork_cache():
+def fork_cache(*, offline=False):
     """Start a loopback RPC. Cache successful public reads under data/."""
     data = ROOT / "data"
     data.mkdir(exist_ok=True)
-    cache_only = os.environ.get("FORK_CACHE_ONLY") == "1"
+    cache_only = offline or os.environ.get("FORK_CACHE_ONLY") == "1"
+    counts = Counter()
     with closing(sqlite3.connect(data / f"fork-{BLOCK}.sqlite3", timeout=30, check_same_thread=False)) as db:
         db.execute("CREATE TABLE IF NOT EXISTS reads (request TEXT PRIMARY KEY, result TEXT NOT NULL)")
 
@@ -107,11 +113,13 @@ def fork_cache():
             key = json.dumps([method, params], separators=(",", ":"))
             row = db.execute("SELECT result FROM reads WHERE request = ?", (key,)).fetchone()
             if row:
+                counts["hits"] += 1
                 return {**envelope, "result": json.loads(row[0])}
+            counts["misses"] += 1
             if cache_only:
                 return {**envelope, "error": {"code": -32000, "message": f"fork cache miss: {key}"}}
             try:
-                result = fetch(method, params)
+                result = fetch(method, params, counts)
             except (OSError, URLError, ValueError, KeyError) as exc:
                 return {**envelope, "error": {"code": -32000, "message": f"{method}: {exc}"}}
             with db:
@@ -143,10 +151,12 @@ def fork_cache():
             finally:
                 server.shutdown()
                 thread.join()
+                print(f"Fork cache: {counts['upstream']} upstream HTTP requests, "
+                      f"{counts['hits']} cache hits, {counts['misses']} cache misses.", file=sys.stderr)
 
 
 if __name__ == "__main__":
-    with fork_cache() as upstream:
+    with fork_cache(offline="--offline" in sys.argv[1:]) as upstream:
         forge = which("forge") or str(Path.home() / ".foundry" / "bin" / "forge")
         command = [forge, "test", "--root", str(ROOT), *sys.argv[1:]]
         env = {**os.environ, "RPC_URL": upstream, "FOUNDRY_NO_STORAGE_CACHING": "true"}

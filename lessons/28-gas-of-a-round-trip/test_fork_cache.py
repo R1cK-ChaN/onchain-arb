@@ -1,10 +1,12 @@
+from collections import Counter
+from contextlib import redirect_stderr
 import io
 import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -40,18 +42,31 @@ class ForkCacheTest(unittest.TestCase):
             fetch.return_value = "0x19"
             with patch.dict(os.environ, FORK_CACHE_ONLY="0"), cache.fork_cache() as url:
                 self.assertEqual(query(url, "0x1234")["result"], "0x19")
-            with patch.dict(os.environ, FORK_CACHE_ONLY="1"), cache.fork_cache() as url:
-                self.assertEqual(query(url, "0x1234")["result"], "0x19")
-                self.assertIn("cache miss", query(url, "0x5678")["error"]["message"])
-            fetch.assert_called_once_with("eth_getBalance", ["0x1234", hex(cache.BLOCK)])
+            for flag, env_value in [(True, "0"), (False, "1")]:
+                with self.subTest(offline=flag, env=env_value), redirect_stderr(io.StringIO()) as log:
+                    with patch.dict(os.environ, FORK_CACHE_ONLY=env_value), cache.fork_cache(offline=flag) as url:
+                        self.assertEqual(query(url, "0x1234")["result"], "0x19")
+                        self.assertIn("cache miss", query(url, "0x5678")["error"]["message"])
+                    self.assertIn("0 upstream HTTP requests, 1 cache hits, 1 cache misses", log.getvalue())
+            fetch.assert_called_once_with("eth_getBalance", ["0x1234", hex(cache.BLOCK)], ANY)
 
     def test_retries_http_and_rpc_rate_limits(self):
         http_limit = HTTPError(cache.PUBLIC_RPC, 429, "Too Many Requests", {"Retry-After": "3"}, None)
         rpc_limit = io.BytesIO(b'{"jsonrpc":"2.0","id":1,"error":{"code":-32005,"message":"rate limit exceeded"}}')
         success = io.BytesIO(b'{"jsonrpc":"2.0","id":1,"result":"0x1"}')
+        counts = Counter()
         with patch.object(cache, "urlopen", side_effect=[http_limit, rpc_limit, success]), patch.object(cache.time, "sleep") as sleep:
-            self.assertEqual(cache.fetch("eth_getBalance", ["0x1234", hex(cache.BLOCK)]), "0x1")
+            self.assertEqual(cache.fetch("eth_getBalance", ["0x1234", hex(cache.BLOCK)], counts), "0x1")
             self.assertEqual([call.args for call in sleep.call_args_list], [(3,), (2,)])
+            self.assertEqual(counts["upstream"], 3)
+
+    def test_pinned_header_requires_both_block_number_and_hash(self):
+        for block, block_hash in [(cache.BLOCK + 1, cache.BLOCK_HASH), (cache.BLOCK, "0xwrong")]:
+            result = {"number": hex(block), "hash": block_hash}
+            reply = {"id": 1, "result": result}
+            with self.subTest(result=result), patch.object(cache, "urlopen", return_value=io.BytesIO(json.dumps(reply).encode())):
+                with self.assertRaisesRegex(ValueError, "pinned hash"):
+                    cache.fetch("eth_getBlockByNumber", [hex(cache.BLOCK), False])
 
     def test_http_retry_after(self):
         for header, wait in (

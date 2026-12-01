@@ -142,10 +142,16 @@ def read_receipt(rpc, tx_hash):
     return receipt
 
 
-def analyze(rpc, tx_hash):
+def analyze(rpc, tx_hash, confirmed_receipt=None):
     """Read the locally mined baseline transaction before reverting its snapshot."""
     tx = rpc("eth_getTransactionByHash", [tx_hash])
     receipt = read_receipt(rpc, tx_hash)
+    if receipt is None or tx["hash"].lower() != tx_hash.lower():
+        raise ValueError("missing baseline receipt or wrong transaction hash")
+    if confirmed_receipt is not None and receipt != confirmed_receipt:
+        raise ValueError("baseline receipt changed between confirmation and breakdown")
     block = rpc("eth_getBlockByHash", [receipt["blockHash"], False])
+    if block["hash"] != receipt["blockHash"] or tx_hash not in block["transactions"]:
+        raise ValueError("baseline block does not contain the confirmed transaction")
     trace = rpc("debug_traceTransaction", [tx_hash, {"disableStorage": True}])
     return summarize(tx, receipt, block["miner"], trace["structLogs"])

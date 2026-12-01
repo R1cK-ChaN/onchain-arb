@@ -14,7 +14,7 @@ python3 measure.py
 python3 fork_cache.py -vv
 ```
 
-`measure.py` 启动一个新的 Anvil fork，从五笔交易的回执中读取测量结果，写入 `data/measurement.json`。`fork_cache.py` 运行 Solidity 测试。两个脚本都从同一个固定区块开始。首次运行会从免费的 dRPC 公共端点读取历史状态，缓存在 `data/` 中。缓存服务每次只向上游发起一个读取请求，遇到 HTTP 429 就延长等待时间后重试。基准测试通过专用套接字把交易发给本地 Anvil 进程。
+`measure.py` 启动一个新的 Anvil fork，把测量结果写入 `data/measurement.json`。交易者和卖家的账户都由 Anvil 生成。每次发送交易前，脚本会确认 RPC 使用回环地址，并通过专用套接字核对监听该地址的 Anvil 进程。`fork_cache.py` 运行 Solidity 测试。两个脚本都从免费的 dRPC 公共端点读取同一固定区块的历史状态，读取结果保存在 `data/fork-26499325.sqlite3`。缓存服务每次只向上游发起一个读取请求，遇到 HTTP 429 会延长等待时间后重试。
 
 ## 实验方法
 
@@ -72,21 +72,20 @@ python3 fork_cache.py -vv
 
 这些回执只覆盖一种交易量、同一组已部署的两个池子，以及一种卖出后的状态。测量不含部署、补充代币库存、提款、失败交易的费用、优先费和给区块构建者的付款。能获利的价差是在本地制造的。第 3 课采用了不同的投入量，并在一次测试调用内部用 `gasleft()` 测量 gas，因此两课报告的 gas 统计范围不同。
 
-分叉缓存只保存成功读取的方法、参数和结果。对区块 26,499,325 的这次测量，无法从缓存查出端点是否在 `Retry-After` 响应头中返回过日期，或返回过错误的 JSON-RPC 响应 ID。等待重试只会延长运行时间，gas 取自本地交易回执。
-
-五次试验的本地区块高度都是 26,499,340，gas 价格也相同。保存的结果里没有本地交易哈希和原始回执，因此无法逐笔核实公布的 gas 用量取自哪份回执。脚本现在会在确认回执时核对交易哈希，分解基线交易的 gas 用量时也会再核对一次。
+2026-12-01 UTC，我们在本地区块高度 26,499,340 重跑了全部五次试验。我们保存了固定区块的高度、哈希和分叉所需的读取记录，也保存了全部 19 笔本地交易发送时返回的哈希、原始回执和区块头。每份回执都与发送时的哈希及所在区块相符。基线回执前后两次读取一致，离线重算保存的执行轨迹也复现了 gas 分解表的每一行。五笔交易的 gas 总量、其余公布的数值和图表均与原文一致。这些回执反映的是使用单一提供方的历史状态在本地执行的结果。缓存只保存成功的读取记录，无法据此查到重试响应头或被拒绝的回复。
 
 ## 离线检查
 
 在本课目录运行 `python3 figures.py` 可重新生成图表。
 
-单元测试使用 Python 标准库。按上文**运行方法**中的两条命令生成本课缓存，并安装好 solc 后，就可以用下面的命令重放本地 fork，全程只读缓存中的链上数据。
+运行 `python3 measure.py` 后，压缩文件 `data/local-26499325.jsonl.gz` 中保存着部署字节码，以及按调用顺序排列的本地 RPC 请求和回复。离线重算只读这一个文件，用 Python 标准库重新核对原始记录并输出报告。分叉测试另需 Foundry、solc 和上文两条在线命令填充的 SQLite 缓存。
 
 ```bash
 # From lessons/28-gas-of-a-round-trip
 python3 -m unittest discover -v
-FORK_CACHE_ONLY=1 python3 fork_cache.py --offline -vv
-FORK_CACHE_ONLY=1 python3 measure.py
+python3 measure.py --offline > data/replay.json
+cmp data/measurement.json data/replay.json
+python3 fork_cache.py --offline -vv
 ~/.foundry/bin/forge fmt --check
 ```
 

@@ -1,6 +1,11 @@
+import gzip
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
-from breakdown import UNI, USDC, analyze, summarize
+from breakdown import UNI, USDC, analyze, read_receipt, summarize
+from evidence import record, replay
 
 
 def step(depth, op, gas, *operands):
@@ -53,23 +58,54 @@ class BreakdownTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "refund counter"):
             self.report()
 
-    def test_analyze_rejects_receipt_for_another_transaction(self):
+    def baseline_replies(self):
         requested = f"0x{1:064x}"
         self.tx["hash"] = requested
         self.receipt.update(transactionHash=requested, blockHash=f"0x{3:064x}")
-        replies = {"eth_getTransactionByHash": self.tx, "eth_getTransactionReceipt": self.receipt,
-                   "eth_getBlockByHash": {"miner": "0x80000"},
-                   "debug_traceTransaction": {"structLogs": self.steps}}
+        return {
+            "eth_sendTransaction": requested,
+            "eth_getTransactionByHash": self.tx,
+            "eth_getTransactionReceipt": self.receipt,
+            "eth_getBlockByHash": {"hash": self.receipt["blockHash"], "transactions": [requested], "miner": "0x80000"},
+            "debug_traceTransaction": {"structLogs": self.steps},
+        }
 
-        def rpc(method, params):
-            if method == "eth_getTransactionReceipt":
-                self.assertEqual(params, [requested])
-            return replies[method]
+    def test_saved_send_receipts_header_and_trace_rebuild_the_breakdown(self):
+        replies = self.baseline_replies()
 
-        self.assertEqual(analyze(rpc, requested)["gas_used"], 35_520)
+        def run(rpc):
+            sent = rpc("eth_sendTransaction", [{"to": self.tx["to"], "data": self.tx["input"]}])
+            receipt = read_receipt(rpc, sent)
+            return analyze(rpc, sent, receipt)
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "baseline.jsonl.gz"
+            with record(path, {"TwoPoolArb": "0x00"}, lambda method, params: replies[method]) as rpc:
+                online = run(rpc)
+            with gzip.open(path, "rt") as stream:
+                saved = [json.loads(line) for line in stream][1:]
+            methods = ["eth_sendTransaction", "eth_getTransactionReceipt", "eth_getTransactionByHash",
+                       "eth_getTransactionReceipt", "eth_getBlockByHash", "debug_traceTransaction"]
+            self.assertEqual([row["method"] for row in saved], methods)
+            self.assertEqual([row["result"] for row in saved], [replies[method] for method in methods])
+            with replay(path) as (rpc, bytecodes):
+                self.assertEqual(bytecodes, {"TwoPoolArb": "0x00"})
+                self.assertEqual(run(rpc), online)
+            self.assertEqual(online, self.report())
+
+    def test_analyze_rejects_receipt_for_another_transaction(self):
+        replies = self.baseline_replies()
+        requested = replies["eth_sendTransaction"]
         self.receipt["transactionHash"] = f"0x{2:064x}"
         with self.assertRaisesRegex(ValueError, "hash"):
-            analyze(rpc, requested)
+            analyze(lambda method, params: replies[method], requested)
+
+    def test_analyze_rejects_changed_second_receipt_with_same_hash(self):
+        replies = self.baseline_replies()
+        confirmed = dict(self.receipt)
+        self.receipt["gasUsed"] = hex(35_521)
+        with self.assertRaisesRegex(ValueError, "receipt changed"):
+            analyze(lambda method, params: replies[method], confirmed["transactionHash"], confirmed)
 
 
 if __name__ == "__main__":

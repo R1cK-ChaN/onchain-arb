@@ -16,12 +16,13 @@ python3 measure.py
 python3 fork_cache.py -vv
 ```
 
-`measure.py` starts a fresh Anvil fork, measures five receipts, and
-writes the numbers to `data/measurement.json`. Running `fork_cache.py`
-executes the Solidity tests. Both use the same pinned block. The first run reads historical state
-from the free public dRPC endpoint and caches it in `data/`. The cache
-serves one upstream read at a time and backs off on HTTP 429. The benchmark
-sends its transactions through a private socket to the local Anvil process.
+`measure.py` starts a fresh Anvil fork and writes the results to
+`data/measurement.json`. Anvil generates the trader and seller accounts.
+Before each send, the driver checks that the RPC address is loopback and
+that the listener is the Anvil process on its private socket.
+`fork_cache.py` runs the Solidity tests. Both scripts read the same pinned
+state from the free public dRPC endpoint through `data/fork-26499325.sqlite3`.
+The cache serves one upstream read at a time and backs off on HTTP 429.
 
 ## What it does
 
@@ -147,30 +148,32 @@ gap was created locally. Lesson 3 used another input size and measured
 `gasleft()` inside a test call. Its reported gas has a different measurement
 boundary.
 
-The fork cache records the method, parameters and result of each successful
-read. It cannot show whether the endpoint sent a date in a `Retry-After`
-header or returned the wrong JSON-RPC ID during the run at block 26,499,325.
-Waiting for a retry adds time to the run. Gas comes from the local receipts.
-
-All five trials at local height 26,499,340 used the same gas price. The
-saved results omit the local transaction hashes and raw receipts, so we
-cannot check which receipt supplied each published gas total. The driver
-now checks the transaction hash when confirming a receipt and again when
-reading the baseline receipt for the gas breakdown.
+On 2026-12-01 UTC we reran all five trials at local height 26,499,340.
+We saved the pinned block number and hash, the fork reads, and the send
+hash, raw receipt and local block header for all 19 transactions. We
+matched each receipt to its send and block. The baseline receipt matched
+on both reads. Replaying the saved baseline trace reproduced every row
+of the gas breakdown. The five gas totals, the other published values
+and the figure all matched. These receipts measure local execution using
+historical state from one provider. Its cache keeps successful reads.
+Retry headers and rejected replies are unavailable for inspection.
 
 ## Offline checks
 
 From the lesson directory, run `python3 figures.py` to regenerate the figure.
 
-The unit tests use Python's standard library. Once the two commands under
-**Run it** have filled the lesson cache and solc is installed, the remaining
-commands replay the fork with public reads disabled.
+After `python3 measure.py`, the compressed file `data/local-26499325.jsonl.gz`
+holds the deployment bytecode and local RPC requests and replies in order.
+The offline measurement reads this file alone. It uses Python's standard
+library to repeat the checks and print a fresh report. The fork tests
+use Foundry, solc and the SQLite cache filled by the two online commands.
 
 ```bash
 # From lessons/28-gas-of-a-round-trip
 python3 -m unittest discover -v
-FORK_CACHE_ONLY=1 python3 fork_cache.py --offline -vv
-FORK_CACHE_ONLY=1 python3 measure.py
+python3 measure.py --offline > data/replay.json
+cmp data/measurement.json data/replay.json
+python3 fork_cache.py --offline -vv
 ~/.foundry/bin/forge fmt --check
 ```
 
