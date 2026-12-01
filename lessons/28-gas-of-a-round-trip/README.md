@@ -152,6 +152,12 @@ read. It cannot show whether the endpoint sent a date in a `Retry-After`
 header or returned the wrong JSON-RPC ID during the run at block 26,499,325.
 Waiting for a retry adds time to the run. Gas comes from the local receipts.
 
+All five trials at local height 26,499,340 used the same gas price. The
+saved results omit the local transaction hashes and raw receipts, so we
+cannot check which receipt supplied each published gas total. The driver
+now checks the transaction hash when confirming a receipt and again when
+reading the baseline receipt for the gas breakdown.
+
 ## Offline checks
 
 From the lesson directory, run `python3 figures.py` to regenerate the figure.

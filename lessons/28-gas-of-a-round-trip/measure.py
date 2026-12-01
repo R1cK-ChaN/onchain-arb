@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 
-from breakdown import analyze, calldata_tokens
+from breakdown import analyze, calldata_tokens, read_receipt
 from fork_cache import BLOCK, BLOCK_HASH, fork_cache
 
 ROOT = Path(__file__).resolve().parent
@@ -126,12 +126,12 @@ def measure(rpc):
             tx["to"] = to
         tx_hash = rpc("eth_sendTransaction", [tx])
         deadline = time.monotonic() + 120
-        receipt = rpc("eth_getTransactionReceipt", [tx_hash])
+        receipt = read_receipt(rpc, tx_hash)
         while receipt is None:
             if time.monotonic() > deadline:
                 raise TimeoutError(f"local transaction not mined: {tx_hash}")
             time.sleep(0.1)
-            receipt = rpc("eth_getTransactionReceipt", [tx_hash])
+            receipt = read_receipt(rpc, tx_hash)
         if (receipt["status"] != "0x1" or int(receipt["blockNumber"], 16) != height
                 or int(receipt["effectiveGasPrice"], 16) != base_fee):
             raise ValueError(f"unexpected local receipt for {tx_hash}: {receipt}")

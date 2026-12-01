@@ -1,6 +1,6 @@
 import unittest
 
-from breakdown import UNI, USDC, summarize
+from breakdown import UNI, USDC, analyze, summarize
 
 
 def step(depth, op, gas, *operands):
@@ -52,6 +52,24 @@ class BreakdownTest(unittest.TestCase):
         self.receipt["gasUsed"] = hex(35_521)
         with self.assertRaisesRegex(ValueError, "refund counter"):
             self.report()
+
+    def test_analyze_rejects_receipt_for_another_transaction(self):
+        requested = f"0x{1:064x}"
+        self.tx["hash"] = requested
+        self.receipt.update(transactionHash=requested, blockHash=f"0x{3:064x}")
+        replies = {"eth_getTransactionByHash": self.tx, "eth_getTransactionReceipt": self.receipt,
+                   "eth_getBlockByHash": {"miner": "0x80000"},
+                   "debug_traceTransaction": {"structLogs": self.steps}}
+
+        def rpc(method, params):
+            if method == "eth_getTransactionReceipt":
+                self.assertEqual(params, [requested])
+            return replies[method]
+
+        self.assertEqual(analyze(rpc, requested)["gas_used"], 35_520)
+        self.receipt["transactionHash"] = f"0x{2:064x}"
+        with self.assertRaisesRegex(ValueError, "hash"):
+            analyze(rpc, requested)
 
 
 if __name__ == "__main__":
