@@ -201,26 +201,31 @@ def main():
     end = parser.add_mutually_exclusive_group()
     end.add_argument("--end", type=int, default=END_BLOCK, help="last block, inclusive")
     end.add_argument("--finalized", action="store_true", help="choose the finalized head once")
+    end.add_argument("--finalized-only", action="store_true", help="observe just the finalized header")
+    parser.add_argument("--data-dir", type=Path, default=DATA, help="directory holding RPC evidence")
+    parser.add_argument("--csv-dir", type=Path, help="CSV output directory (defaults to --data-dir)")
     parser.add_argument("--blocks", type=int, default=300, help="number of consecutive blocks")
     parser.add_argument("--min-silent", type=int, default=5, help="minimum silent calls per target")
     parser.add_argument("--offline", action="store_true", help="require all inputs in the local cache")
     args = parser.parse_args()
     if args.blocks < 1 or args.min_silent < 1:
         parser.error("--blocks and --min-silent must be positive")
-    if args.offline and args.finalized:
-        parser.error("--offline needs a numeric end block")
-    reader = Reader(os.environ.get("BASE_RPC_URL", DEFAULT_RPC), DATA, args.offline)
-    last = reader.finalized_number() if args.finalized else args.end
+    reader = Reader(os.environ.get("BASE_RPC_URL", DEFAULT_RPC), args.data_dir, args.offline)
+    if args.finalized_only:
+        header = reader.finalized_header()
+        print(f"Base finalized {int(header['number'], 16)} | {header['hash']} | {utc(header)}")
+        return
+    last = int(reader.finalized_header()["number"], 16) if args.finalized else args.end
     start = last - args.blocks + 1
     if start < 0:
         parser.error("block range starts before genesis")
     blocks = list(reader.blocks(start, last))
     rows, groups, pools = classify(reader, blocks, args.min_silent)
     reader.check_end_hash(blocks[-1][0])
-    csv_path = DATA / f"transactions-{start}-{last}-min{args.min_silent}.csv"
+    csv_path = (args.csv_dir or args.data_dir) / f"transactions-{start}-{last}-min{args.min_silent}.csv"
     save_csv(csv_path, rows, groups)
     print_report(blocks, rows, groups, pools)
-    print(f"Transactions saved to {csv_path}")
+    print(f"Transactions CSV {csv_path.name}")
 
 
 if __name__ == "__main__":

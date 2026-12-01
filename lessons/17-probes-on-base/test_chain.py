@@ -1,13 +1,32 @@
 """Offline tests for the RPC reader and its receipts and state caches."""
 
 import io
+import json
 import tempfile
 import unittest
-import urllib.error
-from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from chain import Reader, decode_aggregate3, encode_aggregate3, validate_block, word
+
+
+URL = "https://example.invalid"
+
+
+def rpc_reply(methods):
+    """A fake transport serving JSON-RPC fixture values in reverse response order."""
+    def open_request(post):
+        body = json.loads(post.data)
+        batch = body if isinstance(body, list) else [body]
+        replies = []
+        for entry in reversed(batch):
+            result = methods[entry["method"]](entry["params"])
+            replies.append({"jsonrpc": "2.0", "id": entry["id"], "result": result})
+        reply = replies if isinstance(body, list) else replies[0]
+        response = io.BytesIO(json.dumps(reply).encode())
+        response.headers = {}
+        response.status = 200
+        return response
+    return open_request
 
 
 def block_fixture():
@@ -86,64 +105,104 @@ class BlockTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "block bloom"):
             validate_block(16, header, receipts)
 
-    def test_cached_block_round_trip_and_missing_block(self):
+    @patch("evidence.time.sleep")
+    def test_cached_block_round_trip_and_missing_block(self, _):
         header, receipts = block_fixture()
         with tempfile.TemporaryDirectory() as path:
-            online = Reader("http://example.invalid", path)
-            online._request = Mock(side_effect=[["0x2105"], [header, receipts[::-1]]])
-            self.assertEqual(list(online.blocks(16, 16)), [(header, receipts)])
-            online._request.assert_called_with([
-                ("eth_getBlockByNumber", ["0x10", False]), ("eth_getBlockReceipts", ["0x10"]),
-            ])
-            offline = Reader(None, path, offline=True)
-            offline._request = Mock(side_effect=AssertionError("touched network"))
-            self.assertEqual(list(offline.blocks(16, 16)), [(header, receipts)])
-            with self.assertRaisesRegex(RuntimeError, "missing cached block 17"):
-                list(offline.blocks(16, 17))
+            methods = {"eth_chainId": lambda params: "0x2105",
+                       "eth_getBlockByNumber": lambda params: header,
+                       "eth_getBlockReceipts": lambda params: list(reversed(receipts))}
+            with patch("evidence.open_request", side_effect=rpc_reply(methods)) as request:
+                self.assertEqual(list(Reader(URL, path).blocks(16, 16)), [(header, receipts)])
+                self.assertEqual(request.call_count, 2)
+            with patch("evidence.open_request", side_effect=AssertionError("touched network")):
+                offline = Reader(URL, path, offline=True)
+                self.assertEqual(list(offline.blocks(16, 16)), [(header, receipts)])
+                with self.assertRaisesRegex(RuntimeError, "missing complete offline evidence"):
+                    list(offline.blocks(16, 17))
 
-    def test_wrong_chain_leaves_cache_empty(self):
+    @patch("evidence.time.sleep")
+    def test_overlapping_window_reuses_complete_batched_raw_replies(self, _):
+        def header(params):
+            number = int(params[0], 16)
+            return {"number": hex(number), "hash": f"0x{number:064x}",
+                    "parentHash": f"0x{number - 1:064x}", "gasUsed": "0x0",
+                    "transactions": [], "logsBloom": "0x0"}
+        methods = {"eth_chainId": lambda params: "0x2105", "eth_getBlockByNumber": header,
+                   "eth_getBlockReceipts": lambda params: []}
         with tempfile.TemporaryDirectory() as path:
-            reader = Reader(None, path)
-            reader._request = Mock(return_value=["0x1"])
-            with self.assertRaisesRegex(ValueError, "chain ID"):
-                list(reader.blocks(16, 16))
-            self.assertEqual(list(Path(path).iterdir()), [])
+            with patch("evidence.open_request", side_effect=rpc_reply(methods)) as request:
+                blocks = list(Reader(URL, path).blocks(16, 21))
+                calls = [json.loads(call.args[0].data) for call in request.call_args_list]
+                self.assertEqual([len(batch) for batch in calls[1:]], [10, 2])
+            with patch("evidence.open_request", side_effect=AssertionError("touched network")):
+                self.assertEqual(list(Reader(URL, path, offline=True).blocks(18, 20)), blocks[2:5])
 
-    def test_end_hash_check_detects_reorg_and_skips_network_offline(self):
+    @patch("evidence.time.sleep")
+    def test_invalid_bloom_in_a_raw_reply_fails_online_and_offline(self, _):
+        header, receipts = block_fixture()
+        receipts[0]["logsBloom"] = "0x1"
+        methods = {"eth_chainId": lambda params: "0x2105", "eth_getBlockByNumber": lambda params: header,
+                   "eth_getBlockReceipts": lambda params: receipts}
+        with tempfile.TemporaryDirectory() as path:
+            with patch("evidence.open_request", side_effect=rpc_reply(methods)):
+                with self.assertRaisesRegex(ValueError, "bloom disagrees with logs"):
+                    list(Reader(URL, path).blocks(16, 16))
+            with self.assertRaisesRegex(ValueError, "bloom disagrees with logs"):
+                list(Reader(URL, path, offline=True).blocks(16, 16))
+
+    @patch("evidence.time.sleep")
+    def test_wrong_chain_stops_before_getting_blocks(self, _):
+        with tempfile.TemporaryDirectory() as path:
+            methods = {"eth_chainId": lambda params: "0x1"}
+            with patch("evidence.open_request", side_effect=rpc_reply(methods)) as request:
+                with self.assertRaisesRegex(ValueError, "chain ID"):
+                    list(Reader(URL, path).blocks(16, 16))
+                self.assertEqual(request.call_count, 1)
+            with self.assertRaisesRegex(ValueError, "chain ID"):
+                list(Reader(URL, path, offline=True).blocks(16, 16))
+
+    @patch("evidence.time.sleep")
+    def test_end_hash_check_detects_reorg_online_and_offline(self, _):
         header, _ = block_fixture()
-        reader = Reader(None, ".")
-        reader._request = Mock(side_effect=[
-            ["0x2105"], [header], [dict(header, hash="0x" + "ff" * 32)],
-        ])
-        reader.check_end_hash(header)
-        reader._request.assert_called_with([("eth_getBlockByNumber", ["0x10", False])])
-        with self.assertRaisesRegex(ValueError, "cached hash for block 16"):
-            reader.check_end_hash(header)
-        reader.offline = True
-        reader.check_end_hash(header)
-        self.assertEqual(reader._request.call_count, 3)
+        states = iter([header, dict(header, hash="0x" + "ff" * 32)])
+        methods = {"eth_chainId": lambda params: "0x2105",
+                   "eth_getBlockByNumber": lambda params: next(states)}
+        with tempfile.TemporaryDirectory() as path:
+            reader = Reader(URL, path)
+            with patch("evidence.open_request", side_effect=rpc_reply(methods)) as request:
+                reader.check_end_hash(header)
+                with self.assertRaisesRegex(ValueError, "cached hash for block 16"):
+                    reader.check_end_hash(header)
+                self.assertEqual(request.call_count, 3)
+            with self.assertRaisesRegex(ValueError, "cached hash for block 16"):
+                Reader(URL, path, offline=True).check_end_hash(header)
 
 
 class StateTests(unittest.TestCase):
-    def test_calls_pin_state_and_cache_per_address(self):
+    @patch("evidence.time.sleep")
+    def test_calls_pin_state_and_replay_a_subset_of_a_batch(self, _):
         header, _ = block_fixture()
         addresses = ["0x" + word(i)[-40:] for i in (1, 2, 3)]
+        codes = dict(zip(addresses, ["0x", "0x00", "0xef0100" + "01" * 20]))
+        def get_code(params):
+            to, selector = params
+            self.assertEqual(selector, {"blockHash": header["hash"], "requireCanonical": True})
+            return codes[to]
+        methods = {"eth_chainId": lambda params: "0x2105", "eth_getCode": get_code}
         with tempfile.TemporaryDirectory() as path:
-            reader = Reader(None, path)
-            reader._request = Mock(side_effect=[
-                ["0x2105"], ["0x", "0x00", "0xef0100" + "01" * 20],
-            ])
-            flags = reader.contracts(addresses, header)
-            self.assertEqual(flags, dict(zip(addresses, [False, True, False])))
-            selector = {"blockHash": header["hash"], "requireCanonical": True}
-            reader._request.assert_called_with([("eth_getCode", [to, selector]) for to in addresses])
-            offline = Reader(None, path, offline=True)
-            offline._request = Mock(side_effect=AssertionError("touched network"))
+            reader = Reader(URL, path)
+            with patch("evidence.open_request", side_effect=rpc_reply(methods)) as request:
+                self.assertEqual(reader.contracts(addresses, header),
+                                 dict(zip(addresses, [False, True, False])))
+                self.assertEqual(request.call_count, 2)
+            offline = Reader(URL, path, offline=True)
             self.assertEqual(offline.contracts([addresses[1]], header), {addresses[1]: True})
-            with self.assertRaisesRegex(RuntimeError, "missing cached contract"):
-                offline.contracts(addresses, dict(header, hash="other-block"))
+            with self.assertRaisesRegex(RuntimeError, "missing complete offline evidence"):
+                offline.contracts(addresses, dict(header, hash="0x" + "cc" * 32))
 
-    def test_multicall_encodes_calldata_and_preserves_failed_result(self):
+    @patch("evidence.time.sleep")
+    def test_multicall_encodes_calldata_and_preserves_failed_result(self, _):
         target = "0x" + "ab" * 20
         calls = [(target, "0x12345678"), (target, "0xff")]
         expected = "0x82ad56cb" + word(32) + word(2) + word(64) + word(224)
@@ -153,28 +212,16 @@ class StateTests(unittest.TestCase):
         self.assertEqual(encode_aggregate3(calls), expected)
         payload = "0x" + "".join(map(word, [32, 2, 64, 192, 1, 64, 32, 999, 0, 64, 0]))
         with tempfile.TemporaryDirectory() as path:
-            reader = Reader(None, path)
-            reader._request = Mock(side_effect=[["0x2105"], [payload]])
             header, _ = block_fixture()
-            self.assertEqual(reader.multicall(calls, header), ["0x" + word(999), None])
-            reader.offline = True
+            def eth_call(params):
+                self.assertEqual(params[0]["data"], expected)
+                self.assertEqual(params[1], {"blockHash": header["hash"], "requireCanonical": True})
+                return payload
+            methods = {"eth_chainId": lambda params: "0x2105", "eth_call": eth_call}
+            with patch("evidence.open_request", side_effect=rpc_reply(methods)) as request:
+                self.assertEqual(Reader(URL, path).multicall(calls, header), ["0x" + word(999), None])
+                self.assertEqual(request.call_count, 2)
+            reader = Reader(URL, path, offline=True)
             self.assertEqual(reader.multicall(calls[::-1], header), [None, "0x" + word(999)])
-            self.assertEqual(reader._request.call_count, 2)
         with self.assertRaises(ValueError):
             decode_aggregate3(payload[:-2], 2)
-
-
-class TransportTests(unittest.TestCase):
-    @patch("chain.time.sleep")
-    @patch("chain.urllib.request.urlopen")
-    def test_http_429_backs_off_and_batch_results_follow_ids(self, urlopen, sleep):
-        response = io.BytesIO(b'[{"jsonrpc":"2.0","id":2,"result":"b"},'
-                              b'{"jsonrpc":"2.0","id":1,"result":"a"}]')
-        response.headers = {}
-        urlopen.side_effect = [
-            urllib.error.HTTPError("http://example.invalid", 429, "", {"Retry-After": "7"}, None),
-            response,
-        ]
-        reader = Reader("http://example.invalid", ".")
-        self.assertEqual(reader._request([("eth_getCode", []), ("eth_getCode", [])]), ["a", "b"])
-        sleep.assert_any_call(7)

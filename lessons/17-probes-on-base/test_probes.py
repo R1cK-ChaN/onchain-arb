@@ -187,3 +187,45 @@ class WindowTests(unittest.TestCase):
             "fee_paid_wei": "800003", "silent_contract_call": "0", "frequent_contract_call": "1",
             "cycle_target_call": "1", "screened_swap": "1", "token_route": f"{A} {B} {A}",
         })
+
+
+class ReplayTests(unittest.TestCase):
+    @patch("evidence.time.sleep")
+    def test_numeric_and_finalized_runs_replay_from_raw_replies(self, _):
+        from test_chain import URL, block_fixture, rpc_reply
+
+        header, receipts = block_fixture()
+        header.update(timestamp="0x20", timestampMs="0x7d00", baseFeePerGas="0x2")
+        for item in receipts:
+            item.update(to=BOT, type="0x2", status="0x1", effectiveGasPrice="0x2", l1Fee="0x3")
+        methods = {
+            "eth_chainId": lambda params: "0x2105", "eth_getBlockByNumber": lambda params: header,
+            "eth_getBlockReceipts": lambda params: receipts, "eth_getCode": lambda params: "0x00",
+        }
+        with tempfile.TemporaryDirectory() as path:
+            folder = Path(path)
+            # Simulate installation over the earlier decoded-only cache.
+            (folder / "blocks").mkdir()
+            (folder / "blocks" / "16.json.gz").write_bytes(b"old cache")
+            def run(*args):
+                argv = ["probes.py", "--data-dir", path, *args]
+                with patch("sys.argv", argv), patch.dict("os.environ", {"BASE_RPC_URL": URL}):
+                    output = io.StringIO()
+                    with redirect_stdout(output):
+                        probes.main()
+                    return output.getvalue()
+            window = ["--end", "16", "--blocks", "1"]
+            with patch("evidence.open_request", side_effect=rpc_reply(methods)):
+                observed = run(*window, "--csv-dir", str(folder / "online"))
+                head = run("--finalized-only")
+            with patch("evidence.open_request", side_effect=AssertionError("touched network")):
+                replayed = run(*window, "--offline", "--csv-dir", str(folder / "offline"))
+                self.assertEqual(head, run("--finalized-only", "--offline"))
+                self.assertEqual(observed, run("--finalized", "--blocks", "1", "--offline",
+                                               "--csv-dir", str(folder / "offline")))
+            self.assertIn("Base finalized 16", head)
+            self.assertIn("2 receipts, 18 block gas used", observed)
+            self.assertEqual(observed, replayed)
+            name = "transactions-16-16-min5.csv"
+            self.assertEqual((folder / "online" / name).read_bytes(),
+                             (folder / "offline" / name).read_bytes())

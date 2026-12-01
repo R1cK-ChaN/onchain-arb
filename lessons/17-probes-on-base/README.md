@@ -22,9 +22,11 @@ python3 lessons/17-probes-on-base/probes.py --finalized --blocks 60
 ```
 
 The free public endpoint needs no account. `BASE_RPC_URL` can point to
-another free Base mainnet endpoint. The script caches blocks, receipts and
-state reads under the lesson's ignored `data/` directory. It writes one row
-per transaction to `data/transactions-START-END-minN.csv`. The CSV includes
+another free Base mainnet endpoint. The script saves the raw RPC replies and
+request records under the lesson's ignored `data/rpc/` directory. Run the
+same command with the numeric end block after an interruption to reuse
+completed requests. It writes one row per transaction to
+`data/transactions-START-END-minN.csv`. The CSV includes
 the hash, target, zero-based position in the block, status, gas, log count,
 fees in wei, and any token route the script matched.
 
@@ -119,9 +121,9 @@ never examined its swaps.
 
 The previous 300-block screen at 64,209,518–64,209,817 reported 7/15 fills
 (46.667%) at this same target. In the new window, both versions of the
-classifier gave 2/7 (28.571%) and agreed on every transaction. We checked
-the three earlier receipts below with the revised code. We did not rerun
-the complete earlier window.
+classifier gave 2/7 (28.571%) and agreed on every transaction. The original
+comparison checked the three earlier receipts below with the revised code.
+The 2026-12-01 rerun also covered the full earlier window.
 
 In the new 300-block window, the 221 calls to
 `0x998b2f003e79c01b88b3cdbfde90cadef53d996b` used 8,625,544 gas.
@@ -168,10 +170,10 @@ in which a seldom-filled contract can reveal what it trades.
 
 ## What this lesson cannot tell
 
-- **Whether a bloom mismatch affected the published counts.** The original
-  headers and receipts for blocks 64,238,268–64,238,567 were unavailable
-  for replay. The published totals do not include the blooms needed to
-  check the silent-call counts in either the full window or its last 60 blocks.
+- **What the endpoint called finalized on November 30.** The original
+  response to the moving `finalized` tag was unavailable. The numbered
+  block and its hash can still be checked. A later query cannot recover
+  which block the endpoint returned at that instant.
 - **What silent calls did.** The public endpoint rejects transaction traces.
   A successful receipt with no logs can come from a price check, a state
   update, or unrelated work. A failed receipt shows that execution failed
@@ -194,12 +196,46 @@ in which a seldom-filled contract can reveal what it trades.
 
 ## Offline checks
 
-The tests use synthetic receipts and need no network. After an online run,
-the second command replays the default window using only the cached inputs.
+On 2026-12-01 UTC we started with an empty `data/` directory. We read Base
+blocks 64,238,268–64,238,567 from `mainnet.base.org` and screened the last
+60 again from the same receipts. All 6,905 receipts in the 300 blocks
+passed the log, bloom and gas checks, including all 1,224 in the short
+window. The two tables, the figure and the measurements in the text matched.
+The classifier from commit `3d2a936` and the current one agreed on all
+6,905 transactions. In the earlier 300 blocks, 64,209,518–64,209,817,
+both versions found 7 fills in 15 attempts. The amounts and pool directions
+in the three cited receipts matched as well. The saved evidence includes
+the two source files used to run the older classifier.
 
-```bash
-python3 -m unittest discover -s lessons/17-probes-on-base
-python3 lessons/17-probes-on-base/probes.py --offline
+Each HTTP attempt has a provider host, JSON-RPC method and parameters, UTC
+time, attempt number, HTTP status and `Retry-After` value, if supplied.
+Unpacking a `.body.gz` file gives the bytes received over HTTP. If the
+record also lists `content_encoding` as `gzip`, unpack those bytes to
+read the JSON.
+`data/batches/` lists the original batch inputs so the short screen can
+reuse the long screen's replies. The single provider returned 724 HTTP
+responses over the run. One contained a JSON-RPC rate-limit error.
+The run resumed from the saved batches. We did not repeat the research
+paper's measurements or fetch transaction traces.
+
+A separate one-query sample on 2026-12-01 at 10:40:19 UTC returned
+64,651,243 for `finalized`. The returned header's time was 10:23:44.200
+UTC. Its raw reply is under `data/finalized-2026-12-01/`. The historical
+screens above use their published block numbers.
+
+With the saved evidence installed, run these commands from the repository root.
+
+```sh
+L=lessons/17-probes-on-base
+python3 -B -m unittest discover -s "$L"
+sh "$L/data/replay.sh"
 ```
+
+The replay runs `probes.py --offline` for each window and the saved finalized
+header. It runs `audit.py --offline` for each window. The JSON comparisons in
+`data/online/` pair each published value with the measured value.
+`cmp` checks the three reports, the three transaction CSVs, the three
+comparisons and the finalized header summary. A successful replay prints
+`REPLAY OK`.
 
 Regenerate the figure with `python3 lessons/17-probes-on-base/figures.py`.

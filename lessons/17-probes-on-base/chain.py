@@ -1,38 +1,14 @@
 """Pinned, cached reads from Base mainnet. Only the Python standard library."""
 
-import gzip
-import hashlib
-import http.client
 import json
-import os
 import re
-import tempfile
-import time
-import urllib.error
-import urllib.request
-from email.utils import parsedate_to_datetime
 from pathlib import Path
+
+from evidence import Evidence, digest, json_bytes, write_atomic
 
 
 BASE_CHAIN_ID = 8453
 MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11"
-
-
-def read_json(path):
-    with gzip.open(path, "rt", encoding="utf-8") as handle:
-        return json.load(handle)
-
-
-def write_json(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
-        temporary = Path(handle.name)
-    try:
-        with gzip.open(temporary, "wt", compresslevel=2, encoding="utf-8") as handle:
-            json.dump(value, handle, separators=(",", ":"))
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 def validate_block(number, header, receipts, parent=None):
@@ -124,148 +100,99 @@ def decode_aggregate3(result, count):
     return values
 
 
-def retry_delay(header, attempt):
-    delay = 2 ** (attempt + 1)
-    if header:
-        try:
-            seconds = int(header)
-        except ValueError:
-            try:
-                seconds = parsedate_to_datetime(header).timestamp() - time.time()
-            except (ValueError, TypeError, OverflowError):
-                seconds = 0
-        delay = max(delay, seconds)
-    return delay
-
-
 class Reader:
     def __init__(self, url, data_dir, offline=False):
-        self.url = url
-        self.data_dir = Path(data_dir)
-        self.offline = offline
+        self.evidence = Evidence(url, data_dir, offline)
+        self.batch_dir = Path(data_dir) / "batches" / self.evidence.endpoint_hash
         self.checked_chain = False
-
-    def _request(self, calls):
-        """One HTTP request, with response IDs matched even for an unordered batch."""
-        if self.offline:
-            raise RuntimeError("offline cache miss")
-        entries = [
-            {"jsonrpc": "2.0", "id": i, "method": method, "params": params}
-            for i, (method, params) in enumerate(calls, start=1)
-        ]
-        body = entries if len(entries) > 1 else entries[0]
-        request = urllib.request.Request(
-            self.url, data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json", "Accept-Encoding": "gzip",
-                     "User-Agent": "onchain-arb-lesson-17"},
-        )
-        for attempt in range(5):
-            retry_after = None
-            try:
-                with urllib.request.urlopen(request, timeout=45) as response:
-                    if response.headers.get("Content-Encoding", "").lower() == "gzip":
-                        reply = json.loads(gzip.decompress(response.read()))
-                    else:
-                        reply = json.load(response)
-                replies = reply if isinstance(reply, list) else [reply]
-                errors = [str(item["error"]) for item in replies if "error" in item]
-                if errors:
-                    message = errors[0]
-                    if not any(hint in message.lower() for hint in
-                               ("rate limit", "too many requests", "429", "temporarily unavailable")):
-                        raise RuntimeError(message)
-                else:
-                    results = {item["id"]: item["result"] for item in replies}
-                    if len(replies) != len(entries) or results.keys() != set(range(1, len(entries) + 1)):
-                        raise ValueError("JSON-RPC response IDs differ from request")
-                    time.sleep(0.20)
-                    return [results[entry["id"]] for entry in entries]
-            except urllib.error.HTTPError as error:
-                if error.code not in (408, 429, 500, 502, 503, 504):
-                    raise
-                message = f"HTTP {error.code}"
-                retry_after = error.headers.get("Retry-After")
-            except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead) as error:
-                message = str(error)
-            if attempt == 4:
-                raise RuntimeError(f"{entries[0]['method']} failed after retries: {message}")
-            time.sleep(retry_delay(retry_after, attempt))
 
     def _on_base(self):
         if not self.checked_chain:
-            chain_id, = self._request([("eth_chainId", [])])
+            chain_id, = self.evidence.request([("eth_chainId", [])])
             if int(chain_id, 16) != BASE_CHAIN_ID:
                 raise ValueError("endpoint did not return the Base mainnet chain ID")
             self.checked_chain = True
 
-    def finalized_number(self):
+    def finalized_header(self):
         self._on_base()
-        header, = self._request([("eth_getBlockByNumber", ["finalized", False])])
-        return int(header["number"], 16)
+        header, = self.evidence.request([("eth_getBlockByNumber", ["finalized", False])], fresh=True)
+        if not header or int(header["number"], 16) < 0 or not re.fullmatch(r"0x[0-9a-fA-F]{64}", header["hash"]):
+            raise ValueError("malformed finalized header")
+        return header
 
     def check_end_hash(self, header):
-        """Anchor the parent-linked range to the endpoint's current canonical chain."""
-        if self.offline:
-            return
+        """Check a separately requested canonical header, including during replay."""
         self._on_base()
         number = header["number"]
-        current, = self._request([("eth_getBlockByNumber", [number, False])])
+        current, = self.evidence.request([("eth_getBlockByNumber", [number, False])], fresh=True)
         if not current or current["number"] != number or current["hash"] != header["hash"]:
             raise ValueError(f"endpoint no longer confirms the cached hash for block {int(number, 16)}")
 
+    def _batches(self, folder, keys, size):
+        """Index request inputs only. A subset still reads and checks the full raw reply."""
+        pending = set(keys)
+        for path in sorted(folder.glob("*.json")):
+            saved = path.read_bytes()
+            if path.stem != digest(saved):
+                raise ValueError(f"damaged batch index at {path}")
+            batch = [tuple(key) if isinstance(key, list) else key for key in json.loads(saved)]
+            if pending.intersection(batch):
+                yield batch
+                pending.difference_update(batch)
+            if not pending:
+                return
+        remaining = [key for key in keys if key in pending]
+        for start in range(0, len(remaining), size):
+            batch = remaining[start:start + size]
+            yield batch
+            # Store the input list only after its request succeeded.
+            if not self.evidence.offline:
+                saved = json_bytes(batch)
+                folder.mkdir(parents=True, exist_ok=True)
+                write_atomic(folder / f"{digest(saved)}.json", saved)
+
     def blocks(self, start, end):
-        """Yield complete headers and receipts, ordered by block and transaction."""
+        """Read pairs of headers and receipt arrays in small JSON-RPC batches."""
         if start < 0 or end < start:
             raise ValueError("expected a nonnegative, inclusive block range")
+        self._on_base()
+        numbers = range(start, end + 1)
+        found = {}
+        for batch in self._batches(self.batch_dir / "blocks", numbers, 5):
+            calls = []
+            for number in batch:
+                calls.extend([("eth_getBlockByNumber", [hex(number), False]),
+                              ("eth_getBlockReceipts", [hex(number)])])
+            values = iter(self.evidence.request(calls))
+            for number in batch:
+                header, receipts = next(values), next(values)
+                if number in numbers:
+                    found[number] = header, validate_block(number, header, receipts)
         parent = None
-        for number in range(start, end + 1):
-            path = self.data_dir / "blocks" / f"{number}.json.gz"
-            if path.exists():
-                record = read_json(path)
-                header, receipts = record["header"], record["receipts"]
-                receipts = validate_block(number, header, receipts, parent)
-            else:
-                if self.offline:
-                    raise RuntimeError(f"missing cached block {number}")
-                self._on_base()
-                header, receipts = self._request([
-                    ("eth_getBlockByNumber", [hex(number), False]),
-                    ("eth_getBlockReceipts", [hex(number)]),
-                ])
-                receipts = validate_block(number, header, receipts, parent)
-                write_json(path, {"header": header, "receipts": receipts})
+        for number in numbers:
+            header, receipts = found.pop(number)
+            if parent is not None and header["parentHash"] != parent:
+                raise ValueError(f"disconnected parent at block {number}")
             parent = header["hash"]
             yield header, receipts
 
     def _state(self, header, kind, keys, batch_size, fetch):
-        # Each result belongs to one block hash, including when replayed offline
-        # or when a different threshold requests a subset of these getters.
-        folder = self.data_dir / "state" / header["hash"] / kind
-        result, missing = {}, {}
-        for key in dict.fromkeys(keys):
-            digest = hashlib.sha256(json.dumps(key).encode()).hexdigest()
-            path = folder / f"{digest}.json.gz"
-            if path.exists():
-                result[key] = read_json(path)
-            else:
-                missing[key] = path
-        if missing and self.offline:
-            raise RuntimeError(f"missing cached {kind} at block {int(header['number'], 16)}")
-        pending = list(missing)
+        if not keys:
+            return {}
+        self._on_base()
         at_block = {"blockHash": header["hash"], "requireCanonical": True}
-        for start in range(0, len(pending), batch_size):
-            self._on_base()
-            chunk = pending[start : start + batch_size]
+        folder = self.batch_dir / header["hash"] / kind
+        keys = list(dict.fromkeys(keys))
+        result = {}
+        for chunk in self._batches(folder, keys, batch_size):
             values = fetch(chunk, at_block)
-            for key, value in zip(chunk, values, strict=True):
-                write_json(missing[key], value)
-                result[key] = value
-        return result
+            result.update(zip(chunk, values, strict=True))
+        return {key: result[key] for key in keys}
 
     def contracts(self, addresses, header):
         """Look for deployed runtime code, excluding delegated EOA designators."""
         def fetch(chunk, block):
-            codes = self._request([("eth_getCode", [address, block]) for address in chunk])
+            codes = self.evidence.request([("eth_getCode", [address, block]) for address in chunk])
             flags = []
             for code in codes:
                 if not isinstance(code, str) or not code.startswith("0x"):
@@ -282,7 +209,7 @@ class Reader:
         """Read view functions through Multicall3 at this header's state (PF-22)."""
         def fetch(chunk, block):
             params = [{"to": MULTICALL3, "data": encode_aggregate3(chunk)}, block]
-            result, = self._request([("eth_call", params)])
+            result, = self.evidence.request([("eth_call", params)])
             return decode_aggregate3(result, len(chunk))
 
         keys = [(target.lower(), data.lower()) for target, data in calls]
